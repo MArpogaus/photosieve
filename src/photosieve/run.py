@@ -49,6 +49,7 @@ from photosieve.trips import TripRule, with_overrides
 # %% Globals
 CONTRACT = 7
 TASTE_KEYS = ("min_favorites", "recheck_days")
+MAX_MISSING = 0.05
 
 
 # %% Classes
@@ -365,6 +366,14 @@ def taste(
     return verdict
 
 
+def _last_years(state: Path) -> int:
+    try:
+        last = json.loads((state / "feed" / "results.json").read_text())
+        return len({r["year"] for r in last["results"]})
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
 def _ranker(
     state: Path, names: list[int], config: dict, model: index.Model
 ) -> Ranker | None:
@@ -390,6 +399,9 @@ def make_feed(
     gets the quality score (see :func:`photosieve.feed.quality_score`).
     With the taste score, the taste also picks the top photo of each burst
     when the burst measure passed.
+
+    The last feed stays when the index lacks more than ``MAX_MISSING`` of the
+    photos and the new feed covers fewer years than the last one.
 
     Parameters
     ----------
@@ -418,7 +430,7 @@ def make_feed(
     Returns
     -------
     int
-        0.
+        0, or 1 when the last feed stays.
     """
     n_years = int(config["train"]["n_years"])
     names = books[-n_years:] if _passes(verdict, "decision") else []
@@ -440,10 +452,20 @@ def make_feed(
             {**r, "open": held.missing > 0 or is_open(r, today, gap)} for r in found
         ]
         tables.append(rows)
+    missing = sum(held.missing for held in years.values())
+    photos = sum(held.photos for held in years.values())
+    covered, last = len({r["year"] for r in results}), _last_years(state)
+    if missing > MAX_MISSING * photos and covered < last:
+        print(
+            f"photosieve: the last feed stays: {missing} of {photos} photos have no "
+            f"index row; the new feed covers {covered} years, the last one {last}",
+            file=sys.stderr,
+        )
+        return 1
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
-    photos = photo_table(tables).to_csv(sep="\t", index=False)
-    (out / "photos.tsv").write_text(photos)
+    table = photo_table(tables).to_csv(sep="\t", index=False)
+    (out / "photos.tsv").write_text(table)
     (out / "results.json").write_text(json.dumps({"results": results}, indent=1))
     print(f"feed: {len(results)} results in {len(years)} years, score {kind}")
     return 0
@@ -515,8 +537,8 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
     Returns
     -------
     int
-        0 on success, 2 when the config does not fit the target or a photo
-        that the target needs has no index row.
+        0 on success, 1 when ``feed`` keeps the last feed (see
+        :func:`make_feed`), 2 when the config does not fit the target.
     """
     params = yaml.safe_load((state / "params.yaml").read_text())
     params["window"] = params.get("window") or {}

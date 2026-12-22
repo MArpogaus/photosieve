@@ -897,6 +897,103 @@ class TestPool:
         assert found["Rom"] == {"picks": [2], "best": [2], "delete": []}
 
 
+class TestLastFeed:
+    """A feed with fewer years does not replace the last one over a thin index."""
+
+    @staticmethod
+    def _files(root):
+        names = ("results.json", "photos.tsv")
+        return [(root / "feed" / name).read_text() for name in names]
+
+    @staticmethod
+    def _forget(root, years):
+        """Drop the index rows of some years."""
+        with closing(sqlite3.connect(root / index.FILE)) as con:
+            for year in years:
+                fileids = data.read_list(root / "split" / f"{year}.list.tsv")["fileid"]
+                con.executemany(
+                    "DELETE FROM photo WHERE fileid = ?", [(int(f),) for f in fileids]
+                )
+            con.commit()
+
+    def test_a_lost_index_keeps_the_last_feed(self, home, library, capsys):
+        """Without its index the feed exits 1, names the counts and writes nothing."""
+        root, params, years = home
+        manifest = data.read_manifest(library[0] / "manifest.tsv")
+        args = (manifest, params, REPO, root, MODEL, _scopes(), False)
+        assert run._feed(*args) == 0
+        before = self._files(root)
+        capsys.readouterr()
+        (root / index.FILE).unlink()
+        assert run._feed(*args) == 1
+        out, err = capsys.readouterr()
+        n = int((manifest["preview"] != "").sum())
+        assert err == (
+            f"photosieve: the last feed stays: {n} of {n} photos have no index row; "
+            f"the new feed covers 0 years, the last one {len(years)}\n"
+        )
+        assert "score" not in out
+        assert self._files(root) == before
+
+    @pytest.mark.parametrize(
+        ("missing", "code"), [(5 * 6, 0), (5 * 6 + 1, 1), (100, 1), (0, 0)]
+    )
+    def test_the_floor_is_five_percent_of_all_photos(self, home, missing, code):
+        """The share counts the photos of all years, 100 in each of the 6 years.
+
+        More results in fewer years do not replace the last feed.
+        """
+        root, _, years = home
+        assert len(years) == 6
+        assert _make(root, years) == 0
+        before = self._files(root)
+        self._forget(root, years[:1])
+        months = [*_scopes(), Scope("m", "month", 1, 5, "top")]
+        assert _make(root, years, months, missing={years[0]: missing}) == code
+        assert (self._files(root) == before) is bool(code)
+
+    def test_as_many_years_replace_the_last_feed(self, home):
+        """The feed counts years, not results: fewer results per year are fine."""
+        root, _, years = home
+        self._forget(root, years[:1])
+        missing = {years[0]: 100}
+        months = [*_scopes(), Scope("m", "month", 1, 5, "top")]
+        assert _make(root, years, months, missing=missing) == 0
+        before = self._files(root)
+        assert _make(root, years, missing=missing) == 0
+        assert self._files(root) != before
+
+    def test_a_growing_index_adds_years_each_night(self, home):
+        """A new user gets the feed of each night, from no file or an empty one."""
+        root, _, years = home
+        half = years[: len(years) // 2]
+        whole = root / "whole.sqlite"
+        shutil.copy(root / index.FILE, whole)
+        for gone in (years, half):
+            shutil.copy(whole, root / index.FILE)
+            self._forget(root, gone)
+            assert _make(root, years, missing=dict.fromkeys(gone, 100)) == 0
+            results = json.loads(self._files(root)[0])["results"]
+            assert {r["year"] for r in results} == set(years) - set(gone)
+
+    def test_other_scopes_with_a_complete_index_replace_the_last_feed(self, home):
+        """With each index row, a feed without a result replaces a full one."""
+        root, _, years = home
+        assert _make(root, years) == 0
+        none = Scope("none", "year", 10**9, 5, "top")
+        assert _make(root, years, [none]) == 0
+        assert json.loads(self._files(root)[0]) == {"results": []}
+
+    @pytest.mark.parametrize("text", ["", "[]", '{"results": [1]}', "{}"])
+    def test_a_broken_file_is_no_last_feed(self, home, text):
+        """A results.json that holds no results does not stop the feed."""
+        root, _, years = home
+        (root / "feed").mkdir()
+        (root / "feed" / "results.json").write_text(text)
+        self._forget(root, years)
+        assert _make(root, years, missing=dict.fromkeys(years, 100)) == 0
+
+
 class TestParts:
     """A scope splits a year by its grouping."""
 

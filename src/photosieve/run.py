@@ -279,10 +279,11 @@ def book_years(manifest: pd.DataFrame, minimum: int) -> list[int]:
     return sorted(int(y) for y in counts.index[counts >= minimum])
 
 
-def _stored(state: Path) -> object:
+def _stored(state: Path, model: index.Model) -> object:
     try:
-        return json.loads((state / "feed" / "taste.json").read_text())
-    except (OSError, ValueError):
+        verdict = json.loads((state / "feed" / "taste.json").read_text())
+        return verdict if verdict["model"] == asdict(model) else None
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -293,20 +294,17 @@ def _passes(verdict: object, key: str) -> bool:
         return False
 
 
-def _due(
-    stored: object, books: list[int], model: index.Model, today: date, days: int
-) -> bool:
+def _due(stored: object, books: list[int], today: date, days: int) -> bool:
     try:
         age = (today - date.fromisoformat(stored["date"])).days
-        same = stored["book_years"] == books and stored["model"] == asdict(model)
+        return stored["book_years"] != books or age >= days
     except (KeyError, TypeError, ValueError):
         return True
-    return not same or age >= days
 
 
 def taste(
-    state: Path, name: str, config: dict, feed: dict, books: list[int],
-    model: index.Model, today: date, check: bool,
+    state: Path, name: str, config: dict, feed: dict, years: dict[int, YearState],
+    books: list[int], model: index.Model, today: date, check: bool,
 ) -> object:  # fmt: skip
     """Return the verdict of the taste check, after a new check when it is due.
 
@@ -315,7 +313,9 @@ def taste(
     or more before ``today``. Only ``check`` runs a due check. It replaces
     ``feed/taste.json`` and ``feed/taste.txt``. Too few book years or a fit
     that fails give a verdict that does not pass, with a ``reason``.
-    Without ``check`` the stored verdict stays.
+    Without ``check`` the stored verdict stays. It stays also while the index
+    lacks more than ``MAX_MISSING`` of the photos of a book year. A stored
+    verdict of another ``model`` counts as none.
 
     Parameters
     ----------
@@ -327,8 +327,10 @@ def taste(
         Variant config with the trip overrides.
     feed : dict
         Content of ``params/feed.yaml``.
+    years : dict[int, YearState]
+        Years with photos and split.
     books : list[int]
-        The book years, see :func:`book_years`.
+        The book years among ``years``, see :func:`book_years`.
     model : index.Model
         The current version of the features.
     today : date
@@ -341,18 +343,21 @@ def taste(
     object
         The verdict (see :func:`photosieve.metrics.taste_check`) with
         ``date``, ``model`` and ``book_years``. It is the content of
-        ``feed/taste.json``, or ``None`` without a readable file.
+        ``feed/taste.json``, or ``None`` without a verdict for ``model``.
     """
-    stored = _stored(state)
-    if not _due(stored, books, model, today, int(feed["taste"]["recheck_days"])):
+    stored = _stored(state, model)
+    if not _due(stored, books, today, int(feed["taste"]["recheck_days"])):
         return stored
     if not check:
         print("feed: the taste check is due and waits for --check")
         return stored
-    years = {y: index.load_year(state, y, model, partial=True) for y in books}
+    if any(years[y].missing > MAX_MISSING * years[y].photos for y in books):
+        print("feed: the taste check is due and waits for the index")
+        return stored
+    loaded = {y: index.load_year(state, y, model, partial=True) for y in books}
     verdict = {"date": today.isoformat(), "model": asdict(model), "book_years": books}
     try:
-        verdict |= taste_check(years, config, feed)
+        verdict |= taste_check(loaded, config, feed)
     except ValueError as err:
         verdict["reason"] = str(err)
         text = f"book years {books}: no taste check: {err}"
@@ -517,7 +522,9 @@ def _feed(
     found = book_years(manifest, feed["taste"]["min_favorites"])
     books = [y for y in years if y in found]
     today = datetime.now(UTC).astimezone().date()
-    verdict = taste(state, params["variant"], config, feed, books, model, today, check)
+    verdict = taste(
+        state, params["variant"], config, feed, years, books, model, today, check
+    )
     return make_feed(state, config, feed, years, books, model, scopes, today, verdict)
 
 

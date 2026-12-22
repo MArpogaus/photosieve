@@ -124,9 +124,12 @@ def _store(state, **changes):
     return verdict
 
 
-def _taste(state, check, books=BOOKS, days=7):
+def _taste(state, check, books=BOOKS, days=7, missing=None):
+    """Run taste; the index lacks ``missing`` of the 100 photos of each year."""
     feed = {"taste": {**TASTE["taste"], "recheck_days": days}}
-    return run.taste(state, "moment", {}, feed, books, MODEL, TODAY, check)
+    missing = missing or {}
+    years = {y: run.YearState(100, missing.get(y, 0)) for y in [2021, *BOOKS]}
+    return run.taste(state, "moment", {}, feed, years, books, MODEL, TODAY, check)
 
 
 class TestTaste:
@@ -178,6 +181,43 @@ class TestTaste:
         assert checks == []
         assert "waits for --check" in capsys.readouterr().out
         assert (tmp_path / "feed" / "taste.json").read_text() == text
+
+    @pytest.mark.parametrize(
+        ("missing", "waits"),
+        [({2023: 6}, True), ({2023: 5}, False), ({2021: 100}, False)],
+    )
+    def test_the_check_waits_for_the_index_of_its_book_years(
+        self, tmp_path, checks, capsys, missing, waits
+    ):
+        """With more than 5 % of a book year missing, a due check stores nothing."""
+        stored = _store(tmp_path, date="2026-12-01")
+        text = (tmp_path / "feed" / "taste.json").read_text()
+        verdict = _taste(tmp_path, True, missing=missing)
+        assert checks == ([] if waits else [BOOKS])
+        assert (verdict == stored) is waits
+        assert ((tmp_path / "feed" / "taste.json").read_text() == text) is waits
+        assert (tmp_path / "feed" / "taste.txt").exists() is not waits
+        if waits:
+            assert capsys.readouterr().out == (
+                "feed: the taste check is due and waits for the index\n"
+            )
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            {"sha256": "x", "version": MODEL.version},
+            {"sha256": MODEL.sha256, "version": MODEL.version + 1},
+            None,
+        ],
+    )
+    @pytest.mark.parametrize("check", [False, True])
+    def test_a_verdict_of_another_model_counts_as_none(
+        self, tmp_path, checks, model, check
+    ):
+        """While the check waits, a verdict of other features gives no taste."""
+        _store(tmp_path, model=model)
+        assert _taste(tmp_path, check, missing={2023: 100}) is None
+        assert checks == []
 
     @pytest.mark.parametrize(
         ("changes", "due"),

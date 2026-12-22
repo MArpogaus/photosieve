@@ -5,7 +5,7 @@ import re
 import shutil
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date
 from types import SimpleNamespace
 
@@ -1164,7 +1164,8 @@ class TestMakeFeed:
         """A book year with a photo without an index row trains and has results."""
         root, params, years = home
         (root / "feed").mkdir()
-        (root / "feed" / "taste.json").write_text(json.dumps(PASS))
+        verdict = {**PASS, "model": asdict(MODEL)}
+        (root / "feed" / "taste.json").write_text(json.dumps(verdict))
         fits = []
         fit = run.fit
         monkeypatch.setattr(
@@ -1191,7 +1192,7 @@ class TestMakeFeed:
         root, params, years = home
         seen = []
 
-        def spy(state, name, config, feed, books, model, today, check):
+        def spy(state, name, config, feed, years, books, model, today, check):
             seen.append((name, books, check))
 
         monkeypatch.setattr(run, "taste", spy)
@@ -1218,8 +1219,8 @@ class TestMakeFeed:
         with closing(sqlite3.connect(root / index.FILE)) as con:
             con.execute("DELETE FROM photo WHERE fileid = ?", (int(target.fileid[0]),))
             con.commit()
-        today = date(2026, 12, 22)
-        run.taste(root, "moment", {}, FEED, years[:3], MODEL, today, True)
+        states = _states(years, {years[0]: 1})
+        run.taste(root, "moment", {}, FEED, states, years[:3], MODEL, TODAY, True)
         assert [y.year for y in loaded] == years[:3]
         assert target.fileid[0] in loaded[0].missing
 

@@ -27,7 +27,8 @@ def regenerated(tmp_path_factory):
     config = run.with_overrides(variant("moment"), params)
     feed = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
     books, today = [2021, 2022, 2023], date(2026, 12, 22)
-    run.taste(state, "moment", config, feed, books, MODEL, today, True)
+    states = dict.fromkeys(books, run.YearState(100, 0))
+    run.taste(state, "moment", config, feed, states, books, MODEL, today, True)
     out = root / "new"
     out.mkdir()
     shutil.copy(state / "feed" / "taste.txt", out / "report-moment.txt")

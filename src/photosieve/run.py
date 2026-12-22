@@ -52,7 +52,7 @@ from photosieve.models import Ranker, check_training, fit
 from photosieve.trips import TripRule, with_overrides
 
 # %% Globals
-CONTRACT = 4
+CONTRACT = 5
 
 
 # %% Private helpers

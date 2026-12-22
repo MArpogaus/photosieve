@@ -528,11 +528,16 @@ def test_all_years_build_the_embedder_once(library, tmp_path, monkeypatch):
 
 
 def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
-    """Index all years into a shared directory, then make the feed of a user."""
+    """Index all years whole into a shared directory, then make a user's feed."""
+    lib, truth = library
+    year = truth["years"][-1]
+    rows = data.year_rows(data.read_manifest(lib / "manifest.tsv"), year)
+    days = sorted(rows["datetaken"].dt.strftime("%Y-%m-%d").unique())
     shared = tmp_path / "index"
     shared.mkdir()
     monkeypatch.setenv("PHOTOSIEVE_INDEX_DIR", str(shared))
-    run = _setup(tmp_path, library, years=library[1]["years"][-1:])
+    window = {year: [days[20], days[30]]}
+    run = _setup(tmp_path, library, years=[year], window=window)
     out = run("index", "--all-years").stdout
     assert "index: done" in out
     manifest = data.read_manifest(run.state / "export" / "manifest.tsv")

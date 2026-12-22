@@ -12,7 +12,7 @@ The engine never changes a favorite.
 - The engine (`src/photosieve`) runs in a
   container without network or capabilities. It embeds the 1024 previews
   with the SigLIP 2 vision tower and groups bursts into moments. After a
-  passed backtest, it trains a logistic regression on earlier favorites.
+  passed taste check, it trains a logistic regression on earlier favorites.
   It also finds the trips of each year from the GPS positions.
 - The target `feed` makes the results of the scopes of one user, each
   night: one result per year, trip, month or place. Each result has 3
@@ -40,11 +40,12 @@ development setup is in
 
 ### Usage
 
-First run the backtest on the host. It shows whether the taste model
-beats simple baselines on your favorites. After a pass, the feed ranks
-with the taste model; else it ranks with a quality score. The units of
-rueckschau run the index and the feed each night. The setup, the
-backtest and the logs are in
+The units of rueckschau run the index and the feed each night. Each
+week the feed runs the taste check on the years with 50 or more
+favorites. It shows whether the taste model beats the quality score on
+your favorites. After a pass, the feed ranks with the taste model; else
+it ranks with the quality score. The setup, the taste check and the
+logs are in
 [docs/operations.md](https://github.com/MArpogaus/photosieve/blob/main/docs/operations.md).
 
 ## Contributing

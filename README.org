@@ -46,9 +46,9 @@ development setup is in
 
 *** Usage
 
-First run the backtest on the host. It shows whether the suggestions
-beat simple baselines on your favorites. After a pass, step 2
-installs the unit. Then start the yearly run with "Suggest photos" in
+First run the taste check on the host. It shows whether the
+suggestions beat the quality score on your favorites. After a pass,
+step 2 installs the unit. Then start the yearly run with "Suggest photos" in
 the app of rueckschau, or on the host:
 
 #+begin_src sh
@@ -56,7 +56,7 @@ run0 systemctl start --no-block rueckschau@2026.service
 #+end_src
 
 Then review the tag =rueckschau-2026= in Memories or the albums in the
-Photos app. The setup, the backtest
+Photos app. The setup, the taste check
 and the logs are in
 [[https://github.com/MArpogaus/photosieve/blob/main/docs/operations.md][docs/operations.md]].
 

@@ -328,6 +328,9 @@ Done 2026-12-22, in the pull requests `cloud/feed-engine` and
 
 ### 12. Taste from data (both)
 
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau.
+
 - A book year is a year with enough favorites; the form has no year
   lists.
 - The export marks favorites that the user made in the feed. The test
@@ -389,9 +392,8 @@ library before step 5.
   pages. Open points:
   - undo of a photo hide;
   - the error rows of the scopes form;
-  - a hint on the button "Favorite": a favorite from the feed makes a
-    book year assisted;
-  - advice after the user names the book years;
+  - a hint on the button "Favorite": a favorite from the feed does not
+    count in the taste check;
   - sharper covers on a phone (a `srcset` with the 1024 preview).
 - **Junk in the trash review.** Screenshots, receipts and pocket shots
   as delete candidates. It needs the SigLIP 2 text tower or labels of

@@ -1,7 +1,7 @@
 # Operations
 
-Host commands for the index, the backtest and the feed. The design and
-its reasons are in `docs/design.md`.
+Host commands for the index, the feed and its taste check. The design
+and its reasons are in `docs/design.md`.
 
 ## Before you start
 
@@ -32,41 +32,36 @@ ncu podman run --rm --network=none --cap-drop=all --read-only \
 
 | Key | Meaning |
 |---|---|
-| `years` | The years that `index` embeds and that the backtest may use: the book years. A list of 1 to 100 unique 4-digit years, else every target exits 2. `feed` and `index --all-years` take each year of the manifest. The first `index` run embeds every photo of these years, 40 to 80 min per year on the host. A later run embeds only new or changed photos. |
-| `books.book_years` | Years with complete favorites. A favorite is a photo that you like. These favorites are the labels. |
-| `assisted.assisted_years` | Book years whose favorites came partly from these suggestions. They are no test years. The feed trains on them. In the backtest, they train only test years after them. |
-| `variant` | Variant of the backtest and of the taste score of the feed. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
+| `years` | The years that `index` embeds. A list of 1 to 100 unique 4-digit years, else every target exits 2. `feed` and `index --all-years` take each year of the manifest. The first `index` run embeds every photo of these years, 40 to 80 min per year on the host. A later run embeds only new or changed photos. |
+| `variant` | Variant of the taste check and of the taste score of the feed. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
 | `window` | Optional. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. Set `trips.home` with it: a window holds no home photos. |
 | `trips` | Optional. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home` (`[lat, lon]`; empty estimates it per year). |
 
 The variant file in the image (`params/<variant>.yaml`) holds the
-settings of the variant. Change it only in a new image.
+settings of the variant. Change it only in a new image. The engine
+ignores the blocks `books` and `assisted` of an old `params.yaml`.
 
-A test year is a book year that is not assisted. Its model trains on
-the `train.n_years` other book years nearest to it, before or after.
-It never trains on the test year itself or on an assisted year after
-it. The backtest needs 2 test years. Each test year needs 2 training
-years with favorites that have a preview. For a first test, list only
-the 3 latest book years in both `years` and `book_years`: about one
-night of embedding. Later runs reuse the index.
+A favorite is a photo that you like. The favorites are the labels. A
+book year is a year with at least `taste.min_favorites` favorites (50,
+`params/feed.yaml`). A favorite that you made with the action
+"favorite" of the feed does not count. The engine finds the book years
+in the manifest; no list of years sets them. For a first test, list
+only the 3 latest book years in `years`: about one night of embedding.
+Later runs reuse the index.
 
 ## Feed
 
 The target `feed` makes the results of the scopes of one user. It reads
 `scopes.yaml` in the state directory and writes `feed/results.json` and
-`feed/photos.tsv`. Each key of `scopes.yaml` is optional:
+`feed/photos.tsv`. The one key of `scopes.yaml` is optional:
 
 | Key | Meaning |
 |---|---|
 | `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 4 scopes of the template `/opt/photosieve/scopes.yaml`. |
-| `book_years` | The book years of the user. With `assisted_years`, they replace the lists of `params.yaml` in `evaluate` and `feed`. A missing list is empty. |
-| `assisted_years` | The assisted years of the user. |
 
-The file replaces both lists of years as one unit; without the file the
-lists of `params.yaml` hold. With the file, the `window` and the `trips`
-block of `params.yaml` do not apply. A list of years holds at most 100 unique years of 4
-digits. Each scope
-has exactly these keys:
+Any other key stops the run with exit 2, also `book_years` and
+`assisted_years`. With the file, the `window` and the `trips` block of
+`params.yaml` do not apply. Each scope has exactly these keys:
 
 | Key | Meaning |
 |---|---|
@@ -84,16 +79,18 @@ each burst except its top own photo, worst first. It leaves out
 favorites and photos with more pixels than that top photo. A shared photo
 (`own` is `f` in the manifest) is never in `delete`. A favorite is the
 top photo of its motive or burst. Else the quality score picks the top
-photo of a burst, also in taste mode. A smaller own copy of another own
+photo of a burst, also in taste mode, until the burst measure of the
+taste check passes. A smaller own copy of another own
 photo (`copies.cos` of `params/feed.yaml`) is in `delete` with the larger
 copy as keeper, unless it is a favorite. `picks` leaves out each photo
 of `delete`.
 
-When the last backtest of `variant` passed, one model trains on the
-`n_years` newest book years. Each year then gets its taste score. Else,
-or when the fit fails, each year gets the quality score. It ranks by
-sharpness and exposure; a face adds a small bonus. The backtest baseline
-`quality` uses the same score. Home and trips come from the own photos
+When the stored taste check passed, one model trains on the `n_years`
+newest book years. The feed favorites stay positives there. Each year
+then gets its taste score. Else, or when the fit fails, each year gets
+the quality score. It ranks by sharpness and exposure; a face adds a
+small bonus. The baseline `quality` of the taste check uses the same
+score. Home and trips come from the own photos
 of the user; a shared photo joins the trip of its date. The field `score` of
 each result names the score.
 
@@ -122,8 +119,10 @@ of the burst for a row of `delete`, else 0. It has the header also
 without a row.
 `test/golden/feed_columns.txt` and `test/golden/feed_keys.txt` hold the
 columns and the keys. `params/feed.yaml` of the image sets the burst
-rule and the motives of the feed. Its values and the template scopes
-are starting values.
+rule and the motives of the feed. Its block `taste` sets
+`min_favorites` (50) and `recheck_days` (7). Each is a positive
+integer, else `feed` exits 2. Its values and the template scopes are
+starting values.
 
 The feed covers each year of the manifest. A photo that has a preview
 but no index row drops out until the index has its row. The run prints
@@ -167,9 +166,7 @@ position. Set what you know in the `trips` block of `params.yaml`:
 The target `index` fills `index.sqlite` in the state directory, or in
 `PHOTOSIEVE_INDEX_DIR` when the variable has a value. It embeds and scores the new or
 changed photos of all years in `years`, or of each year of the manifest
-with `--all-years`. `evaluate` and `feed` read the index only. When the
-index lacks a photo that `evaluate` needs, it exits 2 and counts the
-photos per year.
+with `--all-years`. `feed` reads the index only.
 
 The index commits after each batch of 32 photos. `--deadline <s>` stops
 the run after the batch that passes the deadline. The deadline counts
@@ -179,8 +176,8 @@ there. The run prints the photos, the indexed photos and the photos to
 index. Then it prints a line every 30 s with the photos done, the rate
 and the minutes left.
 
-A run of rueckschau starts `index` first, then `evaluate` and `feed`
-for each user. To run a target by hand as the Nextcloud user, set the
+A run of rueckschau starts `index` first, then `feed` for each user.
+To run a target by hand as the Nextcloud user, set the
 variables of "Before you start" first. The block uses the flags of
 `rueckschau-run.sh`, with the shared index in `$STATE/index` and the
 folder of one user in `$DIR`:
@@ -201,22 +198,36 @@ ncu mkdir -p "$STATE/index"
 ```
 
 The engine reads the manifest of the last export of the user. The
-function runs a target by hand, for example `engine evaluate`. Stop the
+function runs a target by hand, for example `engine feed --check`. Stop the
 timer of rueckschau first, or run it while no run is active.
 
-## Backtest
+## Taste check
 
-The nightly run of rueckschau starts `evaluate` for each user with
-book years. It runs when the year lists of the user changed, or when
-the last backtest is older than 7 days. It starts only while the
-budget of the run has time left. Read the result of a user:
+The target `feed` with the flag `--check` runs the taste check of a
+user when the check is due. The nightly run of rueckschau passes
+`--check` while the budget of the run has time left. A check is due
+without `feed/taste.json`, for other book years, or for a new version
+of the features. It is also due 7 days (`taste.recheck_days`) after
+the last check. Without `--check`, `feed` keeps the stored verdict and
+prints that the check waits. Read the result of a user:
 
 ```sh
-ncu sh -c 'cat ~/data/photosieve/users/<user>/evaluate/*.txt'
+ncu sh -c 'cat ~/data/photosieve/users/<user>/feed/taste.txt'
 ```
 
-The variant has a table with the preview coverage per test year, the
-recall of the model and of 3 baselines, and the verdict. Only a variant
-with one photo per moment can pass. When the backtest of a user fails,
-rueckschau deletes its verdict, and the feed of the user takes the
-quality score.
+The check leaves one book year out. Each book year is a test year, and
+its model trains on the `train.n_years` other book years nearest to
+it. The check needs 3 book years. The favorites that you made in the
+feed leave the check. The report has the preview coverage per test
+year, the recall of the model and of 3 baselines, and 2 verdicts:
+
+- The margin: at recall@2fav, the model beats the quality score of the
+  feed by 0.10 or more. Only a variant with one photo per moment can
+  pass. After a pass, the feed takes the taste score.
+- The burst measure: it counts the bursts with an own favorite and
+  another own photo. With at least 20 of them, the taste must put a
+  favorite on top 0.05 more often than the quality score. After a pass,
+  the taste score also picks the keeper of each burst.
+
+With fewer than 3 book years or a fit that fails, the report names the
+reason, and the feed keeps the quality score.

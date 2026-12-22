@@ -10,8 +10,8 @@ The user wants suggestions from the 6,000 to 12,000 photos of each
 year. The feed of each user groups them by year, trip, month or place
 (3.3). The user collects the photos of a printed book in an album. The
 user marks the photos that they like as Nextcloud favorites. The
-favorites of earlier years are the training labels. See
-`docs/operations.md` for `book_years` and `assisted_years`.
+favorites of earlier years are the training labels. A book year is a
+year with enough favorites (4.1).
 
 ### Requirements
 
@@ -35,7 +35,7 @@ use.
 |---|---|---|---|
 | A. Fork Recognize | Queues files, reads previews, writes tags. | Node/TF.js only, tags without scores, model list in 4 places, rebase per NC major, per-file classifier without year-level selection. 7 to 15 days for the fork alone. (notes: recognize_fork.md in rueckschau, docs/research) | rejected |
 | B. ExApp (AppAPI, HaRP) | Official path for Python in Nextcloud. | HaRP on rootless Podman only "permitted with a warning", open failure report; about 8 GB RAM. (nextcloud_integration.md in rueckschau, docs/research) | rejected |
-| C. Facet plus glue | Culling with a keeper budget, taste ranker from favorites. | One maintainer; 8 GB of images and models; 0.8 to 2 s per photo, so 11 to 28 h of CPU for the history; no Nextcloud write-back. (photo_platforms.md) | fallback if the backtest fails |
+| C. Facet plus glue | Culling with a keeper budget, taste ranker from favorites. | One maintainer; 8 GB of images and models; 0.8 to 2 s per photo, so 11 to 28 h of CPU for the history; no Nextcloud write-back. (photo_platforms.md) | fallback if the taste check fails |
 | D. Immich | Large community. | No quality score, no learning from favorites, favorites stay in Immich; no migrator exists. (photo_platforms.md) | rejected |
 | E. Engine, SQL export, occ script | Cheapest; no PHP and no NC-major upkeep; reuses the one-shot unit pattern of the host; engine without secrets or network. | SQL couples to NC tables; write-back is a shell script; no UI. | **first build** |
 | F. Thin PHP app on top of E | Settings page and status inside Nextcloud. | Second language; app install task; `max-version` bump per NC major or the playbook fails; same tag events as E; a root path unit reads a file of the web user (rueckschau, `docs/design.md`). | **built second** (0.2.0) |
@@ -72,22 +72,25 @@ The engine reads these inputs and writes these outputs in `/state`:
 - `export/manifest.tsv`: the manifest, a TSV without header, one row
   per photo of one user, `ORDER BY fileid`. The columns, in order, are
   in `test/golden/columns.txt`. `preview` is the path relative
-  to the preview root, empty when missing.
+  to the preview root, empty when missing. `feed_favorite` is `t` for a
+  favorite that the user made with the action "favorite" of the feed. It
+  is `f` when `favorite` is `f`.
 - The preview root. The adapter mounts it read-only at `/previews`. The engine joins
   it with `preview`. The path is `c1/c2/c3/c4/c5/c6/c7/<fileid>/<file>`,
   where `c1`..`c7` are the first 7 hex characters of `md5(fileid)`;
   `read_manifest` rejects any other path.
-- `params.yaml`, the host values, and `scopes.yaml`, the scopes and the
-  book years of the user (3.3).
+- `params.yaml`, the host values, and `scopes.yaml`, the scopes of the
+  user (3.3).
 - `PHOTOSIEVE_INDEX_DIR`, optional: another directory for
   `index.sqlite`, so that the states of several users share one index.
-- Outputs: `index.sqlite` (3.2), `evaluate/<variant>.txt` and
-  `evaluate/<variant>.json`. The target `feed` writes
-  `feed/results.json` and `feed/photos.tsv`.
+- Outputs: `index.sqlite` (3.2). The target `feed` writes
+  `feed/results.json` and `feed/photos.tsv`. Its taste check writes
+  `feed/taste.json` and `feed/taste.txt` (4.3). The adapter does not
+  read these two files.
 
 The contract between the engine and its adapter is the fixture in
 `test/golden/`. It holds a frozen sample of manifest rows and the
-evaluate report of one small run. `read_manifest` checks
+report of the taste check of one small run. `read_manifest` checks
 the field count and the value of each field. It cannot see two swapped
 columns of one type. The column list is the version of the manifest.
 `test/golden/columns.txt` names the columns in order. The adapter keeps
@@ -132,49 +135,39 @@ Python package `photosieve` with a small driver. Layout:
   (the driver) and `simulations.py` (synthetic data with known truth).
 - `params.yaml` (template of the host values), `scopes.yaml` (template
   of the scopes), `params/features.yaml` (image values),
-  `params/feed.yaml` (burst rule and motives of the feed) and
+  `params/feed.yaml` (burst rule, motives and taste check of the feed) and
   `params/<variant>.yaml`.
 
 The image entry point checks `params.yaml` and the manifest in `/state`
 and runs `python -m photosieve.run <target>` there. Only the target
 `contract` runs without both. The targets are
-`index [--deadline <s>] [--all-years]`, `evaluate`, `feed` and
+`index [--deadline <s>] [--all-years]`, `feed [--check]` and
 `contract`. `contract` prints the contract number (3.1), so that the
 adapter can check it before a run. The driver reads `params/` from the
 image directory and writes into `/state`.
 `/state/params.yaml` holds the host values (template: `params.yaml`):
-`years`, `books.book_years`, `assisted.assisted_years` and `variant`.
-`index` embeds the photos of `years`, and an `evaluate` run may use
-these years. `feed` and `index --all-years` take each year of the
-manifest.
+`years` and `variant`. `index` embeds the photos of `years`. `feed` and
+`index --all-years` take each year of the manifest. The engine ignores
+the blocks `books` and `assisted` of an old file.
 `params/features.yaml` comes from the image:
 embedder, `features_version`, `model_sha256`, the weights path and the
 preview mount. A new image therefore brings new weights and their hash
 together.
 
 Each run first checks that `years` is a list of 1 to 100 unique 4-digit years.
-An `evaluate` or `feed` run then checks `scopes.yaml` (3.3).
-An `evaluate` run then checks the rest of the config. The
-driver exits with code 2 and one message before any heavy work in these
-cases. A year that the run uses is not in `years`. The run uses the test
-years and their training years. Fewer than 2 training years exist.
-`evaluate` trains on the nearest other book years, without assisted
-years after the test year. Fewer than 2 of them have favorites with a
-preview in the manifest, inside the `window`. The backtest has fewer
-than 2 test years. Then the driver runs
-`split` for each year that the run uses:
+A `feed` run then checks `scopes.yaml` (3.3), the name of the variant
+and `params/feed.yaml`. A bad value stops the run with code 2 and one
+message before any heavy work. Then the driver runs `split` for each
+year of the manifest:
 
 | Step | Reads | Writes |
 |---|---|---|
 | index | `export/manifest.tsv`; params `years`, `window`; the previews | `index.sqlite`: one row per photo (fileid, etag, preview, `model_sha256`, `features_version`, float32 SigLIP 2 embedding, dHash, Laplacian, exposure) |
-| split | `export/manifest.tsv`; param `window` | `split/<year>.list.tsv` (fileid, etag, preview; sorted), `split/<year>.meta.feather`, `split/<year>.labels.tsv` |
+| split | `export/manifest.tsv`; param `window` | `split/<year>.list.tsv` (fileid, etag, preview; sorted), `split/<year>.meta.feather`, `split/<year>.labels.tsv` (fileid, favorite, feed_favorite) |
 
-The run then reads the features of these years from the index. A photo
-with a preview but no current row stops it with exit 2. The message
-counts these photos per year. An `evaluate` run never embeds. The
-driver runs the backtest of `variant`. It writes
-`evaluate/<variant>.json` and `evaluate/<variant>.txt` (the printed
-table).
+The run then reads the features of these years from the index. A
+`feed` run never embeds. A photo with a preview but no current row drops
+out of its year (3.3).
 
 `split` always runs, so the code of a new image applies at once. It
 writes identical files when nothing changed.
@@ -231,15 +224,14 @@ photos of each year of the manifest by year, trip, month or place. Each
 part with at least `min_photos` photos is one result. The schema is in
 `docs/operations.md`.
 
-`scopes.yaml` is the file of one user, and each key is optional. Without
-`scopes`, the user gets the template of the image. The file replaces
-`book_years` and `assisted_years` of `params.yaml` as one unit, and a
-missing list is empty. The years join `years`. This applies to
-`evaluate` and `feed`. With the file, the `window` and the `trips` block of `params.yaml` do not apply:
+`scopes.yaml` is the file of one user. Its one key `scopes` is
+optional; without it, the user gets the template of the image. Any other
+key is an error, also `book_years` and `assisted_years`. With the file,
+the `window` and the `trips` block of `params.yaml` do not apply:
 they hold values of the host user, such as a home. A state without the
 file keeps the values of `params.yaml`. So each user can
-have an own state directory with an own backtest, and all states share
-one index. A scope name has at most 32 characters.
+have an own state directory with an own taste check, and all states
+share one index. A scope name has at most 32 characters.
 
 The unit is the motive (4.2). The feed always makes motives, with `tau`
 and `copy` of `params/feed.yaml`. A burst is the part of a moment inside one motive.
@@ -263,9 +255,9 @@ burst as its keeper (column `keeper` of `feed/photos.tsv`). The adapter
 moves a photo to the trash only while its keeper exists, so no burst
 loses its last own photo. Inside a burst, a favorite comes first,
 then the quality score, then the fileid. This holds also when the taste
-score orders the rest, because the taste is not trained to order the
-shots of one burst. Inside a motive, a favorite comes first, then the
-score. So
+score orders the rest, until the burst measure of the taste check
+passes (4.3). Then the taste score takes the place of the quality score
+there. Inside a motive, a favorite comes first, then the score. So
 `best` and `delete` never share a photo, and `picks` leaves out each
 photo of `delete`.
 
@@ -292,16 +284,16 @@ never the larger copy. The run finds the tops and
 the keepers once per year. Each result shows those of its part, so one
 photo has one verdict in all results.
 
-All years of a run get the same kind of score. When the last backtest
-of `variant` passed (`evaluate/<variant>.json`, `decision.pass`), one
-model trains on the `n_years` newest book years. It
-gives each year the taste score. A book year therefore also scores its
+All years of a run get the same kind of score. When the stored taste
+check passed (`feed/taste.json`, `decision.pass`), one model trains on
+the `n_years` newest book years. The feed favorites stay positives
+there. The model gives each year the taste score. A book year therefore also scores its
 own photos, but its favorites stay in the picks anyway. Else, or when
 the fit fails, each year gets the quality score. It is the mean of the
 sharpness rank and 1 minus the larger share of black or white pixels.
 A face adds 0.1, so a face decides only between photos of about the
-same quality. The baseline `quality` of the backtest uses the same
-score, so the backtest compares the taste with the order that it
+same quality. The baseline `quality` of the taste check uses the same
+score, so the check compares the taste with the order that it
 replaces. One fit per night keeps the run of a user short.
 
 A result of a period that has not ended has `open` set. A year or a
@@ -327,20 +319,22 @@ not take whole years out of the feed.
 
 ### 4.1 Data and labels
 
-- The user writes `book_years` by hand after S1. The feed trains on
-  the N newest book years (N is `train.n_years` in the variant, default
-  4). `evaluate` uses the rule of section 4.3.
-- `assisted_years`: book years whose favorites came partly from these
-  suggestions. They are no test years. The feed trains
-  on them. In the backtest, they train only the test years after them
-  (section 4.3).
+- A book year is a year with at least `taste.min_favorites` favorites
+  (`params/feed.yaml`, 50). A favorite that the user made in the feed
+  does not count. The count takes each photo of the year in the
+  manifest, with or without a preview. No list of years sets them.
+- The feed trains on the N newest book years (N is `train.n_years` in
+  the variant, default 4). The taste check uses the rule of 4.3.
+- A feed favorite is a favorite that the user made with the action
+  "favorite" of the feed (manifest column `feed_favorite`). It echoes
+  the order of the feed. So the taste check leaves its row out of every
+  year. The fit of the feed keeps it as a positive.
 - Positive = favorite. Negative = other photos of a book year, except
   moment siblings of a favorite (selection_methods.md).
-- `evaluate` stops with an error when fewer than 2 training years have
-  favorites with a preview. A test year needs 2 training years by the
-  rule of 4.3. Favorites
-  without a preview drop out of training and recall; `evaluate` prints
-  their count per test year.
+- A fit fails when fewer than 2 training years have favorites with a
+  preview. A failed fit in the taste check is a verdict that does not
+  pass. Favorites without a preview drop out of training and recall;
+  the report of the taste check prints their count per test year.
 
 ### 4.2 Model and selection
 
@@ -377,26 +371,45 @@ not take whole years out of the feed.
   among the picks were such copies. The check covers one year, and one
   block of 1000 photos at a time, so memory stays small.
 
-### 4.3 Backtest
+### 4.3 Taste check
 
-- Leave one year out. Every book year that is not assisted is a test
-  year. Its training years are the `train.n_years` other book years
-  nearest to it, before or after; at equal distance the earlier year
-  comes first. The test year never trains its own model. Assisted
-  years train, except those later than the test year: their favorites
-  echo a model that saw the labels of the test year. The backtest
-  needs 2 test years. `evaluate` calls the selection without the labels
-  of the test year.
-- Why: with 2 or 3 book years, a forward-only scheme never gets 2 test
+- Leave one year out. Every book year is a test year. Its training
+  years are the `train.n_years` other book years nearest to it, before
+  or after; at equal distance the earlier year comes first. The test
+  year never trains its own model. The check needs 3 book years. It
+  calls the selection without the labels of the test year.
+- Why: with 3 or 4 book years, a forward-only scheme gets too few test
   years.
+- The rows of feed favorites leave every year, in training and in test.
+  They are no positives, no candidates and no negatives. Their siblings
+  stay as they are.
 - K = |favorites of the test year| and 2 × |favorites of the test
   year|, favorites without a preview included. Metrics: recall@K and moment recall@K.
-- Baselines: random; uniform in time with at most 1 per moment; quality
-  only with moment dedupe.
-- Pass: the variant `moment` beats the best baseline at recall@2×|fav|
-  by at least 0.10 in the mean over test years. The user confirms this
-  proposal before S6. `evaluate` prints one table of the variant and the
-  baselines with the mean, the margin and "pass" or "fail".
+- Baselines: random; uniform in time with at most 1 per moment; the
+  quality score of the feed with moment dedupe. Only the quality score
+  decides. The other 2 baselines give context.
+- Decision: the variant `moment` beats the quality score at
+  recall@2×|fav| by at least 0.10 in the mean over test years. Only a
+  variant with one photo per moment can pass.
+- Burst measure: the check builds each test year as the feed does, with
+  the out-of-fold taste score. It counts the bursts whose own photos
+  hold a favorite and a photo that is no favorite. For each such burst,
+  it asks if the top own photo by the taste score is a favorite. It
+  asks the same for the quality score. The measure passes with at
+  least 20 such bursts over all test years. The share of the taste must
+  reach the share of the quality score plus 0.05.
+- When: `feed --check` runs a due check. A check is due without
+  `feed/taste.json`, for other book years, or for another version of
+  the features (`model`). It is also due when its `date` lies
+  `taste.recheck_days` (7) days back. Without `--check`, `feed` keeps
+  the stored verdict and prints that the check waits. The adapter
+  passes `--check` while its budget has time left.
+- Files: `feed/taste.json` holds `date`, `model`, `book_years`, `rows`,
+  `summary`, `coverage`, `decision` and `burst`. Too few book years or
+  a failed fit give a verdict with a `reason` that does not pass.
+  `feed/taste.txt` is the report for a person: one table of the
+  variant and the baselines, the margin and the burst measure, each
+  with "pass" or "fail".
 - Only aggregates leave the host, and only when the user shares them.
 
 ### 4.4 Trips and events (0.3.0)
@@ -460,9 +473,9 @@ slower (estimate):
   than a day under load, cap `years` to the newest 5 or 6 book years.
 - A later `index` run embeds only the new photos: 40 to 80 min for a
   new year on the host.
-- `evaluate`: about a minute per test year on synthetic data. Peak RSS
+- Taste check: about a minute per test year on synthetic data. Peak RSS
   on synthetic years of 12k photos: 1.3 GB to fit 4 years, 1.5 GB for a
-  backtest over 8 years. S4 measures the host.
+  check over 8 years. S4 measures the host.
 - Start when the Recognize queue is empty and in the day.
 - Missing previews: S1 counts them per year with hours and GB; backfill
   per year (`occ preview:generate-all --path`), not for the whole
@@ -472,12 +485,12 @@ slower (estimate):
 
 | Failure | Handling |
 |---|---|
-| Preview missing | counted per test year in `evaluate/<variant>.txt`; backfill (6), re-run |
+| Preview missing | counted per test year in `feed/taste.txt`; backfill (6), re-run |
 | No EXIF date | wrong year; S1 counts |
-| Fewer than 2 test years | no backtest; reported |
-| No positives | engine stops |
+| Fewer than 3 book years | no taste check; the reason in `feed/taste.json`; quality score |
+| No positives | the fit fails; quality score, and the taste check does not pass |
 | Engine fails, reboot | the next `index` run goes on after the last committed batch |
-| Photo without index row | `evaluate` exits 2 with the count; run `index`. `feed` leaves the photo out and counts it per year |
+| Photo without index row | `feed` and its taste check leave the photo out; `feed` counts it per year |
 
 ## 8. Security
 
@@ -504,8 +517,8 @@ slower (estimate):
    engine and tests on synthetic data, then image and CI.
    The user creates the GitHub repo and allows pushes. The user adds
    the secret `SIGNING_SECRET` of the environment `release` and sets
-   the package visibility (Q2). The user runs S1, then the backtest on
-   the host. The agent runs S2 on the test VM.
+   the package visibility (Q2). The user runs S1, then the taste check
+   on the host. The agent runs S2 on the test VM.
 2. After a pass in S6: step 2, with the selfhosted cycle. The cycle is
    a fresh VM, a deploy, a second deploy with `changed=0` and
    `functional_test.sh`. The test checks that the unit exists and is
@@ -517,12 +530,12 @@ slower (estimate):
 
 | ID | Question | Who, where |
 |---|---|---|
-| S1 | Favorites per year (gives `book_years`); photos outside the home storage; 1024 preview coverage incl. pre-NC-33 previews; no EXIF date; production `dbuser` | user, host, read-only SQL from the agent |
+| S1 | Favorites per year (gives the book years); photos outside the home storage; 1024 preview coverage incl. pre-NC-33 previews; no EXIF date; production `dbuser` | user, host, read-only SQL from the agent |
 | S2 | `--cgroups=split` limits, SELinux `:Z` with the nested `export:ro` mount, preview permissions, nested `systemd-run`, a stop of the root unit stops the inner unit, journal commands, activity entries; the feed unit and its timer with SELinux, the bridge as `www-data`, the app install | agent on the test VM (user starts it) |
 | S3 | CI build and sign by digest; host pulls; image size | agent (CI), agent on the VM |
-| S4 | Time and peak RSS per photo and of `evaluate` under load | user, host |
+| S4 | Time and peak RSS per photo and of the taste check under load | user, host |
 | S5 | The driver with the production run flags: read-only root, index reuse, unchanged lists compute nothing | agent, sandbox |
-| S6 | Backtest pass or fail | user, host |
+| S6 | Taste check pass or fail | user, host |
 
 ## 10. Open questions
 

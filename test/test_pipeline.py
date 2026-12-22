@@ -265,8 +265,16 @@ def test_assisted_years_reach_the_backtest(library, tmp_path):
             "no collection 'nope'; the collections are year",
         ),
         (("index", "--deadline", "0"), {}, "not a positive number of seconds: 0"),
-        (("index",), {"years": [2023, 2023]}, "years must be a list of unique 4-digit"),
-        (("import-npz",), {"years": "2023"}, "years must be a list of unique 4-digit"),
+        (
+            ("index",),
+            {"years": [2023, 2023]},
+            "years must be a list of at most 100 unique 4-digit",
+        ),
+        (
+            ("import-npz",),
+            {"years": "2023"},
+            "years must be a list of at most 100 unique 4-digit",
+        ),
         (
             YEAR_TARGET,
             {"collections": None},

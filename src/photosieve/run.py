@@ -40,6 +40,7 @@ from photosieve.feed import (
     photo_table,
     quality_score,
     read_user,
+    read_years,
     structure,
     year_results,
 )
@@ -90,14 +91,8 @@ def _fail(err: Exception) -> int:
 
 
 def _check_years(params: dict) -> None:
-    years = params.get("years")
-    if (
-        not isinstance(years, list)
-        or not years
-        or any(type(y) is not int or not 1000 <= y <= 9999 for y in years)
-        or len(set(years)) != len(years)
-    ):
-        raise ValueError("years must be a list of unique 4-digit years")
+    if not read_years(params.get("years"), "years"):
+        raise ValueError("years must not be empty")
 
 
 def _check_number(

@@ -88,11 +88,15 @@ class TestYears:
     @pytest.mark.parametrize(
         "params",
         [{}, {"years": []}, {"years": 2024}, {"years": "2024"}, {"years": [2024, 2024]},
-         {"years": ["2024"]}, {"years": [True]}, {"years": [20245]}, {"years": None}],
+         {"years": ["2024"]}, {"years": [True]}, {"years": [20245]}, {"years": None},
+         {"years": list(range(2000, 2101))}],
     )  # fmt: skip
     def test_bad_years_fail(self, params):
-        """Each value that is no list of unique 4-digit years fails the check."""
-        with pytest.raises(ValueError, match="years must be a list of unique 4-digit"):
+        """A value that is no list of 1 to 100 unique 4-digit years fails."""
+        rule = (
+            "^years must (be a list of at most 100 unique 4-digit years|not be empty)$"
+        )
+        with pytest.raises(ValueError, match=rule):
             run._check_years(params)
 
     @pytest.mark.parametrize("years", [[2024], [2026, 2022, 2023]])

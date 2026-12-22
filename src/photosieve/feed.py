@@ -152,7 +152,27 @@ def _entry(entry: object) -> Scope:
     return Scope(name, entry["by"], minimum, size, entry["spread"])
 
 
-def _years(value: object, key: str) -> list[int]:
+def read_years(value: object, key: str) -> list[int]:
+    """Check a list of years and return it sorted.
+
+    Parameters
+    ----------
+    value : object
+        The value of ``key``.
+    key : str
+        The name of the value, for the error.
+
+    Returns
+    -------
+    list[int]
+        The years, sorted; empty for an empty list.
+
+    Raises
+    ------
+    ValueError
+        If the value is no list of at most ``MAX_YEARS`` unique 4-digit
+        years.
+    """
     if (
         not isinstance(value, list)
         or len(value) > MAX_YEARS
@@ -266,7 +286,7 @@ def read_user(content: object, template: object) -> User:
     scopes = read_scopes(
         {"scopes": content["scopes"]} if "scopes" in content else template
     )
-    books, assisted = (_years(content.get(k, []), k) for k in USER_KEYS[1:])
+    books, assisted = (read_years(content.get(k, []), k) for k in USER_KEYS[1:])
     return User(scopes, books, assisted)
 
 

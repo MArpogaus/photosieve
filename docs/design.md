@@ -515,7 +515,8 @@ slower (estimate):
   new year on the host.
 - Taste check: about a minute per test year on synthetic data. Peak RSS
   on synthetic years of 12k photos: 1.3 GB to fit 4 years, 1.5 GB for a
-  check over 8 years. S4 measures the host.
+  check over 8 years. The feed needs up to 1.8 GB: 45,000 photos with 50
+  scopes by place. S4 measures the host.
 - Missing previews: S1 counts them per year with hours and GB; backfill
   per year (`occ preview:generate-all --path`), not for the whole
   library.

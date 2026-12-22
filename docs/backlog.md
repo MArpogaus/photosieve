@@ -466,7 +466,7 @@ AppAPI and Talk. Where no app gives a pattern, the defensive default:
 ## Open review findings
 
 1. Unchecked until the first host run: the cgroup delegation of
-   `MemoryMax` and `CPUQuota`, the memory peak.
+   `MemoryMax` and `CPUQuota`, the effect of `OOMPolicy`, the memory peak.
 
 ## Learnings
 

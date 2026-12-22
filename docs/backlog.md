@@ -32,7 +32,8 @@ production host still runs the old `photobook` names.
    - Picks: the best photos of the scope, by taste and quality, up to a
      size.
    - Best: the top photo of each motive or burst.
-   - Delete candidates: the other photos of a motive or burst.
+   - Delete candidates: the other own photos of a burst. Each names the
+     top own photo of its burst as its keeper.
 5. Score: the favorites of a user train the score of that user. Each
    view reads it, and no view trains a model of its own.
 6. Reuse: a new scope or view is a new grouping or a new selection of this
@@ -129,7 +130,7 @@ Only the favorites give a ground truth. The backtest measures how well
 the model finds them in a year. The user reviews the albums in Memories.
 
 The albums reset to the picks in each run (rueckschau `docs/design.md`
-2.3). The feed of step 8 changes this.
+2.3).
 
 ## Plan (agreed 2026-12-14)
 
@@ -157,6 +158,9 @@ and the targets of the app stay.
   units, no `/etc/rueckschau.env`, no `--machine=` hops.
 - `rueckschau-index.timer` starts at 03:30, after the nightly reboot,
   with `RuntimeMaxSec=3h`. The first backfill runs as a one-off job.
+- The feed timer of step 7 also starts at 03:30 and also indexes, and
+  both runs lock the same state. One timer runs the index and then the
+  feed. The feed run gets its own script, so no script switches modes.
 - The 36 h run limit and the 37 h stale rule go away: a collection run
   takes minutes.
 
@@ -165,12 +169,14 @@ and the targets of the app stay.
 - `occ rueckschau:export <user>` writes the manifest to stdout through
   the database connection of Nextcloud. The host needs no `psql` and
   no `podman exec` into the database. The export runs in a read-only
-  transaction. Step 9 adds a second export for the faces.
+  transaction. It takes the shares as the feed export does. The faces
+  come with "people" (see the end of the plan).
 - `occ rueckschau:take-request` returns and removes a waiting request.
   A user timer runs it every 5 min and starts the run.
 - `occ rueckschau:import <year>` reads the result files on stdin and
-  checks them as the bridge does today. `rueckschau-bridge.sh` goes
-  away.
+  checks them as the bridge does today. `occ rueckschau:feed <user>`
+  does the same for the feed files of a user. `rueckschau-bridge.sh`
+  goes away.
 
 ### 5. Install (rueckschau)
 
@@ -221,8 +227,8 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
   `scopes.yaml` names the book years of the user.
 - A result id holds the scope and the key of its group, so it stays
   across runs. The key of a place is a hash of its name.
-- The collections `year` and `trips` stay until step 8 replaces their
-  pages.
+- The collections `year` and `trips` stay until the follow-up of step 8
+  replaces their pages.
 
 ### 7. Users (rueckschau)
 
@@ -236,8 +242,8 @@ come next and move the feed too.
 - A run takes each user who turned Rückschau on. It runs the export
   per user, updates the index once on all exports, then runs the target
   `feed` per user. Each user has an own state directory.
-- A nightly timer starts it; step 3 makes it a user unit. A run of all
-  users takes at most 1 h on the host.
+- A nightly timer starts it; step 3 makes it a user unit. The index and
+  the start of a backtest keep to 1 h on the host.
 
 ### 8. Feed pages (rueckschau)
 
@@ -308,7 +314,6 @@ people (the faces of Recognize per user) and a hook in Memories.
   cluster of the GPS photos, wherever it is. Time at home then also
   splits into such groups, by a gap without photos or by month. The
   engine keeps collecting features only; the scopes keep the grouping.
-  This replaces the home of each user (agreed 2026-12-22).
 - **Stable trip key.** Today a trip keeps its id while its first day
   keeps its photos. A key that survives the delete of that day keeps
   the saved and hidden state of the trip.
@@ -338,9 +343,11 @@ AppAPI and Talk. Where no app gives a pattern, the defensive default:
 
 1. DB: a role with `SELECT` on the read tables only, read-only by
    default (no reference).
-2. Worker scope: export and previews of the configured user only.
-3. Results into app data: name allowlist, size cap, format check; the
-   app reads through `IAppData` and never renders them as HTML.
+2. Worker scope: decided by D9 of the feed. The run exports each user
+   who turned the feed on and indexes the previews of all of them.
+3. Results into app data: name allowlist, size cap, format check. The
+   app reads the files in the data directory after it checks the user
+   id and the name, and never renders them as HTML.
 4. Web request to the host: root reads the request file without
    following links, at most 16 bytes, regular files only.
 5. Tags and albums: restricted tag, add only, never remove what the

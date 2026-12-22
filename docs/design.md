@@ -146,9 +146,8 @@ Python package `photosieve` with a small driver. Layout:
   `params/feed.yaml` (burst rule, motives and taste check of the feed) and
   `params/<variant>.yaml`.
 
-The image entry point checks `params.yaml` and the manifest in `/state`
-and runs `python -m photosieve.run <target>` there. Only the target
-`contract` runs without both. The targets are
+The image entry point runs `python -m photosieve.run <target>` in
+`/state`. Only the target `contract` runs without a state. The targets are
 `index [--deadline <s>] [--all-years]`, `feed [--check]` and
 `contract`. `contract` prints the contract number (3.1), so that the
 adapter can check it before a run. The driver reads `params/` from the

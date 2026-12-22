@@ -1,6 +1,5 @@
 """Shared fixtures: one synthetic library per test worker."""
 
-from contextlib import closing
 from pathlib import Path
 
 import numpy as np
@@ -107,25 +106,3 @@ def trip_years(trip_library, tmp_path_factory) -> dict[int, data.YearData]:
 def years(state, library) -> dict[int, data.YearData]:
     """All synthetic years, loaded."""
     return {y: index.load_year(state, y, MODEL) for y in library[1]["years"]}
-
-
-def old_cache(source: Path, state: Path, year: int, files, model=MODEL) -> None:
-    """Write the old cache files of one year from the index rows of ``source``."""
-    keys = files[files["preview"] != ""].reset_index(drop=True)
-    with closing(index.connect(source)) as con:
-        table, emb = index._features(con, keys["fileid"])
-    rows = keys.merge(table, on="fileid")
-    (state / "embed").mkdir(parents=True, exist_ok=True)
-    (state / "quality").mkdir(exist_ok=True)
-    np.savez(
-        state / "embed" / f"{year}.npz",
-        fileid=rows["fileid"].to_numpy(np.int64),
-        etag=rows["etag"].to_numpy(str),
-        preview=rows["preview"].to_numpy(str),
-        emb=emb,
-        model_sha256=np.str_(model.sha256),
-        features_version=np.int64(model.version),
-    )
-    rows.assign(features_version=model.version).to_feather(
-        state / "quality" / f"{year}.feather"
-    )

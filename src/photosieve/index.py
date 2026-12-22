@@ -12,8 +12,6 @@ read. The target ``index`` tries such a photo again in each run.
 # %% Imports
 import os
 import sqlite3
-import sys
-import zipfile
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -38,7 +36,6 @@ KEYS = ["fileid", "etag", "preview"]
 QUALITY = ["dhash", *QUALITY_COLUMNS]
 ABSENT, UNREADABLE, READY = 0, 1, 2
 CHUNK = 500
-BAD_FILE = (OSError, EOFError, KeyError, ValueError, zipfile.BadZipFile)
 COLUMNS = (
     "fileid INTEGER PRIMARY KEY",
     "etag TEXT NOT NULL",
@@ -119,26 +116,6 @@ def _width(con: sqlite3.Connection, model: Model) -> int:
 
 def _absent(files: pd.DataFrame, have: np.ndarray) -> int:
     return int(((have == ABSENT) & (files["preview"] != "")).to_numpy().sum())
-
-
-def _read_npz(path: Path, model: Model) -> tuple[pd.DataFrame, np.ndarray]:
-    with np.load(path) as npz:
-        if Model(str(npz["model_sha256"]), int(npz["features_version"])) != model:
-            raise ValueError("other model hash or features version")
-        keys, emb = pd.DataFrame({k: npz[k] for k in KEYS}), npz["emb"]
-    if len(keys) != len(emb):
-        raise ValueError(f"{len(keys)} keys but {len(emb)} embeddings")
-    return keys.astype({"fileid": "int64", "etag": str, "preview": str}), emb
-
-
-def _read_feather(path: Path, model: Model) -> pd.DataFrame:
-    table = pd.read_feather(path)
-    missing = [c for c in [*KEYS, *QUALITY, "features_version"] if c not in table]
-    if missing:
-        raise ValueError(f"lacks the columns {missing}")
-    if not (table["features_version"] == model.version).all():
-        raise ValueError("other features version")
-    return table.astype({"fileid": "int64", "etag": str, "preview": str})
 
 
 # %% Public functions
@@ -383,48 +360,3 @@ def load_year(state: Path, year: int, model: Model, partial: bool = False) -> Ye
         missing=missing,
         missing_favorites=np.intersect1d(missing, favorites),
     )
-
-
-def import_npz(
-    con: sqlite3.Connection, state: Path, manifest: pd.DataFrame, model: Model
-) -> int:
-    """Move the rows of the old per-year cache files into the index.
-
-    The files are ``embed/<year>.npz`` and ``quality/<year>.feather``. A row
-    moves when both files hold it, the manifest lists its fileid, etag and
-    preview path, and the index holds no current row with features for it.
-    A pair of files with another model hash or features version, or that
-    cannot be read, is skipped with a line on stderr. The files stay.
-
-    Parameters
-    ----------
-    con : sqlite3.Connection
-        From :func:`connect` with ``write``.
-    state : Path
-        State directory with ``embed/`` and ``quality/``.
-    manifest : pd.DataFrame
-        Output of :func:`photosieve.data.read_manifest`.
-    model : Model
-        The current version of the features.
-
-    Returns
-    -------
-    int
-        Rows written.
-    """
-    total = 0
-    for path in sorted((state / "embed").glob("*.npz")):
-        try:
-            keys, emb = _read_npz(path, model)
-            table = _read_feather(state / "quality" / f"{path.stem}.feather", model)
-        except BAD_FILE as err:
-            print(f"photosieve: skip {path.stem}: {err!r}", file=sys.stderr)
-            continue
-        rows = keys.assign(_row=np.arange(len(keys)))
-        rows = rows.merge(table, on=KEYS).merge(manifest[KEYS], on=KEYS)
-        rows = rows.drop_duplicates("fileid").reset_index(drop=True)
-        rows = rows[status(con, rows, model) != READY].reset_index(drop=True)
-        store(con, rows, model, rows, emb[rows["_row"].to_numpy()])
-        print(f"import-npz {path.stem}: {len(rows)} of {len(keys)} rows")
-        total += len(rows)
-    return total

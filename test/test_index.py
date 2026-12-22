@@ -7,7 +7,7 @@ from contextlib import closing
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import MODEL, old_cache
+from conftest import MODEL
 
 from photosieve import data, features, index
 
@@ -278,73 +278,3 @@ class TestLoadYear:
         want = set(windowed.loc[windowed["preview"] != "", "fileid"])
         assert 0 < len(want) < len(days)
         assert set(loaded.fileid) == want
-
-
-def _import(state, manifest):
-    state.mkdir(exist_ok=True)
-    with closing(index.connect(state, write=True)) as con:
-        return index.import_npz(con, state, manifest, MODEL)
-
-
-class TestImportNpz:
-    """The one-off move of the old cache files into the index."""
-
-    @pytest.fixture
-    def old(self, lib, tmp_path):
-        """Return a state with the old cache files of two years and the source rows."""
-        files, root, manifest, _ = lib
-        source = tmp_path / "source"
-        _update(source, files, root)
-        state = tmp_path / "old"
-        for year, part in manifest[manifest["fileid"].isin(files["fileid"])].groupby(
-            "year"
-        ):
-            old_cache(source, state, year, part[index.KEYS])
-        return state, manifest, _rows(source)
-
-    def test_rows_move_unchanged(self, old, capsys):
-        """Every row lands in the index as the index itself would write it."""
-        state, manifest, want = old
-        assert _import(state, manifest) == len(want)
-        pd.testing.assert_frame_equal(_rows(state), want)
-        assert "import-npz" in capsys.readouterr().out
-        assert (state / "embed").exists()
-
-    def test_second_import_writes_nothing(self, old):
-        """Rows that the index already holds with features stay."""
-        state, manifest, _ = old
-        _import(state, manifest)
-        assert _import(state, manifest) == 0
-
-    def test_stale_rows_stay_out(self, old):
-        """A row whose etag the manifest no longer lists is not moved."""
-        state, manifest, want = old
-        edited = manifest.copy()
-        edited.loc[edited["fileid"] == want["fileid"][0], "etag"] = "changed"
-        assert _import(state, edited) == len(want) - 1
-        assert want["fileid"][0] not in set(_rows(state)["fileid"])
-
-    @pytest.mark.parametrize("damage", ["model", "version", "npz", "feather"])
-    def test_foreign_or_broken_files_are_skipped(self, old, capsys, damage):
-        """Other versions and unreadable files skip their year with a line."""
-        state, manifest, want = old
-        year = min(p.stem for p in (state / "embed").glob("*.npz"))
-        npz, feather = (
-            state / "embed" / f"{year}.npz",
-            state / "quality" / f"{year}.feather",
-        )
-        if damage == "npz":
-            npz.write_bytes(b"not a cache file")
-        elif damage == "feather":
-            feather.unlink()
-        else:
-            path = feather if damage == "version" else npz
-            if damage == "version":
-                pd.read_feather(path).assign(features_version=2).to_feather(path)
-            else:
-                with np.load(path) as old_npz:
-                    values = {k: old_npz[k] for k in old_npz.files}
-                np.savez(path, **{**values, "model_sha256": np.str_("x")})
-        moved = _import(state, manifest)
-        assert 0 < moved < len(want)
-        assert f"skip {year}" in capsys.readouterr().err

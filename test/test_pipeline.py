@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
-from conftest import REPO, old_cache, variant
+from conftest import REPO, variant
 
 from photosieve import data, features, index, trips
 from photosieve import run as driver
@@ -271,7 +271,7 @@ def test_assisted_years_reach_the_backtest(library, tmp_path):
             "years must be a list of at most 100 unique 4-digit",
         ),
         (
-            ("import-npz",),
+            ("feed",),
             {"years": "2023"},
             "years must be a list of at most 100 unique 4-digit",
         ),
@@ -356,25 +356,6 @@ def test_wrong_preview_root_fails_the_index(library, tmp_path):
     proc = run("index", check=False)
     assert proc.returncode != 0
     assert "is the preview root mounted?" in proc.stderr
-
-
-def test_import_npz_gives_the_same_picks(library, tmp_path):
-    """Rows moved from the old cache files give the picks of a fresh index."""
-    (tmp_path / "a").mkdir()
-    (tmp_path / "b").mkdir()
-    fresh = _setup(tmp_path / "a", library)
-    _pick_year(fresh)
-    moved = _setup(tmp_path / "b", library)
-    manifest = data.read_manifest(moved.state / "export" / "manifest.tsv")
-    for year in moved.truth["years"]:
-        files = manifest.loc[manifest["year"] == year, index.KEYS]
-        old_cache(fresh.state, moved.state, year, files, fresh.model)
-    out = moved("import-npz").stdout
-    total = len(_with_preview(manifest, moved.truth["years"]))
-    assert f"import-npz: {total} rows" in out
-    assert _to_do(_pick_year(moved)) == [0]
-    year = moved.truth["years"][-1]
-    assert _select(moved.state, year) == _select(fresh.state, year)
 
 
 def test_variant_name_with_dash_and_digits_runs(library, tmp_path):

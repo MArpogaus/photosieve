@@ -5,7 +5,6 @@
 target ``index`` embeds and scores the new or changed photos of the years
 in ``years``, or of each year of the manifest with ``--all-years``.
 ``collection <name> <year>`` and ``evaluate`` only read the index.
-``import-npz`` moves the rows of the old cache files into the index.
 ``contract`` prints the contract number. ``feed`` makes the results of
 the scopes in ``scopes.yaml`` for the user of the manifest.
 """
@@ -608,8 +607,7 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
     Parameters
     ----------
     args : argparse.Namespace
-        ``target`` (``index``, ``import-npz``, ``collection``, ``evaluate`` or
-        ``feed``),
+        ``target`` (``index``, ``collection``, ``evaluate`` or ``feed``),
         ``deadline`` and ``all_years`` for ``index``, ``name`` and ``year``
         for ``collection``.
     src : Path
@@ -638,11 +636,6 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
         if args.all_years:
             params = {**params, "years": _all_years(manifest), "window": {}}
         return index_photos(manifest, params, features, state, args.deadline)
-    if args.target == "import-npz":
-        with closing(index.connect(state, write=True)) as con:
-            moved = index.import_npz(con, state, manifest, model)
-        print(f"import-npz: {moved} rows")
-        return 0
     try:
         user = _user(state, src)
     except ValueError as err:
@@ -697,7 +690,6 @@ def main(argv: list[str] | None = None) -> int:
     indexing.add_argument(
         "--all-years", action="store_true", help="index each year of the manifest"
     )
-    targets.add_parser("import-npz", help="move the old cache files into the index")
     chosen = targets.add_parser("collection", help="pick the photos of a collection")
     chosen.add_argument("name", help="name of an entry of collections")
     chosen.add_argument("year", type=_year, help="year of the photos")

@@ -22,13 +22,13 @@ favorites of earlier years are the training labels. See
 | R2 | Learn the user's taste from the favorites of earlier book years. |
 | R3 | Never change favorites. A favorite is a photo that the user likes. |
 | R4 | Run on the existing host: Nextcloud 35 pod, rootless Podman, Ansible, Fedora CoreOS with SELinux, CPU only, memory ceilings. |
-| R5 | Memories stays the UI. The user reviews the suggestions there. |
+| R5 | The year run puts its suggestions into albums and tags that Memories shows. The feed has own pages in the app. A Memories hook comes after a release on the app store. |
 | R6 | Low maintenance; the user's conventions (Python, Ansible, signed images). |
 | R7 | The user leans to a real Nextcloud app. A cheaper first build that grows into the app is welcome. |
 | R8 | Near-duplicates and bursts: suggest at most the best one; copies in 4.2. |
 
-Non-goals: book layout or export, app store release, videos, a face
-management UI, several Nextcloud users per deployment, live use.
+Non-goals: book layout or export, videos, a face management UI, live
+use.
 
 ## 2. Options
 
@@ -296,7 +296,8 @@ the sizes and minimums of the template `scopes.yaml` are starting
 values. No test on a real library set them yet.
 
 Each result has 3 views of the same scores. `picks` keeps the
-favorites of the part. It fills the size with one photo per motive
+favorites of the part. A part with more favorites than the size picks
+among its favorites only. It fills the size with one photo per motive
 (`select`) or with an equal share per day (`select_events` with
 exponent 0). `best`
 is the top photo of each motive. `delete` is every other photo of a

@@ -1017,6 +1017,21 @@ class TestMakeFeed:
         assert (photos.loc[delete, "keeper"] > 0).all()
         assert (photos.loc[~delete, "keeper"] == 0).all()
 
+    def test_a_delete_row_holds_the_etags_of_the_manifest(self, home, library):
+        """A row of delete holds the etags of the photo and its keeper; others none."""
+        root, _, years = home
+        assert _make(root, years) == 0
+        manifest = data.read_manifest(library[0] / "manifest.tsv")
+        etag = manifest.set_index("fileid")["etag"]
+        path = root / "feed" / "photos.tsv"
+        photos = pd.read_csv(path, sep="\t", keep_default_na=False)
+        delete = photos[photos["view"] == "delete"]
+        assert len(delete)
+        assert delete["etag"].tolist() == etag.loc[delete["fileid"]].tolist()
+        assert delete["keeper_etag"].tolist() == etag.loc[delete["keeper"]].tolist()
+        rest = photos.loc[photos["view"] != "delete", ["etag", "keeper_etag"]]
+        assert (rest == "").all(axis=None)
+
     def test_no_result_writes_the_header(self, home):
         """A feed without results still has the columns of photos.tsv."""
         root, _, years = home

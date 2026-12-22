@@ -38,6 +38,7 @@ MANIFEST_COLUMNS = (
 )
 META_COLUMNS = (
     "fileid",
+    "etag",
     "epoch",
     "datetaken",
     "w",

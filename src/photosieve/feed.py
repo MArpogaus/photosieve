@@ -65,8 +65,17 @@ MAX_SCOPES = 50
 MAX_NAME = 32
 NAME = re.compile(r"[a-z0-9_-]+")
 FACE_BONUS = 0.1
-PHOTO_COLUMNS = ("result", "view", "rank", "fileid", "score", "keeper")
-PHOTO_TYPES = ("str", "str", "int64", "int64", "float64", "int64")
+PHOTO_COLUMNS = (
+    "result",
+    "view",
+    "rank",
+    "fileid",
+    "score",
+    "keeper",
+    "etag",
+    "keeper_etag",
+)
+PHOTO_TYPES = ("str", "str", "int64", "int64", "float64", "int64", "str", "str")
 
 
 # %% Classes
@@ -621,9 +630,11 @@ def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
     -------
     tuple[list[dict], pd.DataFrame]
         One entry per result, and one row per photo of a view with the
-        columns ``PHOTO_COLUMNS``.
+        columns ``PHOTO_COLUMNS``. A row of ``delete`` holds the etags of the
+        photo and of its keeper; the other rows hold empty text there.
     """
     score_of = pd.Series(s.score, index=s.target.fileid)
+    etag_of = s.target.meta.set_index("fileid")["etag"]
     favorite = s.target.favorite
     results, tables = [], []
     for scope in scopes:
@@ -649,16 +660,21 @@ def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
             )
             for name in VIEWS:
                 ids = found[name]
-                tables.append(
-                    pd.DataFrame(
-                        {
-                            "result": rid,
-                            "view": name,
-                            "rank": np.arange(1, len(ids) + 1),
-                            "fileid": ids,
-                            "score": score_of.loc[ids].to_numpy().round(4),
-                            "keeper": found["keeper"] if name == "delete" else 0,
-                        }
-                    )
+                table = pd.DataFrame(
+                    {
+                        "result": rid,
+                        "view": name,
+                        "rank": np.arange(1, len(ids) + 1),
+                        "fileid": ids,
+                        "score": score_of.loc[ids].to_numpy().round(4),
+                        "keeper": 0,
+                        "etag": "",
+                        "keeper_etag": "",
+                    }
                 )
+                if name == "delete":
+                    table["keeper"] = found["keeper"]
+                    table["etag"] = etag_of.loc[ids].to_numpy()
+                    table["keeper_etag"] = etag_of.loc[found["keeper"]].to_numpy()
+                tables.append(table)
     return results, photo_table(tables)

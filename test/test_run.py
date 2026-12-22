@@ -309,8 +309,8 @@ class TestContract:
         assert golden.read_text() == f"{run.CONTRACT}\n"
 
     def test_largest_size_is_part_of_the_contract(self):
-        """The largest size of a scope is part of contract 6."""
-        assert (run.CONTRACT, models.K_MAX) == (6, 500)
+        """The largest size of a scope is part of contract 7."""
+        assert (run.CONTRACT, models.K_MAX) == (7, 500)
 
 
 class TestTargets:

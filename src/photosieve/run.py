@@ -47,7 +47,7 @@ from photosieve.models import Ranker, fit
 from photosieve.trips import TripRule, with_overrides
 
 # %% Globals
-CONTRACT = 6
+CONTRACT = 7
 TASTE_KEYS = ("min_favorites", "recheck_days")
 
 

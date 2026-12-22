@@ -260,6 +260,40 @@ class TestUserParams:
         assert run._with_user(params, User([], None, None)) == params
 
 
+class TestFeedParams:
+    """The driver checks params/feed.yaml before any work."""
+
+    @pytest.mark.parametrize("cos", [0, 1.5, -0.2, "x", None, True, [0.9]])
+    def test_bad_cos_stops_the_feed(self, library, tmp_path, capsys, cos):
+        """A copies.cos that is no number in (0, 1] exits 2 before any split."""
+        src, root = tmp_path / "src", tmp_path / "state"
+        shutil.copytree(REPO / "params", src / "params")
+        feed_yaml = {**FEED, "copies": {"cos": cos}}
+        (src / "params" / "feed.yaml").write_text(yaml.safe_dump(feed_yaml))
+        root.mkdir()
+        manifest = data.read_manifest(library[0] / "manifest.tsv")
+        params = {"variant": "moment", "window": {}}
+        assert run._feed(manifest, params, src, root, MODEL, _scopes()) == 2
+        assert "copies.cos of feed must be a number in (0, 1]" in (
+            capsys.readouterr().err
+        )
+        assert not (root / "split").exists()
+
+    @pytest.mark.parametrize(
+        "content",
+        [{}, {"copies": None}, {"copies": {}}, {"copies": 0.98}, {"copies": [1]}],
+    )
+    def test_missing_cos_fails_the_check(self, content):
+        """copies.cos has no default in the code: params/feed.yaml must set it."""
+        with pytest.raises(ValueError, match=r"copies\.cos of feed must be a number"):
+            run._check_copies(content)
+
+    @pytest.mark.parametrize("cos", [1, 1.0, 0.01, 0.98])
+    def test_good_cos_passes_the_check(self, cos):
+        """The check accepts every number above 0 up to and including 1."""
+        run._check_copies({"copies": {"cos": cos}})
+
+
 class TestQualityScore:
     """The quality score needs no favorites."""
 

@@ -5,7 +5,7 @@ import dataclasses
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import merging_motive, plan, true_inputs, variant
+from conftest import merging_motive, true_inputs, variant
 
 from photosieve import feed, metrics, models
 from photosieve.models import choose
@@ -240,6 +240,17 @@ class TestBacktest:
                 years, truth["years"][:2], truth["years"][:1], variant("moment")
             )
 
+    def test_no_positives_stop_the_backtest_fit(self, years, library):
+        """The backtest fit checks its training years too."""
+        _, truth = library
+        blank = {
+            y: dataclasses.replace(d, favorite=np.zeros_like(d.favorite))
+            for y, d in years.items()
+        }
+        with pytest.raises(ValueError, match="need 2 years with favorites"):
+            metrics.blind_rank(blank, truth["years"][-1], truth["years"][:-1],
+                               [], variant("moment"))  # fmt: skip
+
 
 def _result(per_moment: bool = True, passed: bool = True) -> dict:
     return {
@@ -422,11 +433,8 @@ def test_backtest_picks_use_the_true_events(
     assert differs == set(range(len(sets)))
 
 
-@pytest.mark.parametrize("entry", ["backtest", "plan"])
-def test_trips_block_reaches_every_trip_search(
-    trip_years, trip_library, monkeypatch, entry
-):
-    """Each trip search of the backtest and of a plan uses the trips block."""
+def test_trips_block_reaches_every_trip_search(trip_years, trip_library, monkeypatch):
+    """Each trip search of the backtest uses the trips block."""
     _, truth = trip_library
     books = truth["years"]
     far = merging_motive()
@@ -440,9 +448,6 @@ def test_trips_block_reaches_every_trip_search(
             return real(meta, rule)
 
         monkeypatch.setattr(module, "detect", spy)
-    if entry == "backtest":
-        metrics.backtest(trip_years, books, [], far)
-    else:
-        plan(trip_years, books[-1], books[:-1], far, 40)
+    metrics.backtest(trip_years, books, [], far)
     assert rules
     assert set(rules) == {1e6}

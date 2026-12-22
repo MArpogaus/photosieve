@@ -5,14 +5,3 @@ assisted:
   assisted_years: []
 variants: [topk, moment, event]
 variant: moment
-collections:
-- name: year
-  filter: year
-  size: 500
-  spread: variant
-- name: trips
-  filter: trips
-  size: 40
-  spread: days
-copies:
-  cos: 0.98

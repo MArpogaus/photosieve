@@ -17,7 +17,6 @@ import yaml
 from conftest import FEATURES, MODEL, REPO, variant
 
 from photosieve import data, features, index, models, run
-from photosieve.collection import Collection
 
 WAIT = 60
 
@@ -52,34 +51,6 @@ def _rows(state):
 def _previews(manifest, year):
     rows = manifest[manifest["year"] == year]
     return int((rows["preview"] != "").sum())
-
-
-class TestChecks:
-    """The checks of the driver before any work."""
-
-    @pytest.fixture
-    def checked(self, library):
-        """Return manifest, params, variant config and the year to rank."""
-        lib, truth = library
-        years = truth["years"]
-        manifest = data.read_manifest(lib / "manifest.tsv")
-        params = {"years": years, "books": {"book_years": years[:-1]}, "window": {}}
-        return manifest, params, variant("moment"), years[-1]
-
-    def test_favorites_count_inside_the_window(self, checked):
-        """Favorites outside the window of a training year do not count."""
-        manifest, params, config, year = checked
-        run._check_training(manifest, params, year, config)
-        empty = ["2000-01-01", "2000-01-01"]
-        params["window"] = dict.fromkeys(params["books"]["book_years"], empty)
-        with pytest.raises(ValueError, match="need 2 years with favorites"):
-            run._check_training(manifest, params, year, config)
-
-    def test_year_outside_years_fails(self, checked):
-        """The year of a collection must be in years."""
-        manifest, params, config, _ = checked
-        with pytest.raises(ValueError, match=r"\[1999\] must be in years"):
-            run._check_training(manifest, params, 1999, config)
 
 
 class TestYears:
@@ -218,38 +189,6 @@ class TestIndexOrder:
         order = [(-int(year[f]), f) for f in seen[0]]
         assert order == sorted(order)
         assert len({int(year[f]) for f in seen[0]}) == len(years)
-
-
-class TestSelectCollection:
-    """The collection target writes select/<year>-<name>.*."""
-
-    @pytest.mark.parametrize(("filter_", "copies"), [("year", True), ("trips", False)])
-    def test_files_carry_the_year_and_the_name(
-        self, state, library, capsys, filter_, copies
-    ):
-        """Both filters write the same files; only the year writes the copies."""
-        years = library[1]["years"]
-        params = {
-            "books": {"book_years": years[:-1]},
-            "variant": "moment",
-            "copies": {"cos": 0.98},
-        }
-        collection = Collection(filter_, filter_, 10, "days")
-        code = run.select_collection(
-            collection, years[-1], state, params, variant("moment"), MODEL
-        )
-        assert code == 0
-        out = state / "select"
-        name = f"{years[-1]}-{filter_}"
-        for suffix in ("txt", "json", "photos.tsv", "shown.tsv", "trips.txt"):
-            assert (out / f"{name}.{suffix}").is_file()
-        assert (out / f"{name}.copies.tsv").exists() == copies
-        line = capsys.readouterr().out.strip()
-        assert re.fullmatch(
-            rf"collection {filter_} {years[-1]}: \d+ of \d+ photos, "
-            r"\d+ of \d+ favorites kept, \d+ without preview, \d+ trips",
-            line,
-        )
 
 
 class TestContract:

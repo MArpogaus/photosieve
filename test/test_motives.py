@@ -1,11 +1,10 @@
 """Tests of photosieve.motives and the motive variant."""
 
 import numpy as np
-import pytest
-from conftest import plan, variant
+from conftest import variant
 from sklearn.cluster import AgglomerativeClustering
 
-from photosieve import metrics, models, motives
+from photosieve import motives
 from photosieve.trips import TripRule, detect, events
 
 
@@ -176,67 +175,3 @@ class TestVariant:
         assert motive["select"] == {**event["select"], **extra}
         drop = {"motives": None, "select": None}
         assert {**motive, **drop} == {**event, **drop}
-
-    def test_picks_use_motives(self, years, library):
-        """The config tau is stored and the picks hold one photo per motive."""
-        _, truth = library
-        year, books = truth["years"][-1], truth["years"][:-1]
-        ids, info, _ = plan(years, year, books, variant("motive"), 40)
-        target = years[year]
-        assert info["tau"] == variant("motive")["motives"]["tau"] == 0.9
-        assert info["copy"] == variant("motive")["motives"]["copy"] == 0.95
-        assert info["motives"] > 0
-        keep = target.fileid[target.favorite]
-        label = dict(zip(target.fileid, _group(years, year, books), strict=True))
-        picked = [label[i] for i in ids if i not in set(keep)]
-        assert len(picked) == len(set(picked))
-        assert not {label[i] for i in keep} & set(picked)
-
-    def test_plan_and_backtest_read_the_config_tau(self, years, library):
-        """A changed ``motives.tau`` changes the tau of the plan and the backtest."""
-        _, truth = library
-        year, books = truth["years"][-1], truth["years"][:-1]
-        counts = {}
-        for tau in (1.0, 0.01):
-            config = variant("motive")
-            config["motives"].update(tau=tau, copy=1.0)
-            _, info, _ = plan(years, year, books, config, 40)
-            ranker, _, _ = metrics.blind_rank(years, year, books, [], config)
-            assert info["tau"] == ranker.tau == tau
-            counts[tau] = info["motives"]
-        assert counts[0.01] < counts[1.0]
-
-
-def test_plan_and_backtest_read_the_config_copy(years, library):
-    """A changed ``motives.copy`` changes the copy of the plan and the backtest."""
-    _, truth = library
-    year, books = truth["years"][-1], truth["years"][:-1]
-    counts = {}
-    for copy in (1.0, 0.01):
-        config = variant("motive")
-        config["motives"]["copy"] = copy
-        _, info, _ = plan(years, year, books, config, 40)
-        ranker, _, _ = metrics.blind_rank(years, year, books, [], config)
-        assert info["copy"] == ranker.copy == copy
-        counts[copy] = info["motives"]
-    assert counts[0.01] < counts[1.0]
-
-
-def _group(years, year, books):
-    config = variant("motive")
-    names = models.training_years(year, books, int(config["train"]["n_years"]))
-    ranker = models.fit([years[n] for n in names], config)
-    target = years[year]
-    moment, _ = ranker.score(target.meta, target.emb)
-    event = events(target.meta, detect(target.meta, TripRule.from_config(config)))
-    return models.groups(ranker, target.fileid, target.emb, moment, event)
-
-
-@pytest.mark.parametrize("name", ["moment", "event", "topk"])
-def test_other_variants_have_no_tau(years, library, name):
-    """Variants without a motives block report no tau."""
-    _, truth = library
-    year, books = truth["years"][-1], truth["years"][:-1]
-    _, info, _ = plan(years, year, books, variant(name), 40)
-    assert "tau" not in info
-    assert "copy" not in info

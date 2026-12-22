@@ -3,9 +3,9 @@
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import plan, variant
+from conftest import variant
 
-from photosieve import metrics, transparency
+from photosieve import metrics
 from photosieve.models import Ranker, choose_slots, select, select_events
 from photosieve.scenes import scene_ids
 from photosieve.surprise import surprise
@@ -160,72 +160,8 @@ def test_capped_surprise_stops_at_the_budget():
     assert len(ids) == 6
 
 
-class TestTable:
-    """The scene column and the reason of a capped photo."""
-
-    def test_capped_photo_says_so(self):
-        """A photo in a full scene without a pick names the scene."""
-        meta, score, _ = _year()
-        ids, slots, _ = _pick(PLAIN, 8, _config())
-        sid = scene_ids(meta["fileid"].to_numpy(), meta["epoch"].to_numpy(), 600)
-        table = transparency.photos_table(
-            meta,
-            score,
-            np.zeros(len(meta), np.int64),
-            meta["fileid"].to_numpy(),
-            np.zeros(len(meta), np.int64),
-            np.full(len(meta), -1),
-            ids,
-            slots,
-            np.array([], np.int64),
-            True,
-            sid,
-            2,
-        ).set_index("fileid")
-        assert table.loc[3, "scene"] == "1"
-        assert table.loc[3, "reason"].endswith("scene 1 already has 2 picks")
-        assert "scene" not in table.loc[1, "reason"]
-        assert list(table.reset_index().columns) == list(transparency.PHOTO_COLUMNS)
-
-    def test_scene_column_is_empty_without_a_cap(self):
-        """No cap keys, no scene ids."""
-        meta, score, _ = _year()
-        ids, slots, _ = _pick(PLAIN, 8, _config(None))
-        n = len(meta)
-        table = transparency.photos_table(
-            meta, score, np.zeros(n, np.int64), meta["fileid"].to_numpy(),
-            np.zeros(n, np.int64), np.full(n, -1), ids, slots,
-            np.array([], np.int64), True,
-        )  # fmt: skip
-        assert (table["scene"] == "").all()
-        assert not table["reason"].str.contains("scene").any()
-
-
 class TestWiring:
-    """The plan and the backtest read the scene keys."""
-
-    def test_plan_reports_and_applies_the_keys(self, years, library):
-        """The summary holds both keys; one scene for the year caps all picks."""
-        _, truth = library
-        year, books = truth["years"][-1], truth["years"][:-1]
-        config = variant("motive")
-        config["motives"].update(tau=1.0, copy=1.0)
-        config["select"].update(scene_gap_s=10**9, per_scene=25)
-        ids, info, table = plan(years, year, books, config, 40)
-        assert info["scene_gap_s"] == 10**9
-        assert info["per_scene"] == 25
-        assert len(ids) == 25
-        assert table["scene"].nunique() == 2
-        assert (table["scene"] != "").sum() == len(years[year].fileid)
-
-    def test_other_variants_report_no_keys(self, years, library):
-        """Without the keys, the summary has none and the scene column is empty."""
-        _, truth = library
-        year, books = truth["years"][-1], truth["years"][:-1]
-        _, info, table = plan(years, year, books, variant("event"), 40)
-        assert "per_scene" not in info
-        assert "scene_gap_s" not in info
-        assert (table["scene"] == "").all()
+    """The backtest reads the scene keys."""
 
     def test_backtest_reads_the_cap(self, years, library):
         """A cap of 1 in one scene for the year changes the backtest picks."""

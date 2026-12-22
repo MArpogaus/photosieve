@@ -7,7 +7,6 @@ other book years. Selection never reads the labels of the year it ranks.
 """
 
 # %% Imports
-import dataclasses
 import itertools
 from dataclasses import dataclass
 
@@ -29,7 +28,6 @@ from photosieve.trips import (
     events,
     fit_exponent,
     quotas,
-    trip_of,
 )
 
 # %% Globals
@@ -123,49 +121,6 @@ def _pick(
         used.add(moment[i])
         cap.take(i)
     return picks
-
-
-def motive_info(ranker: "Ranker", group: np.ndarray) -> dict:
-    """Describe the motives of a ranked year for its summary.
-
-    Parameters
-    ----------
-    ranker : Ranker
-        The fitted model.
-    group : np.ndarray
-        Moment or motive label per photo (see :func:`groups`).
-
-    Returns
-    -------
-    dict
-        ``motives``, ``tau`` and ``copy``; empty without a ``tau``.
-    """
-    if ranker.tau is None:
-        return {}
-    return {
-        "motives": len(np.unique(group)),
-        "tau": ranker.tau,
-        "copy": ranker.copy,
-    }
-
-
-def scene_info(config: dict) -> dict:
-    """Describe the scene cap of a variant for its summary.
-
-    Parameters
-    ----------
-    config : dict
-        Variant config.
-
-    Returns
-    -------
-    dict
-        ``scene_gap_s`` and ``per_scene``; empty without a cap.
-    """
-    select = config["select"]
-    if "per_scene" not in select:
-        return {}
-    return {"scene_gap_s": select["scene_gap_s"], "per_scene": select["per_scene"]}
 
 
 def _labeled(train: list[YearData]) -> list[int]:
@@ -302,26 +257,6 @@ def training_mask(favorite: np.ndarray, moment: np.ndarray) -> np.ndarray:
         Boolean mask.
     """
     return favorite | ~np.isin(moment, moment[favorite])
-
-
-def training_years(year: int, book_years: list[int], n_years: int) -> list[int]:
-    """Return the ``n_years`` latest book years before ``year``.
-
-    Parameters
-    ----------
-    year : int
-        Year to rank.
-    book_years : list[int]
-        Years with complete favorites.
-    n_years : int
-        Most training years.
-
-    Returns
-    -------
-    list[int]
-        Sorted training years; ``year`` is never one of them.
-    """
-    return sorted(b for b in set(book_years) if b < year)[-n_years:]
 
 
 def check_training(names: list[int], labeled: list[int]) -> None:
@@ -771,120 +706,3 @@ def choose(
         Fileids (see :func:`choose_slots`).
     """
     return choose_slots(ranker, meta, score, group, event, k, config, keep, year)[0]
-
-
-def trip_summary(meta: pd.DataFrame, ids: np.ndarray, config: dict) -> dict:
-    """Describe the trips of a ranked year and the suggestions in them.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Metadata of the ranked year.
-    ids : np.ndarray
-        Suggested fileids.
-    config : dict
-        Variant config with an optional ``trips`` block.
-
-    Returns
-    -------
-    dict
-        ``trip_rule`` (the thresholds used), ``trips`` (rows of
-        :func:`photosieve.trips.detect` plus ``suggested``) and
-        ``outside_trips`` (``photos``, ``suggested``).
-    """
-    rule = TripRule.from_config(config)
-    found = detect(meta, rule)
-    trip = trip_of(meta, found)
-    picked = np.isin(meta["fileid"].to_numpy(), ids)
-    rows = []
-    for i, row in enumerate(found.to_dict(orient="records")):
-        mine = trip == i
-        rows.append(
-            {
-                "start": row["start"],
-                "end": row["end"],
-                "days": int(row["days"]),
-                "photos": int(row["photos"]),
-                "suggested": int(picked[mine].sum()),
-                "place": row["place"],
-                "km": int(row["km"]),
-            }
-        )
-    outside = trip < 0
-    return {
-        "trip_rule": dataclasses.asdict(rule),
-        "trips": rows,
-        "outside_trips": {
-            "photos": int(outside.sum()),
-            "suggested": int(picked[outside].sum()),
-        },
-    }
-
-
-@dataclass
-class Ranked:
-    """One year scored by the taste model, with its moments, trips and events.
-
-    Attributes
-    ----------
-    target : YearData
-        The ranked year.
-    ranker : Ranker
-        The model, fitted on the training years.
-    moment : np.ndarray
-        Moment label per row of ``target``.
-    score : np.ndarray
-        Score per row.
-    trips : pd.DataFrame
-        The trips of the year (see :func:`photosieve.trips.detect`).
-    event : np.ndarray
-        Event label per row (see :func:`photosieve.trips.events`).
-    group : np.ndarray
-        Moment or motive label per row (see :func:`groups`).
-    """
-
-    target: YearData
-    ranker: Ranker
-    moment: np.ndarray
-    score: np.ndarray
-    trips: pd.DataFrame
-    event: np.ndarray
-    group: np.ndarray
-
-
-def rank(
-    years: dict[int, YearData], year: int, book_years: list[int], config: dict
-) -> Ranked:
-    """Fit the model on the latest book years before ``year`` and score ``year``.
-
-    Parameters
-    ----------
-    years : dict[int, YearData]
-        Loaded years; must hold ``year`` and its training years.
-    year : int
-        Year to rank.
-    book_years : list[int]
-        Years with complete favorites.
-    config : dict
-        Variant config, the content of ``params/<variant>.yaml``.
-
-    Returns
-    -------
-    Ranked
-        The scores and the structure of the year.
-
-    Raises
-    ------
-    ValueError
-        If :func:`check_training` fails.
-    """
-    names = training_years(year, book_years, int(config["train"]["n_years"]))
-    train = [years[n] for n in names]
-    check_training(names, _labeled(train))
-    target = years[year]
-    ranker = fit(train, config)
-    moment, score = ranker.score(target.meta, target.emb)
-    found = detect(target.meta, TripRule.from_config(config))
-    event = events(target.meta, found)
-    group = groups(ranker, target.fileid, target.emb, moment, event)
-    return Ranked(target, ranker, moment, score, found, event, group)

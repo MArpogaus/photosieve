@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from photosieve import data, simulations, trips
-from photosieve.models import Ranker, choose, select, select_events, trip_summary
+from photosieve.models import Ranker, choose, select, select_events
 
 HOME = (50.0, 10.0)
 AWAY = (41.15, -8.6)
@@ -296,7 +296,7 @@ class TestSelectEvents:
 
 
 class TestWiring:
-    """The variant switch and the trip summary."""
+    """The variant switch."""
 
     def _year(self):
         days = [("2024-01-01", HOME, 3), ("2024-01-02", HOME, 3)]
@@ -323,18 +323,3 @@ class TestWiring:
         assert set(got_plain) <= on_trip
         assert len(set(got_limited) & on_trip) == 2
         assert len(got_limited) == 6
-
-    def test_summary_counts_the_suggestions(self):
-        """Suggestions per trip and outside add up; the rule is reported."""
-        meta, _score, _moment = self._year()
-        config = {"trips": {"home": list(HOME)}}
-        ids = meta["fileid"].to_numpy()[[0, 1, 6, 7, 8]]
-        got = trip_summary(meta, ids, config)
-        assert [t["suggested"] for t in got["trips"]] == [3]
-        assert got["outside_trips"] == {"photos": 6, "suggested": 2}
-        assert got["trip_rule"]["home"] == HOME
-        text = trips.table(2024, got["trips"], got["outside_trips"])
-        assert text.splitlines()[2].split()[:5] == [
-            "2024-06-01", "2024-06-05", "5", "20", "3"
-        ]  # fmt: skip
-        assert text.endswith("Outside trips: 6 photos, 2 suggested.")

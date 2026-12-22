@@ -2,7 +2,6 @@
 
 import numpy as np
 import pandas as pd
-from conftest import REPO
 
 from photosieve import copies
 from photosieve.copies import COLUMNS
@@ -149,9 +148,3 @@ def test_blocks_do_not_change_the_links(monkeypatch):
     monkeypatch.setattr("photosieve.motives.BLOCK", 2)
     assert copies.copies(meta, emb, 0.98).equals(whole)
     assert len(whole) == 4
-
-
-def test_columns_file_names_the_columns():
-    """golden/copies_columns.txt is the column list of the file."""
-    names = (REPO / "test" / "golden" / "copies_columns.txt").read_text().split("\n")
-    assert names == [*COLUMNS, ""]

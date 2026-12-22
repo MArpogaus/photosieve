@@ -41,13 +41,13 @@ driver has a model, else the quality score.
 
 # %% Imports
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import date
 
 import numpy as np
 import pandas as pd
 
-from photosieve.collection import check_entry, check_unique
 from photosieve.copies import copies
 from photosieve.data import YearData
 from photosieve.models import K_MAX, MomentRule, moments, select, select_events
@@ -63,6 +63,7 @@ SPREADS = ("top", "days")
 VIEWS = ("picks", "best", "delete")
 MAX_SCOPES = 50
 MAX_NAME = 32
+NAME = re.compile(r"[a-z0-9_-]+")
 FACE_BONUS = 0.1
 PHOTO_COLUMNS = ("result", "view", "rank", "fileid", "score", "keeper")
 PHOTO_TYPES = ("str", "str", "int64", "int64", "float64", "int64")
@@ -292,6 +293,62 @@ def _picks(rows: np.ndarray, s: Structure, scope: Scope) -> np.ndarray:
 
 
 # %% Public functions
+def check_entry(entry: object, fields: tuple[str, ...], kind: str) -> str:
+    """Check the keys and the name of one entry of a list.
+
+    Parameters
+    ----------
+    entry : object
+        The parsed entry.
+    fields : tuple[str, ...]
+        The keys that the entry must have, no more.
+    kind : str
+        The word for the entry in the errors, such as ``scope``.
+
+    Returns
+    -------
+    str
+        The name of the entry.
+
+    Raises
+    ------
+    ValueError
+        If the entry is no mapping with exactly ``fields``, or its name is no
+        text that matches ``NAME``.
+    """
+    keys = sorted(map(str, entry)) if isinstance(entry, dict) else []
+    if keys != sorted(fields):
+        name = entry.get("name") if isinstance(entry, dict) else None
+        raise ValueError(
+            f"{kind} {name!r} needs exactly the keys {', '.join(fields)}; "
+            f"it has {', '.join(keys) or 'none'}"
+        )
+    name = entry["name"]
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise ValueError(f"bad {kind} name {name!r}")
+    return name
+
+
+def check_unique(names: list[str], kind: str) -> None:
+    """Check that no two entries of a list share a name.
+
+    Parameters
+    ----------
+    names : list[str]
+        The names in the order of the list.
+    kind : str
+        The word for the entries in the error, such as ``scope``.
+
+    Raises
+    ------
+    ValueError
+        If a name is there twice.
+    """
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise ValueError(f"two {kind}s have the name {twice[0]!r}")
+
+
 def read_scopes(content: object) -> list[Scope]:
     """Check the content of ``scopes.yaml`` and return its scopes.
 

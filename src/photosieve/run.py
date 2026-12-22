@@ -1,12 +1,12 @@
 # %% Description
-"""Driver: the index, the collections, the backtest and the feed.
+"""Driver: the index, the backtest and the feed.
 
 ``python -m photosieve.run <target>`` runs in the state directory. The
 target ``index`` embeds and scores the new or changed photos of the years
 in ``years``, or of each year of the manifest with ``--all-years``.
-``collection <name> <year>`` and ``evaluate`` only read the index.
-``contract`` prints the contract number. ``feed`` makes the results of
-the scopes in ``scopes.yaml`` for the user of the manifest.
+``evaluate`` only reads the index. ``contract`` prints the contract
+number. ``feed`` makes the results of the scopes in ``scopes.yaml`` for
+the user of the manifest.
 """
 
 # %% Imports
@@ -15,7 +15,6 @@ import contextlib
 import functools
 import json
 import os
-import re
 import signal
 import sys
 import time
@@ -24,16 +23,14 @@ from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import yaml
 
 from photosieve import index
-from photosieve.collection import NAME, Collection, find, pick
-from photosieve.copies import copies
 from photosieve.data import read_manifest, split_year, year_rows
 from photosieve.features import make_embedder
 from photosieve.feed import (
+    NAME,
     Scope,
     User,
     is_open,
@@ -51,23 +48,18 @@ from photosieve.metrics import (
     check_backtest,
     report,
 )
-from photosieve.models import Ranker, check_training, fit, training_years
-from photosieve.transparency import write_shown
-from photosieve.trips import TripRule, table, with_overrides
+from photosieve.models import Ranker, check_training, fit
+from photosieve.trips import TripRule, with_overrides
 
 # %% Globals
 CONTRACT = 4
 
 
 # %% Private helpers
-def _names(params: dict, year: int, config: dict, target: str = "") -> list[int]:
+def _names(params: dict, year: int, config: dict) -> list[int]:
     books = params["books"]["book_years"]
     n_years = int(config["train"]["n_years"])
-    if target == "evaluate":
-        return backtest_training(
-            year, books, params["assisted"]["assisted_years"], n_years
-        )
-    return training_years(year, books, n_years)
+    return backtest_training(year, books, params["assisted"]["assisted_years"], n_years)
 
 
 def _window(windows: dict, year: int) -> tuple[str, str] | None:
@@ -143,11 +135,11 @@ def _check_tau(configs: dict) -> None:
             )
 
 
-def _check_copies(params: dict) -> None:
-    block = params.get("copies")
+def _check_copies(feed: dict) -> None:
+    block = feed.get("copies")
     _check_number(
         block.get("cos") if isinstance(block, dict) else None,
-        "params",
+        "feed",
         "copies.cos",
         lambda v: 0 < v <= 1,
         "a number in (0, 1]",
@@ -186,9 +178,9 @@ def _check_names(names: list) -> None:
 
 
 def _check_training(
-    manifest: pd.DataFrame, params: dict, year: int, config: dict, target: str = ""
+    manifest: pd.DataFrame, params: dict, year: int, config: dict
 ) -> None:
-    names = _names(params, year, config, target)
+    names = _names(params, year, config)
     missing = [y for y in (year, *names) if y not in params["years"]]
     if missing:
         raise ValueError(f"{missing} must be in years {params['years']}")
@@ -201,27 +193,7 @@ def _check_evaluate(manifest: pd.DataFrame, params: dict, configs: dict) -> None
     tests = check_backtest(books, params["assisted"]["assisted_years"])
     for config in configs.values():
         for year in tests:
-            _check_training(manifest, params, year, config, "evaluate")
-
-
-def _write(
-    out: Path,
-    name: str,
-    ids: np.ndarray,
-    summary: dict,
-    photos: pd.DataFrame,
-) -> None:
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f"{name}.txt").write_text("".join(f"{i}\n" for i in ids))
-    (out / f"{name}.json").write_text(json.dumps(summary, indent=1))
-    photos.to_csv(out / f"{name}.photos.tsv", sep="\t", index=False)
-    slot = photos.set_index("fileid")["slot"]
-    write_shown(
-        out / f"{name}.shown.tsv",
-        ids,
-        slot.loc[ids].to_numpy(),
-        datetime.now(UTC).date().isoformat(),
-    )
+            _check_training(manifest, params, year, config)
 
 
 @contextlib.contextmanager
@@ -239,12 +211,6 @@ def _stopper(deadline: float | None) -> Iterator[Callable[[], bool]]:
         yield stop
     finally:
         signal.signal(signal.SIGTERM, previous)
-
-
-def _year(value: str) -> int:
-    if not re.fullmatch(r"[0-9]{4}", value):
-        raise argparse.ArgumentTypeError(f"not a 4-digit year: {value}")
-    return int(value)
 
 
 def _seconds(value: str) -> float:
@@ -344,65 +310,6 @@ def index_photos(
         print(f"index: stopped after {took:.0f} s; {left} photos left for the next run")
     else:
         print(f"index: done in {took:.0f} s")
-    return 0
-
-
-def select_collection(
-    collection: Collection,
-    year: int,
-    state: Path,
-    params: dict,
-    config: dict,
-    model: index.Model,
-) -> int:
-    """Pick the photos of one collection in one year and write its files.
-
-    The files are ``select/<year>-<name>.txt``, ``.json``, ``.photos.tsv``,
-    ``.shown.tsv`` (see :mod:`photosieve.transparency`) and ``.trips.txt``.
-    The filter ``year`` also writes ``.copies.tsv`` (see
-    :mod:`photosieve.copies`).
-
-    Parameters
-    ----------
-    collection : Collection
-        The collection.
-    year : int
-        Year of the photos.
-    state : Path
-        State directory with the split files and the index.
-    params : dict
-        Content of ``params.yaml``: ``books``, ``variant`` and ``copies.cos``.
-    config : dict
-        Variant config with the trip overrides.
-    model : index.Model
-        The current version of the features.
-
-    Returns
-    -------
-    int
-        0.
-    """
-    names = _names(params, year, config)
-    years = {y: index.load_year(state, y, model) for y in {year, *names}}
-    books = params["books"]["book_years"]
-    ids, summary, photos = pick(years, year, collection, books, config)
-    summary = {"variant": params["variant"], **summary}
-    trips = table(year, summary["trips"], summary["outside_trips"])
-    same = None
-    if collection.filter == "year":
-        target = years[year]
-        same = copies(target.meta, target.emb, params["copies"]["cos"])
-    out, name = state / "select", f"{year}-{collection.name}"
-    _write(out, name, ids, summary, photos)
-    (out / f"{name}.trips.txt").write_text(trips + "\n")
-    if same is not None:
-        same.to_csv(out / f"{name}.copies.tsv", sep="\t", index=False)
-    print(
-        f"collection {collection.name} {year}: {summary['selected']} of "
-        f"{summary['ranked']} photos, {summary['kept_favorites']} of "
-        f"{summary['favorites']} favorites kept, {len(summary['missing'])} "
-        f"without preview, {len(summary['trips'])} trips"
-    )
     return 0
 
 
@@ -521,11 +428,8 @@ def evaluate_variants(
         print(text)
 
 
-def _configs(
-    args: argparse.Namespace, params: dict, src: Path, manifest: pd.DataFrame
-) -> tuple[dict, Collection | None]:
-    evaluate = args.target == "evaluate"
-    names = params["variants"] if evaluate else [params["variant"]]
+def _configs(params: dict, src: Path, manifest: pd.DataFrame) -> dict:
+    names = params["variants"]
     _check_names(names)
     configs = {
         n: with_overrides(
@@ -533,16 +437,11 @@ def _configs(
         )
         for n in names
     }
-    _check_copies(params)
     _check_surprise(configs)
     _check_tau(configs)
     _check_scene(configs)
-    if evaluate:
-        _check_evaluate(manifest, params, configs)
-        return configs, None
-    collection = find(params, args.name)
-    _check_training(manifest, params, args.year, configs[params["variant"]])
-    return configs, collection
+    _check_evaluate(manifest, params, configs)
+    return configs
 
 
 def _unindexed(state: Path, used: list[int], model: index.Model) -> str:
@@ -575,9 +474,10 @@ def _feed(
             yaml.safe_load((src / "params" / f"{params['variant']}.yaml").read_text()),
             params,
         )
+        feed = yaml.safe_load((src / "params" / "feed.yaml").read_text())
+        _check_copies(feed)
     except ValueError as err:
         return _fail(err)
-    feed = yaml.safe_load((src / "params" / "feed.yaml").read_text())
     years = []
     for year in _all_years(manifest):
         window = _window(params["window"], year)
@@ -607,9 +507,8 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
     Parameters
     ----------
     args : argparse.Namespace
-        ``target`` (``index``, ``collection``, ``evaluate`` or ``feed``),
-        ``deadline`` and ``all_years`` for ``index``, ``name`` and ``year``
-        for ``collection``.
+        ``target`` (``index``, ``evaluate`` or ``feed``), ``deadline`` and
+        ``all_years`` for ``index``.
     src : Path
         Image directory with ``params/``.
     state : Path
@@ -644,15 +543,11 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
     if args.target == "feed":
         return _feed(manifest, params, src, state, model, user.scopes)
     try:
-        configs, collection = _configs(args, params, src, manifest)
+        configs = _configs(params, src, manifest)
     except ValueError as err:
         return _fail(err)
-    targets = (
-        backtest_years(
-            params["books"]["book_years"], params["assisted"]["assisted_years"]
-        )
-        if collection is None
-        else [args.year]
+    targets = backtest_years(
+        params["books"]["book_years"], params["assisted"]["assisted_years"]
     )
     used = _used(params, targets, configs)
     for year in used:
@@ -660,12 +555,8 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
     message = _unindexed(state, used, model)
     if message:
         return _fail(ValueError(message))
-    if collection is None:
-        evaluate_variants(state, params, configs, used, model)
-        return 0
-    return select_collection(
-        collection, args.year, state, params, configs[params["variant"]], model
-    )
+    evaluate_variants(state, params, configs, used, model)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -690,9 +581,6 @@ def main(argv: list[str] | None = None) -> int:
     indexing.add_argument(
         "--all-years", action="store_true", help="index each year of the manifest"
     )
-    chosen = targets.add_parser("collection", help="pick the photos of a collection")
-    chosen.add_argument("name", help="name of an entry of collections")
-    chosen.add_argument("year", type=_year, help="year of the photos")
     targets.add_parser("evaluate", help="run the backtest")
     targets.add_parser("feed", help="make the results of the scopes")
     targets.add_parser("contract", help="print the contract number")

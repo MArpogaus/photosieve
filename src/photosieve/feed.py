@@ -226,16 +226,11 @@ def _top(
 
 
 def _copy_of(target: YearData, cos: float) -> np.ndarray:
-    rows = np.arange(len(target.fileid))
-    own = rows[target.meta["own"].to_numpy(bool)]
+    own = np.flatnonzero(target.meta["own"].to_numpy(bool))
     found = copies(target.meta.iloc[own], target.emb[own], cos)
-    found = found[found["keeper"] == 0]
-    row = pd.Series(rows, index=target.fileid)
-    member = row.loc[found["fileid"]].to_numpy()
-    larger = row.loc[found["group"]].to_numpy()
-    take = ~target.favorite[member]
-    copy_of = np.full(len(rows), -1, np.int64)
-    copy_of[member[take]] = larger[take]
+    take = (found >= 0) & ~target.favorite[own]
+    copy_of = np.full(len(target.fileid), -1, np.int64)
+    copy_of[own[take]] = own[found[take]]
     return copy_of
 
 

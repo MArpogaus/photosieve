@@ -552,12 +552,11 @@ class TestStructure:
 
         def found(meta, emb, cos):
             calls.append((meta["fileid"].tolist(), len(emb), cos))
-            pair = [fileid[larger], fileid[small]]
-            if not np.isin(pair, meta["fileid"]).all():
-                return pd.DataFrame({"group": [], "fileid": [], "keeper": []})
-            return pd.DataFrame(
-                {"group": [fileid[larger]] * 2, "fileid": pair, "keeper": [1, 0]}
-            )
+            ids = meta["fileid"].tolist()
+            keeper = np.full(len(ids), -1)
+            if fileid[larger] in ids:
+                keeper[ids.index(fileid[small])] = ids.index(fileid[larger])
+            return keeper
 
         monkeypatch.setattr(feed, "copies", found)
         s = _structure(replace(s.target, meta=meta, favorite=favorite))

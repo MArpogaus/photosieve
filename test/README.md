@@ -37,7 +37,7 @@ The tests of the Nextcloud app and the host scripts are in the
 | `test_pyproject.py` | The build pins: `[build-system]` and the `build` group agree |
 | `test_simulations.py` | Regeneration, the bytes with trips, the planted favorites, planted trips that leave the other photos |
 | `test_motives.py` | Motive clusters (complete linkage, copies across events, smallest fileid), the reference clusters of sklearn |
-| `test_copies.py` | The strict-copy groups: link rule, keeper, order, blocks |
+| `test_copies.py` | The strict copies: link rule, keeper, runs of photos, blocks |
 | `test_trips.py` | Distances, home and its 12 months, trip detection on planted trips, events, the quotas, the event selection, `params.yaml` overrides |
 | `test_feed.py` | The rules of `scopes.yaml` and the cases of `golden/scopes.json`, the quality score, bursts, motives and the 3 views, the pool of a part, the parts and their keys, the files of `feed` and their golden columns and keys, the etags, open results, the last feed over a thin index, the taste model, its training years and its fallbacks, the burst tops by taste |
 | `test_pipeline.py` | S5: the driver through the entry point: index and feed, a rerun that indexes nothing, reordered rows, a window, `feed --check` with and without book years, a deadline, config checks (target, variant name), the feed of a user with a shared index |

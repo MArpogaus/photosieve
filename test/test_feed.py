@@ -749,6 +749,12 @@ class TestPool:
         assert results[0]["photos"] == 2
         assert results[0]["views"] == {"picks": 1, "best": 1, "delete": 2}
 
+    def test_a_sharp_small_copy_is_no_keeper_of_its_burst(self):
+        """The sharpest shot has a larger copy: the burst keeps the larger one."""
+        target = _shots((0, 9, "Rom", 2000), (1, 3, "Rom", 4000), (4, 1, "Rom", 4000))
+        target.meta.loc[0, "h"] = 1500
+        assert _structure(target).keeper.tolist() == [1, -1, 1]
+
     def test_each_part_of_a_motive_shows_its_own_best_photo(self):
         """Two bursts of one motive lie in two places: each place has a best photo."""
         s = _structure(
@@ -1140,6 +1146,7 @@ class TestMakeFeed:
         n_years = variant("moment")["train"]["n_years"]
         assert tested == [years[:-2]]
         assert [[t.year for t in train] for train in trained] == [years[-n_years:]]
+        assert all(t.favorite.any() for t in trained[0])
 
     def test_a_book_year_outside_the_window_is_no_book_year(
         self, home, src, library, monkeypatch

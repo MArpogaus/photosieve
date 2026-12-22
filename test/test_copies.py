@@ -97,6 +97,18 @@ def test_each_run_of_photos_finds_its_own_copies():
     assert _found(sizes, epoch=[0, 1, 50, 100, 102]) == [1, -1, -1, 4, -1]
 
 
+def test_each_run_of_photos_compares_its_own_values():
+    """A later run takes its own embeddings and its own aspect ratios."""
+    late = [0, 1, 100, 101]
+    assert _found([BIG, SMALL, SMALL, BIG], [0, 90, 0, 0], epoch=late) == [
+        -1,
+        -1,
+        3,
+        -1,
+    ]
+    assert _found([BIG, SMALL, (900, 600), (400, 300)], epoch=late) == [-1, 0, -1, -1]
+
+
 def test_equal_keepers_go_by_the_smallest_fileid():
     """Of two largest photos the one with the smaller fileid is the keeper."""
     assert _found([BIG, BIG, SMALL], fileid=[9, 5, 1]) == [-1, -1, 1]

@@ -754,6 +754,13 @@ class TestPool:
         assert results[0]["photos"] == 2
         assert results[0]["views"] == {"picks": 1, "best": 1, "delete": 2}
 
+    def test_a_copy_after_a_shared_photo_names_its_larger_photo(self):
+        """The rows of the own photos are not the rows of the year."""
+        t = _shots((0, 5, "Rom", 4000), (1000, 1, "Rom", 4000), (1001, 9, "Rom", 2000))
+        t.meta.loc[0, "own"] = False
+        t.meta.loc[2, "h"] = 1500
+        assert _structure(t).keeper.tolist() == [-1, -1, 1]
+
     def test_a_sharp_small_copy_is_no_keeper_of_its_burst(self):
         """The sharpest shot has a larger copy: the burst keeps the larger one."""
         target = _shots((0, 9, "Rom", 2000), (1, 3, "Rom", 4000), (4, 1, "Rom", 4000))

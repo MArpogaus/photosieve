@@ -267,8 +267,62 @@ The user plans a redesign of the pages (see "Later").
   run. The copies review stays. This is a follow-up: the year page
   stays until then.
 
-Next: steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
+Next: steps 9 to 12 (below), then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
 people (the faces of Recognize per user) and a hook in Memories.
+
+## Plan: after the architecture review (2026-12-22)
+
+An architecture review of both repositories found gaps in the view
+`delete` and wrong output in normal use. The user decided to fix them
+and to cut the year run before steps 3 to 5. Then the units, `occ` and
+the role carry the feed only.
+
+### 9. Safe delete (both)
+
+- The app moves a file to the trash through the normal delete of
+  Nextcloud, so Photos, Memories, Activity and the audit log see it.
+  When the trash refuses the file, Nextcloud deletes it for good. The
+  app reports this outcome, and the docs say so.
+- A photo in an album of the user is no delete candidate, as a favorite.
+- A candidate never has more pixels than its keeper.
+- Inside a burst, the quality score picks the keeper until a burst
+  measure of the taste passes (step 12).
+- The view `delete` shows each keeper next to its candidates.
+
+### 10. Right output (photosieve)
+
+- Home and trips come from the own photos of the user. Shared photos
+  join by date.
+- One quality score for the feed and the backtest. A face adds a small
+  bonus, not a third of the score.
+- A photo without an index row drops out; its year keeps its results.
+- The tops of each motive and burst come once per year; each result
+  filters them. So one photo has one verdict.
+- The engine marks a result of a period that has not ended "so far".
+  The app shows it without Save and Hide until the period ends.
+
+### 11. Feed only (both)
+
+- The year run goes with its targets and the variants `topk`, `event`
+  and `motive`. Surprise picks, the scene cap and `shown.tsv` go too.
+  The year tag and albums, the admin year page, the request path and
+  the copies page go.
+- Strict copies (fewer pixels, near-equal embedding) join the view
+  `delete` of each user under the pixel rule.
+- The engine keeps the targets `index`, `feed` and `contract`.
+
+### 12. Taste from data (both)
+
+- A book year is a year with enough favorites; the form has no year
+  lists.
+- The export marks favorites that the user made in the feed. The test
+  leaves them out as positives.
+- The nightly fit checks its out-of-fold recall against the quality
+  score of the feed. A burst measure counts how often a favorite ranks
+  first in its burst.
+
+Open: one repository for both parts, and a measure run on the real
+library before step 5.
 
 ## Later
 

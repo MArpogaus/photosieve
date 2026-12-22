@@ -141,7 +141,10 @@ each burst except its top own photo, worst first. It leaves out
 favorites and photos with more pixels than that top photo. A shared photo
 (`own` is `f` in the manifest) is never in `delete`. A favorite is the
 top photo of its motive or burst. Else the quality score picks the top
-photo of a burst, also in taste mode.
+photo of a burst, also in taste mode. A smaller own copy of another own
+photo (`copies.cos` of `params/feed.yaml`) is in `delete` with the larger
+copy as keeper, unless it is a favorite. `picks` leaves out each photo
+of `delete`.
 
 When the last backtest of `variant` passed, one model trains on the
 `n_years` newest book years. Each year then gets its taste score. Else,

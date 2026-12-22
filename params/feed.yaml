@@ -5,3 +5,5 @@ burst:
 motives:
   tau: 0.9
   copy: 0.95
+copies:
+  cos: 0.98

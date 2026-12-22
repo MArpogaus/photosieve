@@ -313,7 +313,16 @@ then the quality score, then the fileid. This holds also when the taste
 score orders the rest, because the taste is not trained to order the
 shots of one burst. Inside a motive, a favorite comes first, then the
 score. So
-`best` and `delete` never share a photo. The run finds the tops and
+`best` and `delete` never share a photo, and `picks` leaves out each
+photo of `delete`.
+
+A smaller own copy of another own photo is a strict copy (4.2, the
+rule of `copies.cos` in `params/feed.yaml`). It is never a top or a
+pick. Unless it is a favorite, it is in `delete`, also when the larger
+copy is in another burst. Its keeper is the larger copy. When
+the larger copy is a candidate too, the smaller copy names the keeper
+of the larger copy, so no keeper is a candidate. A shared photo is
+never the larger copy. The run finds the tops and
 the keepers once per year. Each result shows those of its part, so one
 photo has one verdict in all results.
 

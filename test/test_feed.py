@@ -447,7 +447,7 @@ class TestStructure:
         assert not (found["delete"] == before["delete"]).all()
         assert not set(found["best"].tolist()) & set(found["delete"].tolist())
 
-    def test_best_never_holds_a_delete_candidate(self, years):
+    def test_best_and_picks_never_hold_a_delete_candidate(self, years):
         """The taste top of a motive inside a burst yields to the burst top."""
         s = _structure(years[max(years)])
         rows = np.arange(len(s.target.fileid))
@@ -465,6 +465,98 @@ class TestStructure:
         assert target.fileid[member] in found["delete"]
         assert target.fileid[member] not in found["best"]
         assert not set(found["best"].tolist()) & set(found["delete"].tolist())
+        assert not set(found["picks"].tolist()) & set(found["delete"].tolist())
+
+    @staticmethod
+    def _burst_without_favorites(years, size):
+        """Return a structure, the rows of a burst and its quality order."""
+        s = _structure(years[max(years)])
+        burst = np.flatnonzero(np.bincount(s.burst) >= size)[0]
+        motive = s.motive == s.motive[s.burst == burst][0]
+        s = _structure(replace(s.target, favorite=s.target.favorite & ~motive))
+        members = np.flatnonzero(s.burst == burst)
+        return s, members, members[np.argsort(-s.quality[members], kind="stable")]
+
+    def test_a_smaller_copy_goes_and_names_the_larger(self, years):
+        """The top of a burst with a larger copy beside it is a delete candidate.
+
+        It goes also when the score ranks it first, so it is no best photo.
+        """
+        s, members, order = self._burst_without_favorites(years, 2)
+        top = order[0]
+        larger = top + 1 if top + 1 in members else top - 1
+        meta, emb = s.target.meta.copy(), s.target.emb.copy()
+        meta.iloc[larger, meta.columns.get_loc("epoch")] = meta["epoch"].iloc[top]
+        emb[larger] = emb[top]
+        meta.iloc[top, [meta.columns.get_loc("w"), meta.columns.get_loc("h")]] = [
+            2000,
+            1500,
+        ]
+        score = s.quality.copy()
+        score[top] = score.max() + 1.0
+        s = _structure(replace(s.target, meta=meta, emb=emb), score=score)
+        keeper = s.keeper[top]
+        assert keeper >= 0
+        assert s.keeper[keeper] < 0
+        pixels = meta["w"].to_numpy() * meta["h"].to_numpy()
+        assert pixels[top] < pixels[keeper]
+        scope = Scope("year", "year", 1, 30, "top")
+        found = feed.views(s, np.ones(len(s.target.fileid), dtype=bool), scope)
+        fileid = s.target.fileid
+        delete = dict(
+            zip(found["delete"].tolist(), found["keeper"].tolist(), strict=True)
+        )
+        assert delete[fileid[top]] == fileid[keeper]
+        assert fileid[top] not in found["best"]
+        assert fileid[top] not in found["picks"]
+
+    @pytest.mark.parametrize("change", ["direct", "chain", "favorite", "shared"])
+    def test_a_copy_names_the_larger_copy_or_its_keeper(
+        self, years, monkeypatch, change
+    ):
+        """A smaller copy goes with the larger copy, or with its keeper.
+
+        The copy lies in another burst, so the rule of the burst alone gives
+        another keeper. A favorite stays, and a shared larger copy counts not.
+        """
+        s, members, order = self._burst_without_favorites(years, 3)
+        larger = order[0] if change == "direct" else order[1]
+        meta, favorite = s.target.meta.copy(), s.target.favorite.copy()
+        own = meta["own"].to_numpy(bool)
+        small = next(r for r in np.flatnonzero(own & ~favorite) if r not in members)
+        meta.iloc[small, [meta.columns.get_loc("w"), meta.columns.get_loc("h")]] = [
+            2000,
+            1500,
+        ]
+        if change == "favorite":
+            favorite[small] = True
+        if change == "shared":
+            meta.iloc[larger, meta.columns.get_loc("own")] = False
+        fileid = s.target.fileid
+        calls = []
+
+        def found(meta, emb, cos):
+            calls.append((meta["fileid"].tolist(), len(emb), cos))
+            pair = [fileid[larger], fileid[small]]
+            if not np.isin(pair, meta["fileid"]).all():
+                return pd.DataFrame({"group": [], "fileid": [], "keeper": []})
+            return pd.DataFrame(
+                {"group": [fileid[larger]] * 2, "fileid": pair, "keeper": [1, 0]}
+            )
+
+        monkeypatch.setattr(feed, "copies", found)
+        s = _structure(replace(s.target, meta=meta, favorite=favorite))
+        mine = fileid[meta["own"].to_numpy(bool)].tolist()
+        assert calls == [(mine, len(mine), FEED["copies"]["cos"])]
+        expected = {
+            "direct": larger,
+            "chain": order[0],
+            "favorite": -1,
+        }
+        if change == "shared":
+            assert s.keeper[small] != order[0]
+        else:
+            assert s.keeper[small] == expected[change]
 
     def test_a_part_shows_the_verdicts_of_the_year(self, years):
         """A part without the top of a burst keeps the members as candidates."""

@@ -25,9 +25,15 @@ another user shares is never a delete candidate and never keeps an own
 photo out of the view. A burst is the part of a moment inside one
 motive. A favorite is the top photo of its motive or burst. Else the
 highest score is the top of a motive, and the highest quality score is
-the top of a burst, also when the taste score orders the rest. The run
-finds these tops and keepers once per year, and each result shows those of
-its part. So one photo has one verdict in all results.
+the top of a burst, also when the taste score orders the rest.
+
+A smaller own copy of another own photo (see :mod:`photosieve.copies`,
+``copies.cos`` of ``params/feed.yaml``) is never a top or a pick. It is
+a delete candidate, also in another burst, unless it is a favorite. Its
+keeper is the larger copy, or the keeper of the larger copy when that is
+a candidate too. ``picks`` never holds a delete candidate. The run finds
+these tops and keepers once per year, and each result shows those of its
+part. So one photo has one verdict in all results.
 
 All years of a user get the same kind of score: the taste score when the
 driver has a model, else the quality score.
@@ -42,6 +48,7 @@ import numpy as np
 import pandas as pd
 
 from photosieve.collection import check_entry, check_unique
+from photosieve.copies import copies
 from photosieve.data import YearData
 from photosieve.models import K_MAX, MomentRule, moments, select, select_events
 from photosieve.motives import motives
@@ -226,24 +233,42 @@ def _top(
     return order[first[: len(order)]]
 
 
+def _copy_of(target: YearData, cos: float) -> np.ndarray:
+    rows = np.arange(len(target.fileid))
+    own = rows[target.meta["own"].to_numpy(bool)]
+    found = copies(target.meta.iloc[own], target.emb[own], cos)
+    found = found[found["keeper"] == 0]
+    row = pd.Series(rows, index=target.fileid)
+    member = row.loc[found["fileid"]].to_numpy()
+    larger = row.loc[found["group"]].to_numpy()
+    take = ~target.favorite[member]
+    copy_of = np.full(len(rows), -1, np.int64)
+    copy_of[member[take]] = larger[take]
+    return copy_of
+
+
 def _verdicts(
     target: YearData,
     motive: np.ndarray,
     burst: np.ndarray,
     score: np.ndarray,
     quality: np.ndarray,
+    copy_of: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
     meta = target.meta
-    rows = np.arange(len(target.fileid))
+    rows = np.flatnonzero(copy_of < 0)
     best = _top(_top(rows, burst, target, quality), motive, target, score)
-    mine = rows[meta["own"].to_numpy(bool)]
+    mine = rows[meta["own"].to_numpy(bool)[rows]]
     tops = _top(mine, burst, target, quality)
     rest = np.setdiff1d(mine, tops)
     rest = rest[~target.favorite[rest]]
-    keeper = np.full(len(rows), -1, np.int64)
+    keeper = np.full(len(target.fileid), -1, np.int64)
     keeper[rest] = pd.Series(tops, index=burst[tops]).loc[burst[rest]].to_numpy()
     pixels = meta["w"].to_numpy(np.int64) * meta["h"].to_numpy(np.int64)
     keeper[rest[pixels[rest] > pixels[keeper[rest]]]] = -1
+    small = np.flatnonzero(copy_of >= 0)
+    larger = copy_of[small]
+    keeper[small] = np.where(keeper[larger] >= 0, keeper[larger], larger)
     return best, keeper
 
 
@@ -397,8 +422,9 @@ def structure(
     config : dict
         Variant config with the ``trips`` block.
     feed : dict
-        Content of ``params/feed.yaml``: ``burst`` (a moment rule) and
-        ``motives`` (``tau`` and ``copy``).
+        Content of ``params/feed.yaml``: ``burst`` (a moment rule),
+        ``motives`` (``tau`` and ``copy``) and ``copies`` (``cos``, see
+        :mod:`photosieve.copies`).
 
     Returns
     -------
@@ -412,7 +438,8 @@ def structure(
     motive = motives(target.fileid, emb, events(meta, found), tau, copy)
     quality = quality_score(meta)
     burst = _labels(motive, moment)
-    best, keeper = _verdicts(target, motive, burst, score, quality)
+    copy_of = _copy_of(target, float(feed["copies"]["cos"]))
+    best, keeper = _verdicts(target, motive, burst, score, quality, copy_of)
     return Structure(
         target,
         score,
@@ -487,7 +514,7 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     best = _by_score(s.best[mask[s.best]], s, worst_first=False)
     delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)
     return {
-        "picks": _picks(np.flatnonzero(mask), s, scope),
+        "picks": _picks(np.flatnonzero(mask & (s.keeper < 0)), s, scope),
         "best": fileid[best],
         "delete": fileid[delete],
         "keeper": fileid[s.keeper[delete]],

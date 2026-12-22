@@ -276,13 +276,10 @@ class Ranker:
         Moment rule fitted on the training years.
     pipeline : Pipeline
         Scaler and logistic regression.
-    years : list[int]
-        Training years.
     """
 
     rule: MomentRule
     pipeline: Pipeline
-    years: list[int]
 
     def score(self, meta: pd.DataFrame, emb: np.ndarray) -> tuple[np.ndarray, ...]:
         """Score the photos of one year without its labels.
@@ -303,11 +300,6 @@ class Ranker:
         if len(meta) == 0:
             return moment, np.zeros(0)
         return moment, self.pipeline.decision_function(features(meta, emb, moment))
-
-    @property
-    def alpha(self) -> float:
-        """Regularization strength chosen by cross-validation."""
-        return float(self.pipeline[-1].alpha_)
 
 
 def fit(train: list[YearData], config: dict) -> Ranker:
@@ -355,7 +347,7 @@ def fit(train: list[YearData], config: dict) -> Ranker:
         random_state=seed,
     )
     pipeline = make_pipeline(StandardScaler(), clf).fit(x, target)
-    return Ranker(rule=rule, pipeline=pipeline, years=[y.year for y in train])
+    return Ranker(rule=rule, pipeline=pipeline)
 
 
 def select(

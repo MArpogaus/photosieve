@@ -44,7 +44,7 @@ from photosieve.feed import (
 )
 from photosieve.metrics import report, taste_check
 from photosieve.models import Ranker, fit
-from photosieve.trips import TripRule, with_overrides
+from photosieve.trips import TripRule, with_overrides, year_rule
 
 # %% Globals
 CONTRACT = 7
@@ -55,7 +55,7 @@ MAX_MISSING = 0.05
 # %% Classes
 @dataclass(frozen=True)
 class YearState:
-    """The part of one year that the index holds.
+    """What a feed run knows about one year before it loads the year.
 
     Attributes
     ----------
@@ -63,10 +63,13 @@ class YearState:
         Photos with a preview.
     missing : int
         Those of them without a current index row.
+    rule : TripRule
+        The trip rule with the home of the year.
     """
 
     photos: int
     missing: int
+    rule: TripRule
 
 
 # %% Private helpers
@@ -324,7 +327,7 @@ def taste(
     name : str
         Variant name, for the report.
     config : dict
-        Variant config with the trip overrides.
+        Variant config.
     feed : dict
         Content of ``params/feed.yaml``.
     years : dict[int, YearState]
@@ -357,7 +360,8 @@ def taste(
     loaded = {y: index.load_year(state, y, model, partial=True) for y in books}
     verdict = {"date": today.isoformat(), "model": asdict(model), "book_years": books}
     try:
-        verdict |= taste_check(loaded, config, feed)
+        rules = {y: years[y].rule for y in books}
+        verdict |= taste_check(loaded, config, feed, rules)
     except ValueError as err:
         verdict["reason"] = str(err)
         text = f"book years {books}: no taste check: {err}"
@@ -413,7 +417,7 @@ def make_feed(
     state : Path
         State directory with the split files and the index.
     config : dict
-        Variant config with the trip overrides.
+        Variant config.
     feed : dict
         Content of ``params/feed.yaml``.
     years : dict[int, YearState]
@@ -442,7 +446,6 @@ def make_feed(
     ranker = _ranker(state, names, config, model)
     kind = "quality" if ranker is None else "taste"
     bursts = ranker is not None and _passes(verdict, "burst")
-    gap = TripRule.from_config(config).max_gap_days
     results: list[dict] = []
     tables: list[pd.DataFrame] = []
     for year, held in years.items():
@@ -451,8 +454,9 @@ def make_feed(
             score = quality_score(target.meta)
         else:
             score = ranker.score(target.meta, target.emb)[1]
-        s = structure(target, score, kind, config, feed, bursts)
+        s = structure(target, score, kind, held.rule, feed, bursts)
         found, rows = year_results(s, scopes)
+        gap = held.rule.max_gap_days
         results += [
             {**r, "open": held.missing > 0 or is_open(r, today, gap)} for r in found
         ]
@@ -481,8 +485,9 @@ def _all_years(manifest: pd.DataFrame) -> list[int]:
 
 
 def _year_states(
-    manifest: pd.DataFrame, params: dict, state: Path, model: index.Model
-) -> dict[int, YearState]:
+    manifest: pd.DataFrame, params: dict, state: Path, model: index.Model,
+    rule: TripRule,
+) -> dict[int, YearState]:  # fmt: skip
     years = {}
     for year in _all_years(manifest):
         window = _window(params["window"], year)
@@ -494,7 +499,8 @@ def _year_states(
         if missing:
             noun = "photo" if missing == 1 else "photos"
             print(f"feed: {year} leaves out {missing} {noun} without an index row")
-        years[year] = YearState(int((rows["preview"] != "").sum()), missing)
+        photos = int((rows["preview"] != "").sum())
+        years[year] = YearState(photos, missing, year_rule(manifest, year, rule))
     return years
 
 
@@ -518,7 +524,8 @@ def _feed(
         _check_taste(feed)
     except ValueError as err:
         return _fail(err)
-    years = _year_states(manifest, params, state, model)
+    rule = TripRule.from_config(config)
+    years = _year_states(manifest, params, state, model, rule)
     found = book_years(manifest, feed["taste"]["min_favorites"])
     books = [y for y in years if y in found]
     today = datetime.now(UTC).astimezone().date()

@@ -10,8 +10,15 @@ from conftest import REPO, variant
 
 from photosieve import feed, metrics, models
 from photosieve.data import YearData
+from photosieve.trips import TripRule
 
 FEED = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
+
+
+def _check(years, config=None):
+    """Run the taste check with a home of its own for each year."""
+    rules = {y: TripRule(home=(50.0, y / 100)) for y in years}
+    return metrics.taste_check(years, config or variant("moment"), FEED, rules)
 
 
 class TestRecall:
@@ -104,7 +111,7 @@ class TestTrainingYears:
             rf"^need at least 3 book years, have \[{', '.join(map(str, books))}\]$"
         )
         with pytest.raises(ValueError, match=message):
-            metrics.taste_check(found, variant("moment"), FEED)
+            _check(found)
 
 
 def _year(year, favorite, own=None, fileid=None):
@@ -242,7 +249,7 @@ class TestTasteCheck:
         recall shortfall at most about 2x the measured 0.20.
         """
         _, truth = library
-        result = metrics.taste_check(years, variant("moment"), FEED)
+        result = _check(years)
         assert result["decision"]["pass"]
         assert result["summary"]["model"]["recall@2fav"] >= 0.6
         assert result["book_years"] == truth["years"]
@@ -270,9 +277,10 @@ class TestTasteCheck:
             liked.update(positives.tolist())
             return recall(chosen, positives)
 
-        def structure_spy(target, score, kind, config, feed_params):
+        def structure_spy(target, score, kind, rule, feed_params):
+            assert rule.home == (50.0, target.year / 100)
             built.update(target.fileid.tolist())
-            return structure(target, score, kind, config, feed_params)
+            return structure(target, score, kind, rule, feed_params)
 
         fit, select, recall = metrics.fit, metrics.select, metrics.recall
         structure = metrics.structure
@@ -280,7 +288,7 @@ class TestTasteCheck:
         monkeypatch.setattr(metrics, "select", select_spy)
         monkeypatch.setattr(metrics, "recall", recall_spy)
         monkeypatch.setattr(metrics, "structure", structure_spy)
-        result = metrics.taste_check(marked, variant("moment"), FEED)
+        result = _check(marked)
         assert not (trained | ranked | liked | built) & gone
         assert trained == ranked == built == kept
         favorites = sum(int(d.favorite.sum()) for d in marked.values())
@@ -292,7 +300,7 @@ class TestTasteCheck:
         """The margin is over the quality score; random and time only inform."""
         empty = np.zeros(0, np.int64)
         monkeypatch.setattr(metrics, "baseline_quality", lambda meta, m, k: empty)
-        result = metrics.taste_check(years, variant("moment"), FEED)
+        result = _check(years)
         summary = result["summary"]
         assert summary["quality"]["recall@2fav"] == 0
         assert summary["time"]["recall@2fav"] > 0
@@ -304,7 +312,7 @@ class TestTasteCheck:
         """A variant without one photo per moment fails also with the margin."""
         config = variant("moment")
         config = {**config, "select": {**config["select"], "per_moment": False}}
-        decision = metrics.taste_check(years, config, FEED)["decision"]
+        decision = _check(years, config)["decision"]
         assert decision["margin"] >= metrics.PASS_MARGIN
         assert (decision["per_moment"], decision["pass"]) == (False, False)
 
@@ -328,7 +336,7 @@ class TestTasteCheck:
 
         monkeypatch.setattr(metrics, "blind_rank", rank_spy)
         monkeypatch.setattr(metrics, "burst_hits", hits_spy)
-        result = metrics.taste_check(years, variant("moment"), FEED)
+        result = _check(years)
         assert [y for y, _ in found] == sorted(years)
         assert result["burst"] == metrics.burst_measure(hits)
 
@@ -348,7 +356,7 @@ class TestTasteCheck:
 
         select = metrics.select
         monkeypatch.setattr(metrics, "select", spy)
-        metrics.taste_check({**years, year: target}, variant("moment"), FEED)
+        _check({**years, year: target})
         book = int(target.favorite.sum()) + 2
         assert sorted(set(ks)) == [book, 2 * book]
 

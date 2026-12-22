@@ -108,13 +108,84 @@ class TestHome:
         assert trips.distance_km(lat, lon, *truth["home"]) < 3
 
 
+def _manifest(days, own=True):
+    meta = _meta(days)
+    return meta.assign(year=meta["datetaken"].dt.year, own=own)
+
+
+def _monthly(year, pos, months=range(1, 13), day=15):
+    return [(f"{year}-{m:02d}-{day}", pos, 1) for m in months]
+
+
+class TestYearRule:
+    """The home of a year: 12 months up to its last own GPS photo."""
+
+    RULE = trips.TripRule(max_gap_days=3)
+    HOLIDAY = tuple((f"2024-01-0{d}", AWAY, 5) for d in range(1, 7))
+
+    def _home(self, manifest, year=2024):
+        rule = trips.year_rule(manifest, year, self.RULE)
+        assert rule.max_gap_days == 3
+        if rule.home is None:
+            return None
+        return min((HOME, AWAY), key=lambda p: trips.distance_km(*rule.home, *p))
+
+    def test_a_holiday_in_january_is_no_home(self):
+        """The photos of the year before outweigh a year that starts away."""
+        manifest = _manifest([*_monthly(2023, HOME), *self.HOLIDAY])
+        assert self._home(manifest[manifest["year"] == 2024]) == AWAY
+        assert self._home(manifest) == HOME
+        rule = trips.year_rule(manifest, 2024, self.RULE)
+        found = trips.detect(manifest[manifest["year"] == 2024], rule)
+        assert found["start"].tolist() == ["2024-01-01"]
+
+    def test_older_photos_do_not_count(self):
+        """12 months before the last photo the old home is over."""
+        old = _monthly(2022, AWAY) + _monthly(2023, AWAY, range(1, 7), 14)
+        new = _monthly(2023, HOME, range(7, 13)) + _monthly(2024, HOME, range(1, 7), 14)
+        assert self._home(_manifest(old + new)) == HOME
+        assert self._home(_manifest(old + new), 2023) == AWAY
+
+    @pytest.mark.parametrize(
+        ("day", "found"), [("2023-06-15", AWAY), ("2023-06-16", HOME)]
+    )
+    def test_the_time_is_exactly_12_months(self, day, found):
+        """A photo exactly 12 months before the last one does not count."""
+        days = [(day, HOME, 1), ("2024-06-01", HOME, 1), ("2024-06-15", AWAY, 1)]
+        assert self._home(_manifest(days)) == found
+
+    def test_later_years_do_not_count(self):
+        """The home of a year does not follow a later move."""
+        manifest = _manifest(_monthly(2024, HOME, (10, 11)) + _monthly(2025, AWAY))
+        assert self._home(manifest) == HOME
+        assert self._home(manifest, 2025) == AWAY
+
+    def test_shared_photos_do_not_count(self):
+        """A shared photo gives no home and does not move the 12 months."""
+        own = _manifest(_monthly(2023, HOME, range(1, 7)) + _monthly(2024, HOME, [1]))
+        shared = _manifest(_monthly(2024, AWAY), own=False)
+        assert self._home(pd.concat([own, shared])) == HOME
+        assert self._home(shared) is None
+
+    def test_a_year_without_positions_has_no_home(self):
+        """The photos of other years give no home when the year has no position."""
+        manifest = _manifest([*_monthly(2023, HOME), ("2024-02-01", None, 3)])
+        assert self._home(manifest) is None
+
+    def test_a_fixed_home_stays(self):
+        """The home of params.yaml wins over the estimate."""
+        rule = trips.TripRule(home=AWAY)
+        assert trips.year_rule(_manifest(_monthly(2024, HOME)), 2024, rule) == rule
+
+
 class TestDetect:
     """Trip detection."""
 
     def test_recovers_planted_trips(self, planted):
         """Start, days and place of every planted trip, nothing else."""
         meta, truth = planted
-        found = trips.detect(meta, trips.TripRule())
+        rule = trips.year_rule(meta, 2023, trips.TripRule())
+        found = trips.detect(meta, rule)
         got = list(zip(found["start"], found["days"], found["place"], strict=True))
         want = [(t["start"], t["days"], t["place"]) for t in truth["trips"]]
         assert got == want
@@ -196,7 +267,15 @@ class TestDetect:
 
     def test_no_gps_no_trips(self):
         """Without positions there are no trips."""
-        assert trips.detect(_meta([("2024-03-01", None, 4)]), trips.TripRule()).empty
+        meta = _meta([("2024-03-01", None, 4)])
+        assert trips.detect(meta, trips.TripRule(home=HOME)).empty
+
+    def test_no_home_no_trips(self):
+        """Without a home there are no trips, also with positions."""
+        meta = _meta([("2024-01-01", HOME, 3), ("2024-03-01", AWAY, 2),
+                      ("2024-03-02", AWAY, 2)])  # fmt: skip
+        assert len(trips.detect(meta, trips.TripRule(home=HOME))) == 1
+        assert trips.detect(meta, trips.TripRule()).empty
 
 
 class TestEvents:

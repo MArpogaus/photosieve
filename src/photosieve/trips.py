@@ -8,7 +8,7 @@ power ``b``.
 """
 
 # %% Imports
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -34,7 +34,7 @@ class TripRule:
     cell_deg : float
         Grid cell of the home estimate in degrees.
     home : tuple[float, float] | None
-        Fixed home position; ``None`` estimates it.
+        Home position; ``None`` finds no trips. :func:`year_rule` estimates it.
     """
 
     away_km: float = 50.0
@@ -202,6 +202,38 @@ def home(meta: pd.DataFrame, cell_deg: float) -> tuple[float, float] | None:
     )
 
 
+def year_rule(manifest: pd.DataFrame, year: int, rule: TripRule) -> TripRule:
+    """Return the trip rule with the home of one year.
+
+    The estimate takes the own GPS photos of the 12 months that end at the
+    last own GPS photo of the year. So a year that starts with a holiday
+    keeps the home of the year before.
+
+    Parameters
+    ----------
+    manifest : pd.DataFrame
+        The photos of all years: ``year``, ``datetaken``, ``lat``, ``lon`` and
+        ``own``.
+    year : int
+        Calendar year.
+    rule : TripRule
+        The rule; its fixed home stays.
+
+    Returns
+    -------
+    TripRule
+        The rule with the home, or without one when the year has no own GPS
+        photo.
+    """
+    if rule.home is not None:
+        return rule
+    own = manifest[manifest["own"] & manifest["lat"].notna() & manifest["lon"].notna()]
+    last = own.loc[own["year"] == year, "datetaken"].max()
+    since = last - pd.DateOffset(months=12)
+    recent = own[(own["datetaken"] > since) & (own["datetaken"] <= last)]
+    return replace(rule, home=home(recent, rule.cell_deg))
+
+
 def detect(meta: pd.DataFrame, rule: TripRule) -> pd.DataFrame:
     """Find the trips of one year.
 
@@ -210,7 +242,7 @@ def detect(meta: pd.DataFrame, rule: TripRule) -> pd.DataFrame:
     meta : pd.DataFrame
         Photos with ``datetaken``, ``lat``, ``lon`` and ``place``.
     rule : TripRule
-        Thresholds and an optional fixed home.
+        Thresholds and the home (see :func:`year_rule`).
 
     Returns
     -------
@@ -220,12 +252,11 @@ def detect(meta: pd.DataFrame, rule: TripRule) -> pd.DataFrame:
         frequent place and the median distance of its away photos in km.
     """
     empty = pd.DataFrame({c: [] for c in TRIP_COLUMNS})
-    base = rule.home if rule.home is not None else home(meta, rule.cell_deg)
-    if base is None or meta.empty:
+    if rule.home is None or meta.empty:
         return empty
     date = _dates(meta)
     lat, lon = meta["lat"].to_numpy(), meta["lon"].to_numpy()
-    dist = distance_km(base[0], base[1], lat, lon)
+    dist = distance_km(*rule.home, lat, lon)
     known = pd.Series(dist, index=date.to_numpy()).dropna()
     known = known.groupby(level=0).median().sort_index()
     rows = [

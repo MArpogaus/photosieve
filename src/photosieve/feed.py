@@ -464,7 +464,7 @@ def structure(
     target: YearData,
     score: np.ndarray,
     kind: str,
-    config: dict,
+    rule: TripRule,
     feed: dict,
     taste_bursts: bool = False,
 ) -> Structure:
@@ -478,8 +478,9 @@ def structure(
         Score per row.
     kind : str
         ``taste`` or ``quality``.
-    config : dict
-        Variant config with the ``trips`` block.
+    rule : TripRule
+        The trip rule with the home of the year (see
+        :func:`photosieve.trips.year_rule`).
     feed : dict
         Content of ``params/feed.yaml``: ``burst`` (a moment rule),
         ``motives`` (``tau`` and ``copy``) and ``copies`` (``cos``, see
@@ -495,7 +496,7 @@ def structure(
     """
     meta, emb = target.meta, target.emb
     moment = moments(meta, emb, MomentRule(**feed["burst"]))
-    found = detect(meta[meta["own"].to_numpy(bool)], TripRule.from_config(config))
+    found = detect(meta[meta["own"].to_numpy(bool)], rule)
     tau, copy = float(feed["motives"]["tau"]), float(feed["motives"]["copy"])
     motive = motives(target.fileid, emb, events(meta, found), tau, copy)
     quality = quality_score(meta)

@@ -17,6 +17,7 @@ from conftest import MODEL, REPO, variant
 
 from photosieve import data, feed, index, run
 from photosieve.feed import Scope, User, read_scopes, read_user
+from photosieve.trips import TripRule, year_rule
 
 YEAR = {"name": "year", "by": "year", "min_photos": 1, "size": 30, "spread": "top"}
 FEED = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
@@ -27,10 +28,16 @@ def _content(*entries):
     return {"scopes": list(entries)}
 
 
+def _rule(target, config=None):
+    """Return the trip rule with the home of the photos of one year."""
+    rule = TripRule.from_config(config or variant("moment"))
+    return year_rule(target.meta.assign(year=target.year), target.year, rule)
+
+
 def _structure(target, config=None, score=None):
     kind = "quality" if score is None else "taste"
     score = feed.quality_score(target.meta) if score is None else score
-    return feed.structure(target, score, kind, config or variant("moment"), FEED)
+    return feed.structure(target, score, kind, _rule(target, config), FEED)
 
 
 @pytest.fixture
@@ -63,8 +70,8 @@ TODAY = date(2026, 12, 22)
 
 def _states(years, missing=None):
     """Say that the index lacks ``missing`` of the 100 photos of each year."""
-    missing = missing or {}
-    return {y: run.YearState(100, missing.get(y, 0)) for y in years}
+    missing, rule = missing or {}, TripRule.from_config(variant("moment"))
+    return {y: run.YearState(100, missing.get(y, 0), rule) for y in years}
 
 
 def _make(root, years, scopes=None, today=TODAY, verdict=None, missing=None):
@@ -558,7 +565,7 @@ class TestStructure:
         everything = np.ones(len(rows), dtype=bool)
         scope = Scope("year", "year", 1, 30, "top")
         reverse = -s.quality
-        taste = feed.structure(target, reverse, "taste", variant("moment"), FEED, True)
+        taste = feed.structure(target, reverse, "taste", _rule(target), FEED, True)
         found = feed.views(taste, everything, scope)
         tops = feed._top(rows, s.burst, target, reverse)
         top_of = pd.Series(target.fileid[tops], index=s.burst[tops])
@@ -883,8 +890,8 @@ class TestPool:
         """A larger photo is no candidate; the burst top follows taste_bursts."""
         target = _shots((0, 3, "Rom", 4000), (2, 1, "Rom", 5000))
         score = np.array([0.0, 1.0])
-        config = variant("moment")
-        s = feed.structure(target, score, "taste", config, FEED, taste_bursts)
+        rule = _rule(target)
+        s = feed.structure(target, score, "taste", rule, FEED, taste_bursts)
         _, found = _views(s, PLACES)
         assert found["Rom"]["best"] == [best]
         assert found["Rom"]["picks"] == [2]
@@ -1144,9 +1151,9 @@ class TestMakeFeed:
         seen = []
         build = run.structure
 
-        def spy(target, score, kind, config, feed, taste_bursts):
+        def spy(target, score, kind, rule, feed, taste_bursts):
             seen.append((kind, taste_bursts))
-            return build(target, score, kind, config, feed, taste_bursts)
+            return build(target, score, kind, rule, feed, taste_bursts)
 
         def fail(train, config):
             raise ValueError("no favorites")
@@ -1209,7 +1216,7 @@ class TestMakeFeed:
         root, _, years = home
         loaded = []
 
-        def check(found, config, feed_params):
+        def check(found, config, feed_params, rules):
             loaded.extend(found.values())
             return {"decision": {"pass": False}}
 
@@ -1379,6 +1386,39 @@ class TestMakeFeed:
         assert "without an index row" not in capsys.readouterr().out
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert not any(r["open"] for r in summary["results"])
+
+    def test_the_feed_and_the_check_share_the_homes_of_the_manifest(
+        self, trip_library, src, tmp_path, monkeypatch
+    ):
+        """Both get the home from the manifest of all years, also without an index.
+
+        The second year holds only a January far away; its home stays.
+        """
+        lib, truth = trip_library
+        manifest = data.read_manifest(lib / "manifest.tsv")
+        first, second = truth["years"][:2]
+        early = manifest["datetaken"] < f"{second}-02-01"
+        manifest = manifest[early & manifest["year"].isin([first, second])].copy()
+        manifest.loc[manifest["year"] == second, ["lat", "lon"]] = [28.3, -16.6]
+        built, checked = {}, {}
+        monkeypatch.setattr(run, "MAX_MISSING", 1.0)
+        monkeypatch.setattr(run, "report", lambda name, result: "report")
+        monkeypatch.setattr(
+            run, "taste_check", lambda y, c, f, rules: checked.update(rules) or {}
+        )
+        build = run.structure
+
+        def spy(target, score, kind, rule, feed_params, bursts):
+            built[target.year] = rule
+            return build(target, score, kind, rule, feed_params, bursts)
+
+        monkeypatch.setattr(run, "structure", spy)
+        params = {"window": {}, "variant": "moment"}
+        assert run._feed(manifest, params, src, tmp_path, MODEL, _scopes(), True) == 0
+        assert list(built) == [first, second]
+        assert checked == {y: built[y] for y in checked} != {}
+        for rule in built.values():
+            assert rule.home == pytest.approx(truth["home"], abs=0.1)
 
     def test_index_in_another_directory(self, home, library, tmp_path, monkeypatch):
         """PHOTOSIEVE_INDEX_DIR moves the index out of the state directory."""

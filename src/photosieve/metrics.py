@@ -17,6 +17,7 @@ import pandas as pd
 from photosieve.data import YearData
 from photosieve.feed import Structure, quality_score, structure
 from photosieve.models import Ranker, fit, select
+from photosieve.trips import TripRule
 
 # %% Globals
 RANDOM_REPEATS = 20
@@ -291,7 +292,9 @@ def burst_measure(counts: list[tuple[int, int, int]]) -> dict:
     }
 
 
-def taste_check(years: dict[int, YearData], config: dict, feed: dict) -> dict:
+def taste_check(
+    years: dict[int, YearData], config: dict, feed: dict, rules: dict[int, TripRule]
+) -> dict:
     """Run the taste check: leave one book year out.
 
     Each book year Y is a test year. The rows of feed favorites leave every
@@ -305,10 +308,11 @@ def taste_check(years: dict[int, YearData], config: dict, feed: dict) -> dict:
     years : dict[int, YearData]
         The book years, loaded.
     config : dict
-        Variant config, the content of ``params/<variant>.yaml`` with the
-        trip overrides.
+        Variant config, the content of ``params/<variant>.yaml``.
     feed : dict
         Content of ``params/feed.yaml``, for the bursts.
+    rules : dict[int, TripRule]
+        The trip rule of each book year, the one of the feed, for the bursts.
 
     Returns
     -------
@@ -369,7 +373,7 @@ def taste_check(years: dict[int, YearData], config: dict, feed: dict) -> dict:
                     [moment_recall(c, positives, fileid, moment) for c in randoms]
                 )),
             ))  # fmt: skip
-        counts.append(burst_hits(structure(target, score, "taste", config, feed)))
+        counts.append(burst_hits(structure(target, score, "taste", rules[year], feed)))
     df = pd.DataFrame(rows, columns=["year", "method", "mult", "recall", "mrecall"])
     long = df.melt(id_vars=["year", "method", "mult"], var_name="metric")
     long["metric"] = long["metric"] + "@" + long["mult"].map({1: "fav", 2: "2fav"})

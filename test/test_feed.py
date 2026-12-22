@@ -686,6 +686,7 @@ class TestStructure:
         members = s.target.fileid[(s.burst == burst) & part]
         assert set(members) <= set(found["delete"].tolist())
         assert not set(members) & set(found["best"].tolist())
+        assert not set(members) & set(found["picks"].tolist())
         keeper = dict(
             zip(found["delete"].tolist(), found["keeper"].tolist(), strict=True)
         )
@@ -792,6 +793,99 @@ class TestStructure:
         liked = set(target.fileid[target.favorite].tolist())
         assert len(picks) == scope.size
         assert set(picks.tolist()) <= liked
+
+
+def _shots(*rows):
+    """A year of own photos of one scene: second, sharpness, place and width."""
+    table = pd.DataFrame(rows, columns=["epoch", "sharpness", "place", "w"])
+    n = len(table)
+    meta = table.assign(
+        fileid=np.arange(1, n + 1),
+        etag="e",
+        datetaken=pd.Timestamp("2024-05-01 10:00")
+        + pd.to_timedelta(table["epoch"], unit="s"),
+        h=3000,
+        lat=np.nan,
+        lon=np.nan,
+        faces=0,
+        face_max_area=0.0,
+        own=True,
+        dhash=np.zeros(n, np.uint64),
+        dark=0.0,
+        bright=0.0,
+    )
+    emb = np.tile(np.array([1, 0], np.float32), (n, 1))
+    none, liked = np.zeros(0, np.int64), np.zeros(n, dtype=bool)
+    return data.YearData(2024, meta, emb, liked, liked, none, none)
+
+
+PLACES = Scope("places", "place", 1, 10, "top")
+
+
+def _views(s, scope):
+    """Return the results of a scope and the fileids per part and view."""
+    results, rows = feed.year_results(s, [scope])
+    found = {}
+    for result in results:
+        mine = rows[rows["result"] == result["id"]]
+        found[result.get("place", "")] = {
+            name: mine.loc[mine["view"] == name, "fileid"].tolist()
+            for name in feed.VIEWS
+        }
+    return results, found
+
+
+class TestPool:
+    """A part picks among its photos without the candidates, and their keepers."""
+
+    @pytest.mark.parametrize("spread", ["top", "days"])
+    def test_a_keeper_outside_the_part_is_best_and_pick(self, spread):
+        """The sharpest shot of a burst has no place; the place still shows it."""
+        s = _structure(
+            _shots((0, 3, "", 4000), (2, 2, "Rom", 4000), (4, 1, "Rom", 4000))
+        )
+        results, found = _views(s, replace(PLACES, spread=spread))
+        assert found == {"Rom": {"picks": [1], "best": [1], "delete": [3, 2]}}
+        assert results[0]["photos"] == 2
+        assert results[0]["views"] == {"picks": 1, "best": 1, "delete": 2}
+
+    def test_each_part_of_a_motive_shows_its_own_best_photo(self):
+        """Two bursts of one motive lie in two places: each place has a best photo."""
+        s = _structure(
+            _shots(
+                (0, 9, "Paris", 4000),
+                (1000, 1, "Rom", 4000),
+                (1002, 2, "Rom", 4000),
+                (2000, 3, "Rom", 4000),
+            )
+        )
+        assert len(np.unique(s.motive)) == 1
+        assert len(np.unique(s.burst)) == 3
+        _, found = _views(s, PLACES)
+        assert found == {
+            "Paris": {"picks": [1], "best": [1], "delete": []},
+            "Rom": {"picks": [4], "best": [4], "delete": [2]},
+        }
+        _, whole = _views(s, Scope("year", "year", 1, 10, "top"))
+        assert whole == {"": {"picks": [1], "best": [1], "delete": [2]}}
+
+    @pytest.mark.parametrize(("taste_bursts", "best"), [(False, 1), (True, 2)])
+    def test_the_quality_picks_the_top_of_a_burst_in_the_pool(self, taste_bursts, best):
+        """A larger photo is no candidate; the burst top follows taste_bursts."""
+        target = _shots((0, 3, "Rom", 4000), (2, 1, "Rom", 5000))
+        score = np.array([0.0, 1.0])
+        config = variant("moment")
+        s = feed.structure(target, score, "taste", config, FEED, taste_bursts)
+        _, found = _views(s, PLACES)
+        assert found["Rom"]["best"] == [best]
+        assert found["Rom"]["picks"] == [2]
+
+    def test_the_score_picks_the_top_of_a_motive_in_the_pool(self):
+        """Two bursts of a motive: the score, not the quality, ranks their tops."""
+        target = _shots((0, 3, "Rom", 4000), (1000, 1, "Rom", 4000))
+        s = _structure(target, score=np.array([0.0, 1.0]))
+        _, found = _views(s, PLACES)
+        assert found["Rom"] == {"picks": [2], "best": [2], "delete": []}
 
 
 class TestParts:

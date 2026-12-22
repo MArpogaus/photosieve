@@ -11,18 +11,20 @@ A scope is one entry of ``scopes``: a name, a grouping
 ``trip`` one per trip, ``month`` one per month and ``place`` one per place
 of each year. A part with fewer photos than ``min_photos`` makes no result.
 
-Each result has three views of the same scores. ``picks`` holds the
-favorites of the part, then the best photo of one motive after the other,
-up to the size. A part with more favorites than the size picks among its
-favorites only. The spread ``days`` gives each day an equal share of the
-size. ``best`` holds the top photo of each motive among the top photos of its
-bursts. ``delete`` holds the
-own photos of each burst except its top own photo, worst first, without
+Each result has three views of the same scores. ``delete`` holds the own
+photos of each burst except its top own photo, worst first, without
 favorites and without photos that have more pixels than that top photo or
-an unknown size. Each of them names that top own photo as its keeper. A photo that
-another user shares is never a delete candidate and never keeps an own
-photo out of the view. A burst is the part of a moment inside one
-motive. A favorite is the top photo of its motive or burst. Else the
+an unknown size. Each of them names that top own photo as its keeper. A
+photo that another user shares is never a delete candidate and never
+keeps an own photo out of the view. A burst is the part of a moment
+inside one motive. ``picks`` and ``best`` come from the pool of the part:
+its photos that are no delete candidates, and the keepers of its
+candidates, also when a keeper lies outside the part. ``picks`` holds the
+favorites of the pool, then the best photo of one motive after the other,
+up to the size. A pool with more favorites than the size gives favorites
+only. The spread ``days`` gives each day an equal share of the size.
+``best`` holds the top photo of each motive among the top photos of its
+bursts. A favorite is the top photo of its motive or burst. Else the
 highest score is the top of a motive. The highest quality score is the
 top of a burst, also when the taste score orders the rest, until the
 burst measure of the taste check passes (see :mod:`photosieve.metrics`).
@@ -31,9 +33,9 @@ A smaller own copy of another own photo (see :mod:`photosieve.copies`,
 ``copies.cos`` of ``params/feed.yaml``) is never a top or a pick. It is
 a delete candidate, also in another burst, unless it is a favorite. Its
 keeper is the larger copy, or the keeper of the larger copy when that is
-a candidate too. ``picks`` never holds a delete candidate. The run finds
-these tops and keepers once per year, and each result shows those of its
-part. So one photo has one verdict in all results.
+a candidate too. The run finds the candidates and keepers once per year,
+and each result shows those of its part. So one photo has one verdict in
+all results, and ``picks`` and ``best`` never hold a delete candidate.
 
 All years of a user get the same kind of score: the taste score when the
 driver has a model, else the quality score.
@@ -131,6 +133,9 @@ class Structure:
         ``taste`` or ``quality``.
     quality : np.ndarray
         Quality score per row.
+    inner : np.ndarray
+        The score that picks the top photo of a burst: ``quality``, or
+        ``score`` when the burst measure of the taste check passed.
     motive : np.ndarray
         Motive label per row.
     burst : np.ndarray
@@ -143,9 +148,6 @@ class Structure:
         of its date.
     day : np.ndarray
         Local date per row, ``YYYY-MM-DD``.
-    best : np.ndarray
-        Rows of the top photo of each motive among the top photos of the
-        bursts; each result shows those of its part.
     keeper : np.ndarray
         Row of the keeper per row: the top own photo of the burst for a
         delete candidate, else -1.
@@ -155,12 +157,12 @@ class Structure:
     score: np.ndarray
     kind: str
     quality: np.ndarray
+    inner: np.ndarray
     motive: np.ndarray
     burst: np.ndarray
     trips: pd.DataFrame
     trip: np.ndarray
     day: np.ndarray
-    best: np.ndarray
     keeper: np.ndarray
 
 
@@ -251,18 +253,11 @@ def _copy_of(target: YearData, cos: float) -> np.ndarray:
     return copy_of
 
 
-def _verdicts(
-    target: YearData,
-    motive: np.ndarray,
-    burst: np.ndarray,
-    score: np.ndarray,
-    inner: np.ndarray,
-    copy_of: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
+def _keepers(
+    target: YearData, burst: np.ndarray, inner: np.ndarray, copy_of: np.ndarray
+) -> np.ndarray:
     meta = target.meta
-    rows = np.flatnonzero(copy_of < 0)
-    best = _top(_top(rows, burst, target, inner), motive, target, score)
-    mine = rows[meta["own"].to_numpy(bool)[rows]]
+    mine = np.flatnonzero((copy_of < 0) & meta["own"].to_numpy(bool))
     tops = _top(mine, burst, target, inner)
     rest = np.setdiff1d(mine, tops)
     rest = rest[~target.favorite[rest]]
@@ -274,7 +269,7 @@ def _verdicts(
     small = np.flatnonzero(copy_of >= 0)
     larger = copy_of[small]
     keeper[small] = np.where(keeper[larger] >= 0, keeper[larger], larger)
-    return best, keeper
+    return keeper
 
 
 def _by_score(rows: np.ndarray, s: Structure, worst_first: bool) -> np.ndarray:
@@ -507,19 +502,18 @@ def structure(
     burst = _labels(motive, moment)
     copy_of = _copy_of(target, float(feed["copies"]["cos"]))
     inner = score if taste_bursts else quality
-    best, keeper = _verdicts(target, motive, burst, score, inner, copy_of)
     return Structure(
         target,
         score,
         kind,
         quality,
+        inner,
         motive,
         burst,
         found,
         trip_of(meta, found),
         day_of(meta),
-        best,
-        keeper,
+        _keepers(target, burst, inner, copy_of),
     )
 
 
@@ -576,14 +570,17 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     dict[str, np.ndarray]
         Fileids per view in the order to show: ``picks`` favorites first,
         ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
-        each photo of ``delete``, the top own photo of its burst.
+        each photo of ``delete``, the top own photo of its burst. ``picks``
+        and ``best`` can hold a keeper that lies outside the part.
     """
     fileid = s.target.fileid
-    best = _by_score(s.best[mask[s.best]], s, worst_first=False)
     delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)
+    pool = np.union1d(np.flatnonzero(mask & (s.keeper < 0)), s.keeper[delete])
+    tops = _top(pool, s.burst, s.target, s.inner)
+    best = _top(tops, s.motive, s.target, s.score)
     return {
-        "picks": _picks(np.flatnonzero(mask & (s.keeper < 0)), s, scope),
-        "best": fileid[best],
+        "picks": _picks(pool, s, scope),
+        "best": fileid[_by_score(best, s, worst_first=False)],
         "delete": fileid[delete],
         "keeper": fileid[s.keeper[delete]],
     }

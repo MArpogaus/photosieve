@@ -129,7 +129,7 @@ def _structure(target, burst, score, quality):
         target=target, score=np.asarray(score, float), kind="taste",
         quality=np.asarray(quality, float), motive=np.asarray(burst),
         burst=np.asarray(burst), trips=pd.DataFrame(), trip=np.full(n, -1),
-        day=np.full(n, "2024-01-01"), best=np.zeros(0, np.int64),
+        day=np.full(n, "2024-01-01"), inner=np.asarray(quality, float),
         keeper=np.full(n, -1),
     )  # fmt: skip
 

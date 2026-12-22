@@ -1,12 +1,12 @@
 # %% Description
-"""Driver: the index, the backtest and the feed.
+"""Driver: the index and the feed.
 
 ``python -m photosieve.run <target>`` runs in the state directory. The
 target ``index`` embeds and scores the new or changed photos of the years
 in ``years``, or of each year of the manifest with ``--all-years``.
-``evaluate`` only reads the index. ``contract`` prints the contract
-number. ``feed`` makes the results of the scopes in ``scopes.yaml`` for
-the user of the manifest.
+``contract`` prints the contract number. ``feed`` makes the results of
+the scopes in ``scopes.yaml`` for the user of the manifest. With
+``--check`` it first runs the taste check when the check is due.
 """
 
 # %% Imports
@@ -20,6 +20,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -41,40 +42,19 @@ from photosieve.feed import (
     structure,
     year_results,
 )
-from photosieve.metrics import (
-    backtest,
-    backtest_training,
-    backtest_years,
-    check_backtest,
-    report,
-)
-from photosieve.models import Ranker, check_training, fit
+from photosieve.metrics import report, taste_check
+from photosieve.models import Ranker, fit
 from photosieve.trips import TripRule, with_overrides
 
 # %% Globals
 CONTRACT = 6
+TASTE_KEYS = ("min_favorites", "recheck_days")
 
 
 # %% Private helpers
-def _names(params: dict, year: int, config: dict) -> list[int]:
-    books = params["books"]["book_years"]
-    n_years = int(config["train"]["n_years"])
-    return backtest_training(year, books, params["assisted"]["assisted_years"], n_years)
-
-
 def _window(windows: dict, year: int) -> tuple[str, str] | None:
     window = windows.get(year)
     return None if window is None else (str(window[0]), str(window[1]))
-
-
-def _used(params: dict, targets: list[int], configs: dict) -> list[int]:
-    names = (_names(params, t, c) for t in targets for c in configs.values())
-    return sorted({*targets, *(n for group in names for n in group)})
-
-
-def _favorites(manifest: pd.DataFrame, params: dict, year: int) -> int:
-    rows = year_rows(manifest, year, _window(params["window"], year))
-    return int((rows["favorite"] & (rows["preview"] != "")).sum())
 
 
 def _fail(err: Exception) -> int:
@@ -105,6 +85,18 @@ def _check_copies(feed: dict) -> None:
     )
 
 
+def _check_taste(feed: dict) -> None:
+    block = feed.get("taste")
+    for key in TASTE_KEYS:
+        _check_number(
+            block.get(key) if isinstance(block, dict) else None,
+            "feed",
+            f"taste.{key}",
+            lambda v: isinstance(v, int) and v > 0,
+            "a positive integer",
+        )
+
+
 def _user(state: Path, src: Path) -> User:
     path = state / "scopes.yaml"
     template = yaml.safe_load((src / "scopes.yaml").read_text())
@@ -117,41 +109,16 @@ def _user(state: Path, src: Path) -> User:
         raise ValueError(f"scopes.yaml: {err}") from err
 
 
-def _with_user(params: dict, user: User) -> dict:
-    if user.book_years is None or user.assisted_years is None:
+def _with_user(params: dict, state: Path) -> dict:
+    if not (state / "scopes.yaml").is_file():
         return params
-    return {
-        **{k: v for k, v in params.items() if k != "trips"},
-        "window": {},
-        "books": {**params["books"], "book_years": user.book_years},
-        "assisted": {**params["assisted"], "assisted_years": user.assisted_years},
-        "years": sorted({*params["years"], *user.book_years, *user.assisted_years}),
-    }
+    return {**{k: v for k, v in params.items() if k != "trips"}, "window": {}}
 
 
 def _check_names(names: list) -> None:
     bad = [n for n in names if not NAME.fullmatch(str(n))]
     if bad:
         raise ValueError(f"bad variant name {bad[0]!r}")
-
-
-def _check_training(
-    manifest: pd.DataFrame, params: dict, year: int, config: dict
-) -> None:
-    names = _names(params, year, config)
-    missing = [y for y in (year, *names) if y not in params["years"]]
-    if missing:
-        raise ValueError(f"{missing} must be in years {params['years']}")
-    labeled = [n for n in names if _favorites(manifest, params, n)]
-    check_training(names, labeled)
-
-
-def _check_evaluate(manifest: pd.DataFrame, params: dict, configs: dict) -> None:
-    books = params["books"]["book_years"]
-    tests = check_backtest(books, params["assisted"]["assisted_years"])
-    for config in configs.values():
-        for year in tests:
-            _check_training(manifest, params, year, config)
 
 
 @contextlib.contextmanager
@@ -271,12 +238,114 @@ def index_photos(
     return 0
 
 
-def _passed(state: Path, variant: str) -> bool:
-    path = state / "evaluate" / f"{variant}.json"
+def book_years(manifest: pd.DataFrame, minimum: int) -> list[int]:
+    """Return the book years: the years with enough favorites.
+
+    A favorite that the user made in the feed does not count. The count
+    takes each photo of the year in the manifest, with or without a preview.
+
+    Parameters
+    ----------
+    manifest : pd.DataFrame
+        Output of :func:`photosieve.data.read_manifest`.
+    minimum : int
+        ``taste.min_favorites`` of ``params/feed.yaml``.
+
+    Returns
+    -------
+    list[int]
+        The years with at least ``minimum`` such favorites, sorted.
+    """
+    liked = manifest["favorite"] & ~manifest["feed_favorite"]
+    counts = manifest.loc[liked, "year"].value_counts()
+    return sorted(int(y) for y in counts.index[counts >= minimum])
+
+
+def _stored(state: Path) -> object:
     try:
-        return json.loads(path.read_text())["decision"]["pass"] is True
-    except (OSError, ValueError, KeyError, TypeError):
+        return json.loads((state / "feed" / "taste.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _passes(verdict: object, key: str) -> bool:
+    try:
+        return verdict[key]["pass"] is True
+    except (KeyError, TypeError):
         return False
+
+
+def _due(
+    stored: object, books: list[int], model: index.Model, today: date, days: int
+) -> bool:
+    try:
+        age = (today - date.fromisoformat(stored["date"])).days
+        same = stored["book_years"] == books and stored["model"] == asdict(model)
+    except (KeyError, TypeError, ValueError):
+        return True
+    return not same or age >= days
+
+
+def taste(
+    state: Path, name: str, config: dict, feed: dict, books: list[int],
+    model: index.Model, today: date, check: bool,
+) -> object:  # fmt: skip
+    """Return the verdict of the taste check, after a new check when it is due.
+
+    The check is due without ``feed/taste.json``, for other book years,
+    for another ``model``, or when its ``date`` lies ``taste.recheck_days``
+    or more before ``today``. Only ``check`` runs a due check. It replaces
+    ``feed/taste.json`` and ``feed/taste.txt``. Too few book years or a fit
+    that fails give a verdict that does not pass, with a ``reason``.
+    Without ``check`` the stored verdict stays.
+
+    Parameters
+    ----------
+    state : Path
+        State directory with the split files and the index.
+    name : str
+        Variant name, for the report.
+    config : dict
+        Variant config with the trip overrides.
+    feed : dict
+        Content of ``params/feed.yaml``.
+    books : list[int]
+        The book years, see :func:`book_years`.
+    model : index.Model
+        The current version of the features.
+    today : date
+        The date of the run.
+    check : bool
+        Run a due check.
+
+    Returns
+    -------
+    object
+        The verdict (see :func:`photosieve.metrics.taste_check`) with
+        ``date``, ``model`` and ``book_years``. It is the content of
+        ``feed/taste.json``, or ``None`` without a readable file.
+    """
+    stored = _stored(state)
+    if not _due(stored, books, model, today, int(feed["taste"]["recheck_days"])):
+        return stored
+    if not check:
+        print("feed: the taste check is due and waits for --check")
+        return stored
+    years = {y: index.load_year(state, y, model, partial=True) for y in books}
+    verdict = {"date": today.isoformat(), "model": asdict(model), "book_years": books}
+    try:
+        verdict |= taste_check(years, config, feed)
+    except ValueError as err:
+        verdict["reason"] = str(err)
+        text = f"book years {books}: no taste check: {err}"
+    else:
+        text = report(name, verdict)
+    out = state / "feed"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "taste.json").write_text(json.dumps(verdict, indent=1))
+    (out / "taste.txt").write_text(text + "\n")
+    print(text)
+    return verdict
 
 
 def _ranker(
@@ -292,22 +361,22 @@ def _ranker(
 
 
 def make_feed(
-    state: Path, params: dict, config: dict, feed: dict, years: list[int],
-    model: index.Model, scopes: list[Scope], today: date,
+    state: Path, config: dict, feed: dict, years: list[int], books: list[int],
+    model: index.Model, scopes: list[Scope], today: date, verdict: object,
 ) -> int:  # fmt: skip
     """Make the results of the scopes and write the files of ``feed/``.
 
-    When the last backtest of ``variant`` passed, one model trains on the
-    ``n_years`` newest book years in ``years`` and gives each year the taste
-    score. Else, or when the fit fails, each year gets the quality score
-    (see :func:`photosieve.feed.quality_score`).
+    When the taste check passed, one model trains on the ``n_years``
+    newest book years and gives each year the taste score. The feed
+    favorites stay positives there. Else, or when the fit fails, each year
+    gets the quality score (see :func:`photosieve.feed.quality_score`).
+    With the taste score, the taste also picks the top photo of each burst
+    when the burst measure passed.
 
     Parameters
     ----------
     state : Path
         State directory with the split files and the index.
-    params : dict
-        Content of ``params.yaml``: ``books`` and ``variant``.
     config : dict
         Variant config with the trip overrides.
     feed : dict
@@ -315,6 +384,8 @@ def make_feed(
     years : list[int]
         Years with photos and split, the oldest first. A photo without an
         index row drops out of its year.
+    books : list[int]
+        The book years among ``years``, the oldest first.
     model : index.Model
         The current version of the features.
     scopes : list[Scope]
@@ -322,17 +393,19 @@ def make_feed(
     today : date
         The date of the run; a result whose period has not ended is
         ``open`` (see :func:`photosieve.feed.is_open`).
+    verdict : object
+        The verdict of the taste check (see :func:`taste`).
 
     Returns
     -------
     int
         0.
     """
-    books = [y for y in years if y in params["books"]["book_years"]]
     n_years = int(config["train"]["n_years"])
-    names = books[-n_years:] if _passed(state, params["variant"]) else []
+    names = books[-n_years:] if _passes(verdict, "decision") else []
     ranker = _ranker(state, names, config, model)
     kind = "quality" if ranker is None else "taste"
+    bursts = ranker is not None and _passes(verdict, "burst")
     gap = TripRule.from_config(config).max_gap_days
     results: list[dict] = []
     tables: list[pd.DataFrame] = []
@@ -342,7 +415,8 @@ def make_feed(
             score = quality_score(target.meta)
         else:
             score = ranker.score(target.meta, target.emb)[1]
-        found, rows = year_results(structure(target, score, kind, config, feed), scopes)
+        s = structure(target, score, kind, config, feed, bursts)
+        found, rows = year_results(s, scopes)
         results += [{**r, "open": is_open(r, today, gap)} for r in found]
         tables.append(rows)
     out = state / "feed"
@@ -352,63 +426,6 @@ def make_feed(
     (out / "results.json").write_text(json.dumps({"results": results}, indent=1))
     print(f"feed: {len(results)} results in {len(years)} years, score {kind}")
     return 0
-
-
-def evaluate_variants(
-    state: Path, params: dict, configs: dict, used: list[int], model: index.Model
-) -> None:
-    """Run the backtest of each variant and write ``evaluate/<variant>.{json,txt}``.
-
-    Parameters
-    ----------
-    state : Path
-        State directory with the split files and the index.
-    params : dict
-        Content of ``params.yaml``: ``books`` and ``assisted``.
-    configs : dict
-        Variant name to variant config with the trip overrides.
-    used : list[int]
-        Years to load: the test years and their training years.
-    model : index.Model
-        The current version of the features.
-    """
-    books = params["books"]["book_years"]
-    assisted = params["assisted"]["assisted_years"]
-    years = {y: index.load_year(state, y, model) for y in used}
-    outdir = state / "evaluate"
-    outdir.mkdir(parents=True, exist_ok=True)
-    for name, config in configs.items():
-        result = backtest(years, books, assisted, config)
-        summary = {"variant": name, "trips": config.get("trips"), **result}
-        (outdir / f"{name}.json").write_text(json.dumps(summary, indent=1))
-        text = report(name, result)
-        (outdir / f"{name}.txt").write_text(text + "\n")
-        print(text)
-
-
-def _configs(params: dict, src: Path, manifest: pd.DataFrame) -> dict:
-    names = [params.get("variant")]
-    _check_names(names)
-    configs = {
-        n: with_overrides(
-            yaml.safe_load((src / "params" / f"{n}.yaml").read_text()), params
-        )
-        for n in names
-    }
-    _check_evaluate(manifest, params, configs)
-    return configs
-
-
-def _unindexed(state: Path, used: list[int], model: index.Model) -> str:
-    counts = {y: index.unindexed(state, y, model) for y in used}
-    counts = {y: n for y, n in counts.items() if n}
-    if not counts:
-        return ""
-    each = ", ".join(f"{y}: {n}" for y, n in counts.items())
-    return (
-        f"{sum(counts.values())} photos have no index row ({each}); "
-        "run the target index first"
-    )
 
 
 def _all_years(manifest: pd.DataFrame) -> list[int]:
@@ -422,6 +439,7 @@ def _feed(
     state: Path,
     model: index.Model,
     scopes: list[Scope],
+    check: bool,
 ) -> int:
     try:
         _check_names([params.get("variant")])
@@ -431,6 +449,7 @@ def _feed(
         )
         feed = yaml.safe_load((src / "params" / "feed.yaml").read_text())
         _check_copies(feed)
+        _check_taste(feed)
     except ValueError as err:
         return _fail(err)
     years = []
@@ -444,16 +463,11 @@ def _feed(
             noun = "photo" if left == 1 else "photos"
             print(f"feed: {year} leaves out {left} {noun} without an index row")
         years.append(year)
-    return make_feed(
-        state,
-        params,
-        config,
-        feed,
-        years,
-        model,
-        scopes,
-        datetime.now(UTC).astimezone().date(),
-    )
+    found = book_years(manifest, feed["taste"]["min_favorites"])
+    books = [y for y in years if y in found]
+    today = datetime.now(UTC).astimezone().date()
+    verdict = taste(state, params["variant"], config, feed, books, model, today, check)
+    return make_feed(state, config, feed, years, books, model, scopes, today, verdict)
 
 
 def run(args: argparse.Namespace, src: Path, state: Path) -> int:
@@ -462,8 +476,8 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
     Parameters
     ----------
     args : argparse.Namespace
-        ``target`` (``index``, ``evaluate`` or ``feed``), ``deadline`` and
-        ``all_years`` for ``index``.
+        ``target`` (``index`` or ``feed``), ``deadline`` and ``all_years``
+        for ``index``, ``check`` for ``feed``.
     src : Path
         Image directory with ``params/``.
     state : Path
@@ -494,24 +508,8 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
         user = _user(state, src)
     except ValueError as err:
         return _fail(err)
-    params = _with_user(params, user)
-    if args.target == "feed":
-        return _feed(manifest, params, src, state, model, user.scopes)
-    try:
-        configs = _configs(params, src, manifest)
-    except ValueError as err:
-        return _fail(err)
-    targets = backtest_years(
-        params["books"]["book_years"], params["assisted"]["assisted_years"]
-    )
-    used = _used(params, targets, configs)
-    for year in used:
-        split(manifest, year, state, _window(params["window"], year))
-    message = _unindexed(state, used, model)
-    if message:
-        return _fail(ValueError(message))
-    evaluate_variants(state, params, configs, used, model)
-    return 0
+    params = _with_user(params, state)
+    return _feed(manifest, params, src, state, model, user.scopes, args.check)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -536,8 +534,10 @@ def main(argv: list[str] | None = None) -> int:
     indexing.add_argument(
         "--all-years", action="store_true", help="index each year of the manifest"
     )
-    targets.add_parser("evaluate", help="run the backtest")
-    targets.add_parser("feed", help="make the results of the scopes")
+    feeding = targets.add_parser("feed", help="make the results of the scopes")
+    feeding.add_argument(
+        "--check", action="store_true", help="run the taste check when it is due"
+    )
     targets.add_parser("contract", help="print the contract number")
     args = parser.parse_args(argv)
     if args.target == "contract":

@@ -7,3 +7,6 @@ motives:
   copy: 0.95
 copies:
   cos: 0.98
+taste:
+  min_favorites: 50
+  recheck_days: 7

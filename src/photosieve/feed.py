@@ -1,10 +1,9 @@
 # %% Description
 """Feed: the results of the scopes of one user, each with three views.
 
-``scopes.yaml`` in the state directory holds the config of one user. Each
-key is optional: ``scopes`` falls back to the template of the image. The
-file replaces ``book_years`` and ``assisted_years`` of ``params.yaml`` as
-one unit, and a missing list is empty.
+``scopes.yaml`` in the state directory holds the scopes of one user. Its
+one key ``scopes`` is optional and falls back to the template of the
+image.
 
 A scope is one entry of ``scopes``: a name, a grouping
 ``by``, a minimum of photos ``min_photos`` and the ``size`` and
@@ -24,8 +23,9 @@ Each of them names that top own photo as its keeper. A photo that
 another user shares is never a delete candidate and never keeps an own
 photo out of the view. A burst is the part of a moment inside one
 motive. A favorite is the top photo of its motive or burst. Else the
-highest score is the top of a motive, and the highest quality score is
-the top of a burst, also when the taste score orders the rest.
+highest score is the top of a motive. The highest quality score is the
+top of a burst, also when the taste score orders the rest, until the
+burst measure of the taste check passes (see :mod:`photosieve.metrics`).
 
 A smaller own copy of another own photo (see :mod:`photosieve.copies`,
 ``copies.cos`` of ``params/feed.yaml``) is never a top or a pick. It is
@@ -56,7 +56,7 @@ from photosieve.trips import TripRule, day_of, detect, events, trip_of
 
 # %% Globals
 FIELDS = ("name", "by", "min_photos", "size", "spread")
-USER_KEYS = ("scopes", "book_years", "assisted_years")
+USER_KEYS = ("scopes",)
 MAX_YEARS = 100
 BYS = ("year", "trip", "month", "place")
 SPREADS = ("top", "days")
@@ -103,15 +103,9 @@ class User:
     ----------
     scopes : list[Scope]
         The scopes of the user, else those of the template.
-    book_years : list[int] | None
-        Years with complete favorites, or ``None`` without ``scopes.yaml``.
-    assisted_years : list[int] | None
-        Book years picked with help, or ``None`` without ``scopes.yaml``.
     """
 
     scopes: list[Scope]
-    book_years: list[int] | None
-    assisted_years: list[int] | None
 
 
 @dataclass(frozen=True)
@@ -127,7 +121,7 @@ class Structure:
     kind : str
         ``taste`` or ``quality``.
     quality : np.ndarray
-        Quality score per row; it picks the top photo of each burst.
+        Quality score per row.
     motive : np.ndarray
         Motive label per row.
     burst : np.ndarray
@@ -253,14 +247,14 @@ def _verdicts(
     motive: np.ndarray,
     burst: np.ndarray,
     score: np.ndarray,
-    quality: np.ndarray,
+    inner: np.ndarray,
     copy_of: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
     meta = target.meta
     rows = np.flatnonzero(copy_of < 0)
-    best = _top(_top(rows, burst, target, quality), motive, target, score)
+    best = _top(_top(rows, burst, target, inner), motive, target, score)
     mine = rows[meta["own"].to_numpy(bool)[rows]]
-    tops = _top(mine, burst, target, quality)
+    tops = _top(mine, burst, target, inner)
     rest = np.setdiff1d(mine, tops)
     rest = rest[~target.favorite[rest]]
     keeper = np.full(len(target.fileid), -1, np.int64)
@@ -392,26 +386,24 @@ def read_user(content: object, template: object) -> User:
     Returns
     -------
     User
-        The scopes and the years of the user.
+        The scopes of the user.
 
     Raises
     ------
     ValueError
-        If the content is no mapping, holds another key, or a value breaks
-        the rules of :func:`read_scopes` or of a list of years.
+        If the content is no mapping, holds another key, or its scopes
+        break the rules of :func:`read_scopes`.
     """
     if content is None:
-        return User(read_scopes(template), None, None)
+        return User(read_scopes(template))
     if not isinstance(content, dict) or not set(content) <= set(USER_KEYS):
         raise ValueError(
             "scopes.yaml must be a mapping with no other keys than "
             + ", ".join(USER_KEYS)
         )
-    scopes = read_scopes(
-        {"scopes": content["scopes"]} if "scopes" in content else template
+    return User(
+        read_scopes({"scopes": content["scopes"]} if "scopes" in content else template)
     )
-    books, assisted = (read_years(content.get(k, []), k) for k in USER_KEYS[1:])
-    return User(scopes, books, assisted)
 
 
 def photo_table(tables: list[pd.DataFrame]) -> pd.DataFrame:
@@ -441,7 +433,7 @@ def quality_score(meta: pd.DataFrame) -> np.ndarray:
     within the rows, and 1 minus the larger share of almost black or almost
     white pixels. A photo with a face gets ``FACE_BONUS`` on top, so a face
     decides only between photos of about the same quality. The feed and the
-    baseline ``quality`` of the backtest use this score.
+    baseline ``quality`` of the taste check use this score.
 
     Parameters
     ----------
@@ -464,7 +456,12 @@ def quality_score(meta: pd.DataFrame) -> np.ndarray:
 
 
 def structure(
-    target: YearData, score: np.ndarray, kind: str, config: dict, feed: dict
+    target: YearData,
+    score: np.ndarray,
+    kind: str,
+    config: dict,
+    feed: dict,
+    taste_bursts: bool = False,
 ) -> Structure:
     """Build the groups of one year for its results.
 
@@ -482,6 +479,9 @@ def structure(
         Content of ``params/feed.yaml``: ``burst`` (a moment rule),
         ``motives`` (``tau`` and ``copy``) and ``copies`` (``cos``, see
         :mod:`photosieve.copies`).
+    taste_bursts : bool, optional
+        Let ``score`` pick the top photo of each burst instead of the
+        quality score. By default the quality score picks it.
 
     Returns
     -------
@@ -496,7 +496,8 @@ def structure(
     quality = quality_score(meta)
     burst = _labels(motive, moment)
     copy_of = _copy_of(target, float(feed["copies"]["cos"]))
-    best, keeper = _verdicts(target, motive, burst, score, quality, copy_of)
+    inner = score if taste_bursts else quality
+    best, keeper = _verdicts(target, motive, burst, score, inner, copy_of)
     return Structure(
         target,
         score,

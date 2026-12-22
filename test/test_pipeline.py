@@ -22,7 +22,7 @@ from photosieve import run as driver
 pytestmark = pytest.mark.slow
 
 
-def _setup(root, library, **changes):
+def _setup(root, library, min_favorites=50, **changes):
     """Return a function that runs the entry point on a fresh state."""
     lib, truth = library
     src = root / "src"
@@ -33,12 +33,14 @@ def _setup(root, library, **changes):
     conf = yaml.safe_load((src / "params" / "features.yaml").read_text())
     conf["features"].update(embedder="thumb", previews=str(lib / "previews"))
     (src / "params" / "features.yaml").write_text(yaml.safe_dump(conf))
+    feed = yaml.safe_load((src / "params" / "feed.yaml").read_text())
+    feed["taste"]["min_favorites"] = min_favorites
+    (src / "params" / "feed.yaml").write_text(yaml.safe_dump(feed))
     state = root / "state"
     (state / "export").mkdir(parents=True)
     shutil.copy(lib / "manifest.tsv", state / "export" / "manifest.tsv")
     params = yaml.safe_load((REPO / "params.yaml").read_text())
     params["years"] = truth["years"]
-    params["books"]["book_years"] = truth["years"][:-1]
     params["trips"] = {"away_km": 77}
     params.update(changes)
     (state / "params.yaml").write_text(yaml.safe_dump(params))
@@ -135,35 +137,13 @@ def test_reordered_rows_keep_features(run):
     assert _files(run.state, "feed") == feed
 
 
-def test_evaluate(run):
-    """The evaluate target runs the variant only; the planted taste passes."""
-    run("index")
-    proc = run("evaluate")
-    assert "variant moment" in proc.stdout
-    assert ": pass" in proc.stdout
-    out = run.state / "evaluate"
-    assert sorted(p.name for p in out.iterdir()) == ["moment.json", "moment.txt"]
-    moment = json.loads((out / "moment.json").read_text())
-    assert moment["trips"]["away_km"] == 77
-    assert "without preview" in (out / "moment.txt").read_text()
-
-
-def test_assisted_years_reach_the_backtest(library, tmp_path):
-    """An assisted year is not a test year of the evaluate run."""
-    years = library[1]["years"]
-    run = _setup(tmp_path, library, assisted={"assisted_years": [years[3]]})
-    run("index")
-    run("evaluate")
-    out = json.loads((run.state / "evaluate" / "moment.json").read_text())
-    assert out["test_years"] == [y for y in years[:-1] if y != years[3]]
-
-
 @pytest.mark.parametrize(
     ("target", "changes", "message"),
     [
         (("select@2024",), {}, "invalid choice: 'select@2024'"),
         (("2024",), {}, "invalid choice: '2024'"),
         (("collection",), {}, "invalid choice: 'collection'"),
+        (("evaluate",), {}, "invalid choice: 'evaluate'"),
         (("index", "--deadline", "0"), {}, "not a positive number of seconds: 0"),
         (
             ("index",),
@@ -176,7 +156,7 @@ def test_assisted_years_reach_the_backtest(library, tmp_path):
             "years must be a list of at most 100 unique 4-digit",
         ),
         (("feed",), {"variant": "../x"}, "bad variant name '../x'"),
-        (("evaluate",), {"variant": "../x"}, "bad variant name '../x'"),
+        (("feed", "--check"), {"variant": "../x"}, "bad variant name '../x'"),
         (("feed",), {"variant": "moment/../x"}, "bad variant name 'moment/../x'"),
         (("feed",), {"variant": "moment\n"}, "bad variant name 'moment\\n'"),
         (("feed",), {"variant": "moment x"}, "bad variant name 'moment x'"),
@@ -184,16 +164,6 @@ def test_assisted_years_reach_the_backtest(library, tmp_path):
         (("feed",), {"variant": "A"}, "bad variant name 'A'"),
         (("feed",), {"variant": "a.b"}, "bad variant name 'a.b'"),
         (("feed",), {"variant": "."}, "bad variant name '.'"),
-        (
-            ("evaluate",),
-            {"books": {"book_years": [2019, 2020]}},
-            "need 2 book years, have [2020]",
-        ),
-        (
-            ("evaluate",),
-            {"assisted": {"assisted_years": [2020, 2021, 2022, 2023]}},
-            "test years",
-        ),
     ],
 )
 def test_bad_config_stops_before_any_work(library, tmp_path, target, changes, message):
@@ -204,17 +174,6 @@ def test_bad_config_stops_before_any_work(library, tmp_path, target, changes, me
     assert message in proc.stderr
     assert "Traceback" not in proc.stderr
     assert not (run.state / "split").exists()
-    assert not (run.state / index.FILE).exists()
-
-
-def test_photos_without_index_row_stop_the_run(library, tmp_path):
-    """The target evaluate with photos without an index row exits 2 with the count."""
-    run = _setup(tmp_path, library)
-    proc = run("evaluate", check=False)
-    assert proc.returncode == 2
-    assert "photos have no index row (" in proc.stderr
-    assert "run the target index first" in proc.stderr
-    assert not (run.state / "evaluate").exists()
     assert not (run.state / index.FILE).exists()
 
 
@@ -247,68 +206,48 @@ def test_wrong_preview_root_fails_the_index(library, tmp_path):
     assert "is the preview root mounted?" in proc.stderr
 
 
+def test_feed_check_finds_the_planted_taste(library, tmp_path):
+    """The flag --check writes the verdict; the planted taste passes and scores."""
+    run = _setup(tmp_path, library, min_favorites=10)
+    run("index")
+    first = run("feed").stdout
+    assert "feed: the taste check is due and waits for --check" in first
+    assert "score quality" in first
+    assert not (run.state / "feed" / "taste.json").exists()
+    out = run("feed", "--check").stdout
+    verdict = json.loads((run.state / "feed" / "taste.json").read_text())
+    assert verdict["book_years"] == run.truth["years"]
+    assert verdict["decision"]["pass"]
+    assert verdict["model"] == {"sha256": run.model.sha256, "version": 1}
+    report = (run.state / "feed" / "taste.txt").read_text()
+    assert report.startswith("variant moment, test years ")
+    assert report in out
+    assert "score taste" in out
+    again = run("feed", "--check").stdout
+    assert "test years" not in again
+    assert "waits" not in again
+    assert "score taste" in again
+    assert json.loads((run.state / "feed" / "taste.json").read_text()) == verdict
+
+
+def test_feed_check_without_book_years_keeps_quality(library, tmp_path):
+    """Without 3 book years the verdict names the reason; the feed keeps quality."""
+    run = _setup(tmp_path, library, min_favorites=14)
+    run("index")
+    out = run("feed", "--check").stdout
+    verdict = json.loads((run.state / "feed" / "taste.json").read_text())
+    books = verdict["book_years"]
+    assert len(books) < 3
+    assert verdict["reason"] == f"need at least 3 book years, have {books}"
+    assert "score quality" in out
+
+
 def test_variant_name_with_dash_and_digits_runs(library, tmp_path):
     """A variant named a-b_2 is accepted and makes the feed."""
     run = _setup(tmp_path, library, variant="a-b_2")
     shutil.copy(run.src / "params" / "moment.yaml", run.src / "params" / "a-b_2.yaml")
     _index_and_feed(run)
     assert _feed_ids(run.state)
-
-
-def test_years_without_favorites_stop_the_run(library, tmp_path):
-    """Book years without favorites in the manifest exit 2 before any split."""
-    run = _setup(tmp_path, library)
-
-    def edit(table):
-        table["favorite"] = "f"
-
-    _edit_manifest(run.state, edit)
-    proc = run("evaluate", check=False)
-    assert proc.returncode == 2
-    assert "need 2 years with favorites, have []" in proc.stderr
-    assert not (run.state / "split").exists()
-
-
-def test_training_year_without_previews(library, tmp_path):
-    """A training year with no preview gives an empty year; the run goes on."""
-    run = _setup(tmp_path, library)
-    blank = str(run.truth["years"][-3])
-
-    def edit(table):
-        table.loc[table["year"] == blank, "preview"] = ""
-
-    _edit_manifest(run.state, edit)
-    run("index")
-    run("evaluate")
-    out = json.loads((run.state / "evaluate" / "moment.json").read_text())
-    coverage = out["coverage"][blank]
-    assert coverage["without_preview"] == coverage["photos"] > 0
-
-
-def test_favorites_without_previews_stop_the_run(library, tmp_path):
-    """Training years whose favorites all lack previews exit 2 before any split."""
-    run = _setup(tmp_path, library)
-
-    def edit(table):
-        table.loc[table["favorite"] == "t", "preview"] = ""
-
-    _edit_manifest(run.state, edit)
-    proc = run("evaluate", check=False)
-    assert proc.returncode == 2
-    assert "need 2 years with favorites, have []" in proc.stderr
-    assert not (run.state / "split").exists()
-
-
-def test_book_year_outside_years_stops_the_run(library, tmp_path):
-    """A training year that is not in years exits 2 before any split."""
-    years = library[1]["years"]
-    run = _setup(
-        tmp_path, library, years=years[1:], books={"book_years": years[:-1]}
-    )  # fmt: skip
-    proc = run("evaluate", check=False)
-    assert proc.returncode == 2
-    assert f"[{years[0]}] must be in years" in proc.stderr
-    assert not (run.state / "split").exists()
 
 
 def test_planted_modules_in_the_state_do_not_run(library, tmp_path):
@@ -428,14 +367,15 @@ def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
         "size": 5,
         "spread": "days",
     }
-    user = {"scopes": [scope], "book_years": run.truth["years"][:2]}
-    (run.state / "scopes.yaml").write_text(yaml.safe_dump(user))
+    (run.state / "scopes.yaml").write_text(yaml.safe_dump({"scopes": [scope]}))
     run("feed")
     summary = json.loads((run.state / "feed" / "results.json").read_text())
     assert list(summary) == ["results"]
     assert {r["scope"] for r in summary["results"]} == {"days"}
     assert {r["year"] for r in summary["results"]} == set(run.truth["years"])
-    (run.state / "scopes.yaml").write_text("book_years: 2024")
+    (run.state / "scopes.yaml").write_text("book_years: [2024]")
     proc = run("feed", check=False)
     assert proc.returncode == 2
-    assert "scopes.yaml: book_years must be a list" in proc.stderr
+    assert "scopes.yaml must be a mapping with no other keys than scopes" in (
+        proc.stderr
+    )

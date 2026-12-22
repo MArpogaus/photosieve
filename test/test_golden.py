@@ -1,6 +1,7 @@
 """The golden fixture of test/golden/: the contract of engine input and outputs."""
 
 import shutil
+from datetime import date
 
 import pytest
 import yaml
@@ -14,7 +15,7 @@ YEAR = 2024
 
 @pytest.fixture(scope="module")
 def regenerated(tmp_path_factory):
-    """Run the backtest of a small synthetic library; return the new report."""
+    """Run the taste check of a small synthetic library; return the new report."""
     root = tmp_path_factory.mktemp("golden")
     lib = root / "lib"
     lib.mkdir()
@@ -23,12 +24,13 @@ def regenerated(tmp_path_factory):
     )
     state = _build_state(lib, truth, root / "state")
     params = yaml.safe_load((REPO / "params.yaml").read_text())
-    params["books"]["book_years"] = [2021, 2022, 2023]
     config = run.with_overrides(variant("moment"), params)
-    run.evaluate_variants(state, params, {"moment": config}, [2021, 2022, 2023], MODEL)
+    feed = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
+    books, today = [2021, 2022, 2023], date(2026, 12, 22)
+    run.taste(state, "moment", config, feed, books, MODEL, today, True)
     out = root / "new"
     out.mkdir()
-    shutil.copy(state / "evaluate" / "moment.txt", out / "report-moment.txt")
+    shutil.copy(state / "feed" / "taste.txt", out / "report-moment.txt")
     return out
 
 
@@ -37,7 +39,7 @@ def _hint(new):
 
 
 def test_report_matches_byte_for_byte(regenerated):
-    """The evaluate report is byte for byte equal."""
+    """The report of the taste check is byte for byte equal."""
     name = "report-moment.txt"
     new = (regenerated / name).read_bytes()
     assert new == (GOLDEN / name).read_bytes(), _hint(regenerated)

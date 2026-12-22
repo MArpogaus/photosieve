@@ -1,19 +1,31 @@
 # %% Description
-"""Recall metrics, baselines and the leave-one-year-out backtest."""
+"""Recall metrics, baselines and the taste check.
+
+The taste check leaves one book year out. It compares the model with the
+quality score of the feed in 2 measures: the recall of the favorites,
+and the share of the bursts whose top photo is a favorite. The rows of
+the favorites that the user made in the feed leave the check: they echo
+the order of the feed.
+"""
 
 # %% Imports
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 
 from photosieve.data import YearData
-from photosieve.feed import quality_score
+from photosieve.feed import Structure, quality_score, structure
 from photosieve.models import Ranker, fit, select
 
 # %% Globals
 RANDOM_REPEATS = 20
 PASS_MARGIN = 0.10
 DECISION = "recall@2fav"
-BASELINES = ("random", "time", "quality")
+BASELINE = "quality"
+MIN_BOOK_YEARS = 3
+BURST_MIN = 20
+BURST_MARGIN = 0.05
 LEGEND = (
     "means over the test years; recall: share of the favorites picked; "
     "mrecall: share of the moments with a favorite that have a pick; "
@@ -25,6 +37,29 @@ LEGEND = (
 def _column_order(metric: str) -> tuple[bool, bool]:
     family, k = metric.split("@")
     return family != "recall", k != "2fav"
+
+
+def _without_feed(target: YearData) -> YearData:
+    keep = ~target.feed_favorite
+    return replace(
+        target,
+        meta=target.meta[keep].reset_index(drop=True),
+        emb=target.emb[keep],
+        favorite=target.favorite[keep],
+        feed_favorite=target.feed_favorite[keep],
+    )
+
+
+def _firsts(
+    rows: np.ndarray, group: np.ndarray, fileid: np.ndarray, score: np.ndarray
+) -> np.ndarray:
+    order = rows[np.lexsort((fileid[rows], -score[rows], group[rows]))]
+    first = np.r_[True, group[order][1:] != group[order][:-1]]
+    return order[first[: len(order)]]
+
+
+def _verdict(passed: bool) -> str:
+    return "pass" if passed else "fail"
 
 
 # %% Public functions
@@ -127,7 +162,7 @@ def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarr
     """Pick the photos with the best quality score, at most one per moment.
 
     The score is the one of the feed (:func:`photosieve.feed.quality_score`),
-    so the backtest compares the taste with the order that it replaces.
+    so the taste check compares the taste with the order that it replaces.
 
     Parameters
     ----------
@@ -147,40 +182,15 @@ def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarr
     return select(meta["fileid"].to_numpy(), score, moment, k, per_moment=True)
 
 
-def backtest_years(book_years: list[int], assisted_years: list[int]) -> list[int]:
-    """Book years to test: every book year that is not an assisted year.
-
-    Parameters
-    ----------
-    book_years : list[int]
-        Years with complete favorites.
-    assisted_years : list[int]
-        Years whose favorites were picked from this tool's suggestions.
-
-    Returns
-    -------
-    list[int]
-        Sorted test years.
-    """
-    return sorted(set(book_years) - set(assisted_years))
-
-
-def backtest_training(
-    year: int, book_years: list[int], assisted_years: list[int], n_years: int
-) -> list[int]:
+def training_years(year: int, book_years: list[int], n_years: int) -> list[int]:
     """Return the ``n_years`` book years nearest to ``year``, before or after.
-
-    An assisted year later than ``year`` is left out: its favorites echo a
-    model that saw the labels of ``year``.
 
     Parameters
     ----------
     year : int
         Test year.
     book_years : list[int]
-        Years with complete favorites.
-    assisted_years : list[int]
-        Years whose favorites were picked from this tool's suggestions.
+        Years with enough favorites.
     n_years : int
         Most training years.
 
@@ -190,50 +200,16 @@ def backtest_training(
         Sorted training years; ``year`` is never one of them. At equal
         distance the earlier year comes first.
     """
-    later = {a for a in assisted_years if a > year}
-    others = sorted(set(book_years) - {year} - later, key=lambda b: (abs(b - year), b))
+    others = sorted(set(book_years) - {year}, key=lambda b: (abs(b - year), b))
     return sorted(others[:n_years])
 
 
-def check_backtest(book_years: list[int], assisted_years: list[int]) -> list[int]:
-    """Return the test years and check that there are at least 2.
-
-    Parameters
-    ----------
-    book_years : list[int]
-        Years with complete favorites.
-    assisted_years : list[int]
-        Years whose favorites were picked from this tool's suggestions.
-
-    Returns
-    -------
-    list[int]
-        Sorted test years, see :func:`backtest_years`.
-
-    Raises
-    ------
-    ValueError
-        With fewer than 2 test years.
-    """
-    tests = backtest_years(book_years, assisted_years)
-    if len(tests) < 2:
-        raise ValueError(
-            f"need at least 2 test years, have {tests}: a test year is a book "
-            "year that is not an assisted year"
-        )
-    return tests
-
-
 def blind_rank(
-    years: dict[int, YearData],
-    year: int,
-    book_years: list[int],
-    assisted_years: list[int],
-    config: dict,
+    years: dict[int, YearData], year: int, book_years: list[int], config: dict
 ) -> tuple[Ranker, np.ndarray, np.ndarray]:
     """Fit on the training years of ``year`` and rank it without labels.
 
-    The training years come from :func:`backtest_training`.
+    The training years come from :func:`training_years`.
 
     Parameters
     ----------
@@ -242,9 +218,7 @@ def blind_rank(
     year : int
         Year to rank.
     book_years : list[int]
-        Years with complete favorites.
-    assisted_years : list[int]
-        Years whose favorites were picked from this tool's suggestions.
+        Years with enough favorites.
     config : dict
         Variant config, the content of ``params/<variant>.yaml``.
 
@@ -254,55 +228,110 @@ def blind_rank(
         The fitted model, then moment labels and scores of the rows of
         ``years[year]``.
     """
-    names = backtest_training(
-        year, book_years, assisted_years, int(config["train"]["n_years"])
-    )
+    names = training_years(year, book_years, int(config["train"]["n_years"]))
     ranker = fit([years[t] for t in names], config)
     target = years[year]
     return ranker, *ranker.score(target.meta, target.emb)
 
 
-def backtest(
-    years: dict[int, YearData],
-    book_years: list[int],
-    assisted_years: list[int],
-    config: dict,
-) -> dict:
-    """Run the leave-one-year-out backtest of one variant.
+def burst_hits(s: Structure) -> tuple[int, int, int]:
+    """Count the bursts that test the top photo of a burst.
 
-    For each test year Y, fit on the training years of
-    :func:`backtest_training`, rank Y without its labels, and compare the
-    picks with the favorites of Y at K = |fav| and K = 2 |fav|.
+    Such a burst holds an own favorite and an own photo that is no
+    favorite. Only the own photos of a burst count, as for the keeper.
 
     Parameters
     ----------
-    years : dict[int, YearData]
-        All book years.
-    book_years : list[int]
-        Years with complete favorites.
-    assisted_years : list[int]
-        Years that are never tested and train only later test years.
-    config : dict
-        Variant config, the content of ``params/<variant>.yaml``.
+    s : Structure
+        A year with the out-of-fold taste score as ``score``.
+
+    Returns
+    -------
+    tuple[int, int, int]
+        The number of these bursts, then the number of them whose top own
+        photo by the taste score is a favorite, then the same by the
+        quality score. Ties go to the smaller fileid.
+    """
+    target = s.target
+    own = np.flatnonzero(target.meta["own"].to_numpy(bool))
+    burst, favorite = s.burst[own], target.favorite[own]
+    tested = np.intersect1d(burst[favorite], burst[~favorite])
+    rows = own[np.isin(burst, tested)]
+    taste, quality = (
+        int(target.favorite[_firsts(rows, s.burst, target.fileid, score)].sum())
+        for score in (s.score, s.quality)
+    )
+    return len(tested), taste, quality
+
+
+def burst_measure(counts: list[tuple[int, int, int]]) -> dict:
+    """Join the burst counts of the test years into the burst verdict.
+
+    Parameters
+    ----------
+    counts : list[tuple[int, int, int]]
+        Output of :func:`burst_hits` per test year.
 
     Returns
     -------
     dict
-        ``rows`` (one per test year, method and metric), ``summary`` (means
-        per method and metric), ``coverage`` (photos and favorites without
-        a preview per test year) and ``decision`` (margin and pass).
+        ``bursts`` (the tested bursts), ``taste`` and ``quality`` (the
+        shares of them with a favorite on top) and ``pass``. It passes with
+        at least ``BURST_MIN`` bursts when the taste share reaches the
+        quality share plus ``BURST_MARGIN``.
+    """
+    bursts, taste, quality = (sum(c[i] for c in counts) for i in range(3))
+    share = (taste / bursts, quality / bursts) if bursts else (0.0, 0.0)
+    margin = round(share[0] - share[1], 4)
+    return {
+        "bursts": bursts,
+        "taste": round(share[0], 4),
+        "quality": round(share[1], 4),
+        "pass": bool(bursts >= BURST_MIN and margin >= BURST_MARGIN),
+    }
+
+
+def taste_check(years: dict[int, YearData], config: dict, feed: dict) -> dict:
+    """Run the taste check: leave one book year out.
+
+    Each book year Y is a test year. The rows of feed favorites leave every
+    year first. The check fits on the training years of
+    :func:`training_years`, ranks Y without its labels and compares the
+    picks with the favorites of Y at K = |fav| and K = 2 |fav|. It also
+    counts the bursts of Y (:func:`burst_hits`).
+
+    Parameters
+    ----------
+    years : dict[int, YearData]
+        The book years, loaded.
+    config : dict
+        Variant config, the content of ``params/<variant>.yaml`` with the
+        trip overrides.
+    feed : dict
+        Content of ``params/feed.yaml``, for the bursts.
+
+    Returns
+    -------
+    dict
+        ``book_years``, ``rows`` (one per test year, method and metric),
+        ``summary`` (means per method and metric), ``coverage`` (photos and
+        favorites without a preview per test year), ``decision`` (the
+        margin over the baseline ``quality`` and pass) and ``burst`` (see
+        :func:`burst_measure`).
 
     Raises
     ------
     ValueError
-        With fewer than 2 test years.
+        With fewer than ``MIN_BOOK_YEARS`` book years, or when a fit fails.
     """
-    tests = check_backtest(book_years, assisted_years)
+    books = sorted(years)
+    if len(books) < MIN_BOOK_YEARS:
+        raise ValueError(f"need at least {MIN_BOOK_YEARS} book years, have {books}")
+    years = {y: _without_feed(d) for y, d in years.items()}
     per_moment = bool(config["select"]["per_moment"])
-    rows = []
-    coverage = {}
-    for year in tests:
-        _, moment, score = blind_rank(years, year, book_years, assisted_years, config)
+    rows, coverage, counts = [], {}, []
+    for year in books:
+        _, moment, score = blind_rank(years, year, books, config)
         target = years[year]
         coverage[year] = {
             "photos": len(target.fileid) + len(target.missing),
@@ -340,15 +369,16 @@ def backtest(
                     [moment_recall(c, positives, fileid, moment) for c in randoms]
                 )),
             ))  # fmt: skip
+        counts.append(burst_hits(structure(target, score, "taste", config, feed)))
     df = pd.DataFrame(rows, columns=["year", "method", "mult", "recall", "mrecall"])
     long = df.melt(id_vars=["year", "method", "mult"], var_name="metric")
     long["metric"] = long["metric"] + "@" + long["mult"].map({1: "fav", 2: "2fav"})
     table = long.pivot_table(index="method", columns="metric", values="value")
-    decision_scores = table[DECISION]
-    best_baseline = float(decision_scores.loc[list(BASELINES)].max())
-    margin = round(float(decision_scores.loc["model"]) - best_baseline, 4)
+    margin = round(
+        float(table.loc["model", DECISION] - table.loc[BASELINE, DECISION]), 4
+    )
     return {
-        "test_years": tests,
+        "book_years": books,
         "rows": long.drop(columns="mult").to_dict(orient="records"),
         "summary": table.round(4).to_dict(orient="index"),
         "coverage": coverage,
@@ -359,32 +389,34 @@ def backtest(
             "required": PASS_MARGIN,
             "pass": bool(per_moment and margin >= PASS_MARGIN),
         },
+        "burst": burst_measure(counts),
     }
 
 
 def report(name: str, result: dict) -> str:
-    """Format a backtest result as a plain-text table.
+    """Format a taste check as plain text.
 
     Parameters
     ----------
     name : str
         Variant name.
     result : dict
-        Output of :func:`backtest`.
+        Output of :func:`taste_check`.
 
     Returns
     -------
     str
         Preview coverage, a legend, the table of the mean metrics, then the
-        margin and "pass" or "fail".
+        margin with "pass" or "fail" and the burst measure with "pass" or
+        "fail".
     """
-    d = result["decision"]
+    d, b = result["decision"], result["burst"]
     table = pd.DataFrame.from_dict(result["summary"], orient="index")
     table = table[sorted(table.columns, key=_column_order)]
-    verdict = "pass" if d["pass"] else "fail"
+    verdict = _verdict(d["pass"])
     if not d["per_moment"]:
         verdict += " (only a per-moment variant can pass)"
-    lines = [f"variant {name}, test years {result['test_years']}"]
+    lines = [f"variant {name}, test years {result['book_years']}"]
     for year, c in result["coverage"].items():
         lines.append(
             f"{year}: {c['without_preview']} of {c['photos']} photos and "
@@ -393,7 +425,13 @@ def report(name: str, result: dict) -> str:
         )
     lines += [LEGEND, table.to_string(float_format=lambda v: f"{v:.3f}")]
     lines.append(
-        f"margin {d['metric']}: {d['margin']:+.3f} over the best baseline "
+        f"margin {d['metric']}: {d['margin']:+.3f} over the quality score "
         f"(required {d['required']:+.2f}): {verdict}"
+    )
+    lines.append(
+        f"bursts with an own favorite and another own photo: {b['bursts']} "
+        f"(required {BURST_MIN}); favorite on top: taste {b['taste']:.3f}, "
+        f"quality {b['quality']:.3f} (required {BURST_MARGIN:+.2f}): "
+        f"{_verdict(b['pass'])}"
     )
     return "\n".join(lines)

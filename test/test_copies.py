@@ -115,7 +115,13 @@ def test_equal_keepers_go_by_the_smallest_fileid():
     assert _found([BIG, BIG, SMALL], fileid=[5, 9, 1]) == [-1, -1, 0]
 
 
-def test_groups_stay_apart():
+def test_the_largest_of_two_larger_photos_is_the_keeper():
+    """The two larger photos are not alike, so none of them is a copy."""
+    angle = np.degrees(np.arccos(0.985))
+    assert _found([BIG, MIDDLE, SMALL], [0, 2 * angle, angle]) == [-1, -1, 0]
+
+
+def test_two_pictures_stay_apart():
     """Two pictures at one time: each copy names the larger photo of its picture."""
     sizes = [(400, 300), (400, 300), BIG, BIG, (400, 300)]
     assert _found(sizes, [0, 90, 0, 90, 45]) == [2, 3, -1, -1, -1]

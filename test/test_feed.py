@@ -68,16 +68,21 @@ def _scopes():
 TODAY = date(2026, 12, 22)
 
 
-def _states(years, missing=None):
-    """Say that the index lacks ``missing`` of the 100 photos of each year."""
-    missing, rule = missing or {}, TripRule.from_config(variant("moment"))
-    return {y: run.YearState(100, missing.get(y, 0), rule) for y in years}
+def _states(years, missing=None, photos=None):
+    """Say that the index lacks ``missing`` of the photos of each year, 100 each."""
+    missing, photos = missing or {}, photos or {}
+    rule = TripRule.from_config(variant("moment"))
+    return {
+        y: run.YearState(photos.get(y, 100), missing.get(y, 0), rule) for y in years
+    }
 
 
-def _make(root, years, scopes=None, today=TODAY, verdict=None, missing=None):
+def _make(
+    root, years, scopes=None, today=TODAY, verdict=None, missing=None, photos=None
+):
     config = variant("moment")
     scopes = _scopes() if scopes is None else scopes
-    states, training = _states(years, missing), list(years[:-1])
+    states, training = _states(years, missing, photos), list(years[:-1])
     return run.make_feed(
         root, config, FEED, states, training, MODEL, scopes, today, verdict
     )
@@ -836,12 +841,13 @@ class TestLastFeed:
         assert self._files(root) == before
 
     @pytest.mark.parametrize(
-        ("missing", "code"), [(5 * 6, 0), (5 * 6 + 1, 1), (100, 1), (0, 0)]
+        ("lost", "photos", "code"), [(25, 25, 0), (27, 27, 1), (99, 100, 0)]
     )
-    def test_the_floor_is_five_percent_of_all_photos(self, home, missing, code):
-        """The share counts the photos of all years, 100 in each of the 6 years.
+    def test_the_floor_is_five_percent_of_all_photos(self, home, lost, photos, code):
+        """The share counts the photos of all years, 100 in each of the 5 others.
 
-        More results in fewer years do not replace the last feed.
+        A year with one index row is not lost. More results in fewer years do
+        not replace the last feed.
         """
         root, _, years = home
         assert len(years) == 6
@@ -849,7 +855,8 @@ class TestLastFeed:
         before = self._files(root)
         self._forget(root, years[:1])
         months = [*_scopes(), Scope("m", "month", 1, 5, "top")]
-        assert _make(root, years, months, missing={years[0]: missing}) == code
+        missing, size = {years[0]: lost}, {years[0]: photos}
+        assert _make(root, years, months, missing=missing, photos=size) == code
         assert (self._files(root) == before) is bool(code)
 
     def test_a_waiting_year_outside_the_last_feed_keeps_nothing(self, home):

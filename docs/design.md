@@ -335,7 +335,7 @@ A lost index or a new version of the features leaves most photos without
 a current row. So the feed has a floor (`MAX_MISSING` in `run.py`). The
 run keeps the last feed when two things hold. More than 5 % of the
 photos with a preview have no current row, and a year of
-`feed/results.json` has photos but no row at all. The run then exits 1,
+`feed/results.json` has such photos but no row at all. The run then exits 1,
 writes neither file and prints the counts to stderr. During the first
 index of a user, each year of the last feed keeps its rows. So the floor
 never stops that feed, also after a change of the scopes. With a

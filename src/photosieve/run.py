@@ -412,6 +412,17 @@ def make_feed(
     int
         0, or 1 when the last feed stays.
     """
+    missing = sum(held.missing for held in years.values())
+    photos = sum(held.photos for held in years.values())
+    bare = {year for year, held in years.items() if held.photos == held.missing > 0}
+    lost = sorted(bare & _last_years(state))
+    if missing > MAX_MISSING * photos and lost:
+        print(
+            f"photosieve: the last feed stays: {missing} of {photos} photos have no "
+            f"index row, among them all photos of its years {lost}",
+            file=sys.stderr,
+        )
+        return 1
     n_years = int(config["train"]["n_years"])
     names = training[-n_years:] if _passes(verdict, "decision") else []
     ranker = _ranker(state, names, config, model)
@@ -419,11 +430,8 @@ def make_feed(
     bursts = ranker is not None and _passes(verdict, "burst")
     results: list[dict] = []
     tables: list[pd.DataFrame] = []
-    bare = set()
     for year, held in years.items():
         target = index.load_year(state, year, model)
-        if held.missing and not len(target.fileid):
-            bare.add(year)
         if ranker is None:
             score = quality_score(target.meta)
         else:
@@ -435,16 +443,6 @@ def make_feed(
             {**r, "open": held.missing > 0 or is_open(r, today, gap)} for r in found
         ]
         tables.append(rows)
-    missing = sum(held.missing for held in years.values())
-    photos = sum(held.photos for held in years.values())
-    lost = sorted(bare & _last_years(state))
-    if missing > MAX_MISSING * photos and lost:
-        print(
-            f"photosieve: the last feed stays: {missing} of {photos} photos have no "
-            f"index row, among them all photos of its years {lost}",
-            file=sys.stderr,
-        )
-        return 1
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
     table = photo_table(tables).to_csv(sep="\t", index=False)

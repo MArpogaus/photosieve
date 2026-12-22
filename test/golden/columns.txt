@@ -13,3 +13,4 @@ faces
 face_max_area
 place
 own
+feed_favorite

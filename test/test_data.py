@@ -16,7 +16,7 @@ def _rel(fileid: int, name: str = "1024-768.jpg") -> str:
 
 ROW = [
     "5", "e1", "2024", "2024-05-01 12:00:00", "1714557600", "4000", "3000",
-    "", "", "f", _rel(5), "0", "0", "", "t",
+    "", "", "f", _rel(5), "0", "0", "", "t", "f",
 ]  # fmt: skip
 
 
@@ -32,11 +32,14 @@ class TestReadManifest:
         """Fields get their types; ``t`` is a favorite, ``f`` a shared photo."""
         row = list(ROW)
         row[7:10] = ["47.5", "8.25", "t"]
-        row[13:15] = ["São Miguel", "f"]
-        df = data.read_manifest(_write(tmp_path / "m.tsv", [row]))
+        row[13:16] = ["São Miguel", "f", "t"]
+        other = [_rel(6) if v == _rel(5) else v for v in ROW]
+        other[0] = "6"
+        df = data.read_manifest(_write(tmp_path / "m.tsv", [row, other]))
         assert df.loc[0, "fileid"] == 5
         assert df.loc[0, "favorite"]
         assert not df.loc[0, "own"]
+        assert df["feed_favorite"].tolist() == [True, False]
         assert df.loc[0, "lat"] == 47.5
         assert df.loc[0, "place"] == "São Miguel"
         assert df.loc[0, "datetaken"] == pd.Timestamp("2024-05-01 12:00:00")
@@ -60,7 +63,9 @@ class TestReadManifest:
         with pytest.raises(ValueError, match="repeats"):
             data.read_manifest(_write(tmp_path / "m.tsv", [ROW, ROW]))
 
-    @pytest.mark.parametrize(("column", "name"), [(9, "favorite"), (14, "own")])
+    @pytest.mark.parametrize(
+        ("column", "name"), [(9, "favorite"), (14, "own"), (15, "feed_favorite")]
+    )
     def test_rejects_bad_flag(self, tmp_path, column, name):
         """A favorite or an own flag other than t or f fails."""
         row = list(ROW)
@@ -98,6 +103,21 @@ class TestSplitYear:
         for name in (".list.tsv", ".meta.feather", ".labels.tsv"):
             a = (tmp_path / "a" / f"{year}{name}").read_bytes()
             assert a == (tmp_path / "b" / f"{year}{name}").read_bytes()
+
+    def test_labels_hold_both_flags(self, library, tmp_path):
+        """The labels hold the favorites and the feed favorites, by fileid."""
+        lib, truth = library
+        manifest = data.read_manifest(lib / "manifest.tsv")
+        year = truth["years"][0]
+        rows = manifest[manifest["year"] == year]
+        liked = rows.loc[rows["favorite"], "fileid"].to_numpy()
+        manifest.loc[manifest["fileid"] == liked[1], "feed_favorite"] = True
+        data.split_year(manifest, year, tmp_path)
+        labels = pd.read_csv(tmp_path / f"{year}.labels.tsv", sep="\t")
+        assert list(labels.columns) == ["fileid", "favorite", "feed_favorite"]
+        assert labels["fileid"].tolist() == sorted(rows["fileid"])
+        assert labels.loc[labels["favorite"] == 1, "fileid"].tolist() == sorted(liked)
+        assert labels.loc[labels["feed_favorite"] == 1, "fileid"].tolist() == [liked[1]]
 
     def test_only_the_year(self, library, tmp_path):
         """The list holds the photos of the year, sorted by fileid."""

@@ -354,9 +354,10 @@ def load_year(state: Path, year: int, model: Model, partial: bool = False) -> Ye
     favorites = labels.loc[labels["favorite"].astype(bool), "fileid"].to_numpy()
     return YearData(
         year=year,
-        meta=df.drop(columns=["favorite", "_row"]),
+        meta=df.drop(columns=["favorite", "feed_favorite", "_row"]),
         emb=emb[df["_row"].to_numpy()].astype(np.float32),
         favorite=df["favorite"].to_numpy().astype(bool),
+        feed_favorite=df["feed_favorite"].to_numpy().astype(bool),
         missing=missing,
         missing_favorites=np.intersect1d(missing, favorites),
     )

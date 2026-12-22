@@ -207,6 +207,25 @@ class TestLoadYear:
         with pytest.raises(ValueError, match=f"1 photos of {year} have no index row"):
             index.load_year(state, year, MODEL)
 
+    def test_feed_favorites_load_with_their_rows(self, lib):
+        """Each row carries its feed favorite flag; the meta has no labels."""
+        files, root, manifest, state = lib
+        _update(state, files, root)
+        year = int(manifest["year"][manifest["fileid"] == files["fileid"][0]].iloc[0])
+        liked = manifest.loc[
+            (manifest["year"] == year)
+            & manifest["favorite"]
+            & (manifest["preview"] != ""),
+            "fileid",
+        ].to_numpy()
+        edited = manifest.assign(feed_favorite=manifest["fileid"].isin(liked[:2]))
+        _split(state, edited, year)
+        loaded = index.load_year(state, year, MODEL)
+        assert set(loaded.fileid[loaded.feed_favorite]) == set(liked[:2])
+        assert loaded.favorite[loaded.feed_favorite].all()
+        assert len(loaded.feed_favorite) == len(loaded.fileid)
+        assert not {"favorite", "feed_favorite"} & set(loaded.meta.columns)
+
     def test_partial_load_counts_a_photo_without_row_as_missing(self, lib):
         """With partial, a photo without a row is missing and the rest loads."""
         files, root, manifest, state = lib

@@ -200,7 +200,7 @@ def _photo_row(
         local.strftime("%Y-%m-%d %H:%M:%S"),
         epoch, 4000, 3000, lat, lon,
         "t" if favorite else "f",
-        rel, 0, 0, place, "t",
+        rel, 0, 0, place, "t", "f",
     ]  # fmt: skip
 
 

@@ -34,6 +34,7 @@ MANIFEST_COLUMNS = (
     "face_max_area",
     "place",
     "own",
+    "feed_favorite",
 )
 META_COLUMNS = (
     "fileid",
@@ -104,7 +105,7 @@ def read_manifest(path: Path) -> pd.DataFrame:
             f"manifest has {raw.shape[1]} columns, expected {len(MANIFEST_COLUMNS)}"
         )
     raw.columns = list(MANIFEST_COLUMNS)
-    for flag in ("favorite", "own"):
+    for flag in ("favorite", "own", "feed_favorite"):
         bad = ~raw[flag].isin(list(_BOOL))
         if bad.any():
             raise ValueError(f"bad {flag} value in {int(bad.sum())} rows")
@@ -125,6 +126,7 @@ def read_manifest(path: Path) -> pd.DataFrame:
             "face_max_area": _number(raw["face_max_area"], "float64"),
             "place": raw["place"],
             "own": raw["own"].map(_BOOL).astype(bool),
+            "feed_favorite": raw["feed_favorite"].map(_BOOL).astype(bool),
         }
     )
     if df["fileid"].duplicated().any():
@@ -196,7 +198,10 @@ def split_year(
         outdir / f"{year}.list.tsv", sep="\t", index=False
     )
     sub[list(META_COLUMNS)].to_feather(outdir / f"{year}.meta.feather")
-    labels = sub[["fileid"]].assign(favorite=sub["favorite"].astype(int))
+    labels = sub[["fileid"]].assign(
+        favorite=sub["favorite"].astype(int),
+        feed_favorite=sub["feed_favorite"].astype(int),
+    )
     labels.to_csv(outdir / f"{year}.labels.tsv", sep="\t", index=False)
     return len(sub)
 
@@ -269,6 +274,9 @@ class YearData:
         Image embeddings, shape ``(n, d)``, float32, L2-normalized.
     favorite : np.ndarray
         Boolean labels. Only training code and metrics may read them.
+    feed_favorite : np.ndarray
+        Boolean labels: the favorites that the user made in the feed. Only
+        training code and metrics may read them.
     missing : np.ndarray
         Fileids of the year without a preview or features.
     missing_favorites : np.ndarray
@@ -279,6 +287,7 @@ class YearData:
     meta: pd.DataFrame
     emb: np.ndarray
     favorite: np.ndarray
+    feed_favorite: np.ndarray
     missing: np.ndarray
     missing_favorites: np.ndarray
 

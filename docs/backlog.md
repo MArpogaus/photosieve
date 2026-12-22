@@ -352,8 +352,8 @@ Contract 7.
 - The burst measure is a paired sign test. It needs 100 bursts and `p`
   of at most 0.05.
 - A result is open also while the index lacks photos of its year.
-- The feed keeps the last feed while the index lacks more than 5 % of
-  the photos and the new feed covers fewer years. A due taste check
+- The feed keeps the last feed while the index lost a year of it and
+  lacks more than 5 % of the photos. A due taste check
   waits for the index of its book years. A verdict of another model
   counts as none.
 - A part takes its picks and best photos from its own photos and from the

@@ -790,7 +790,7 @@ class TestPool:
 
 
 class TestLastFeed:
-    """A feed with fewer years does not replace the last one over a thin index."""
+    """A feed does not replace the last one while the index lost a year of it."""
 
     @staticmethod
     def _files(root):
@@ -817,12 +817,15 @@ class TestLastFeed:
         before = self._files(root)
         capsys.readouterr()
         (root / index.FILE).unlink()
-        assert run._feed(*args) == 1
+        (root / "params.yaml").write_text(yaml.safe_dump(params))
+        (root / "export").mkdir()
+        shutil.copy(library[0] / "manifest.tsv", root / "export" / "manifest.tsv")
+        assert run.run(SimpleNamespace(target="feed", check=False), REPO, root) == 1
         out, err = capsys.readouterr()
         n = int((manifest["preview"] != "").sum())
         assert err == (
-            f"photosieve: the last feed stays: {n} of {n} photos have no index row; "
-            f"the new feed covers 0 years, the last one {len(years)}\n"
+            f"photosieve: the last feed stays: {n} of {n} photos have no index row, "
+            f"among them all photos of its years {years}\n"
         )
         assert "score" not in out
         assert self._files(root) == before
@@ -844,8 +847,8 @@ class TestLastFeed:
         assert _make(root, years, months, missing={years[0]: missing}) == code
         assert (self._files(root) == before) is bool(code)
 
-    def test_as_many_years_replace_the_last_feed(self, home):
-        """The feed counts years, not results: fewer results per year are fine."""
+    def test_a_waiting_year_outside_the_last_feed_keeps_nothing(self, home):
+        """Fewer results per year are fine while the first index goes on."""
         root, _, years = home
         self._forget(root, years[:1])
         missing = {years[0]: 100}
@@ -867,6 +870,39 @@ class TestLastFeed:
             assert _make(root, years, missing=dict.fromkeys(gone, 100)) == 0
             results = json.loads(self._files(root)[0])["results"]
             assert {r["year"] for r in results} == set(years) - set(gone)
+
+    def test_other_scopes_replace_the_last_feed_during_the_first_index(self, home):
+        """Scopes with results in fewer years take effect in the next night."""
+        root, _, years = home
+        self._forget(root, years[:3])
+        missing = dict.fromkeys(years[:3], 100)
+        assert _make(root, years, missing=missing) == 0
+        none = Scope("none", "year", 10**9, 5, "top")
+        assert _make(root, years, [none], missing=missing) == 0
+        assert json.loads(self._files(root)[0]) == {"results": []}
+
+    def test_a_deleted_year_leaves_the_feed_during_the_first_index(self, home):
+        """A year without photos in the manifest does not keep the last feed."""
+        root, _, years = home
+        self._forget(root, years[:3])
+        missing = dict.fromkeys(years[:3], 100)
+        assert _make(root, years, missing=missing) == 0
+        assert _make(root, years[:-1], missing=missing) == 0
+        results = json.loads(self._files(root)[0])["results"]
+        assert {r["year"] for r in results} == set(years[3:-1])
+
+    def test_more_years_do_not_hide_a_lost_year(self, home):
+        """The feed of a new index with other scopes replaces no lost year."""
+        root, _, years = home
+        whole = root / "whole.sqlite"
+        shutil.copy(root / index.FILE, whole)
+        self._forget(root, years[2:])
+        assert _make(root, years, missing=dict.fromkeys(years[2:], 100)) == 0
+        before = self._files(root)
+        shutil.copy(whole, root / index.FILE)
+        self._forget(root, years[:2])
+        assert _make(root, years, missing=dict.fromkeys(years[:2], 100)) == 1
+        assert self._files(root) == before
 
     def test_other_scopes_with_a_complete_index_replace_the_last_feed(self, home):
         """With each index row, a feed without a result replaces a full one."""

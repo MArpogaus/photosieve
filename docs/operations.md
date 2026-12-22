@@ -130,13 +130,13 @@ The feed covers each year of the manifest. A photo that has a preview
 but no index row drops out until the index has its row. The run prints
 the year and the number of such photos.
 
-`feed` keeps the last feed when the index lacks more than 5 % of the
-photos with a preview and the new feed covers fewer years. It then
-exits 1 and leaves `feed/results.json` and `feed/photos.tsv` as they are.
+`feed` keeps the last feed when two things hold. The index lacks more
+than 5 % of the photos with a preview, and it has no row for a year
+of the last feed. The run then exits 1 and leaves `feed/results.json` and `feed/photos.tsv` as they are.
 It prints one line to stderr, for example:
 
 ```
-photosieve: the last feed stays: 9120 of 80000 photos have no index row; the new feed covers 7 years, the last one 9
+photosieve: the last feed stays: 9120 of 80000 photos have no index row, among them all photos of its years [2018, 2019]
 ```
 
 This happens after a new version of the features, or when the index is

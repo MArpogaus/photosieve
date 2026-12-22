@@ -345,12 +345,12 @@ def taste(
     return verdict
 
 
-def _last_years(state: Path) -> int:
+def _last_years(state: Path) -> set[int]:
     try:
         last = json.loads((state / "feed" / "results.json").read_text())
-        return len({r["year"] for r in last["results"]})
+        return {r["year"] for r in last["results"]}
     except (OSError, ValueError, KeyError, TypeError):
-        return 0
+        return set()
 
 
 def _ranker(
@@ -380,7 +380,7 @@ def make_feed(
     when the burst measure passed.
 
     The last feed stays when the index lacks more than ``MAX_MISSING`` of the
-    photos and the new feed covers fewer years than the last one.
+    photos and has no row for a year of the last feed.
 
     Parameters
     ----------
@@ -419,8 +419,11 @@ def make_feed(
     bursts = ranker is not None and _passes(verdict, "burst")
     results: list[dict] = []
     tables: list[pd.DataFrame] = []
+    bare = set()
     for year, held in years.items():
         target = index.load_year(state, year, model)
+        if held.missing and not len(target.fileid):
+            bare.add(year)
         if ranker is None:
             score = quality_score(target.meta)
         else:
@@ -434,11 +437,11 @@ def make_feed(
         tables.append(rows)
     missing = sum(held.missing for held in years.values())
     photos = sum(held.photos for held in years.values())
-    covered, last = len({r["year"] for r in results}), _last_years(state)
-    if missing > MAX_MISSING * photos and covered < last:
+    lost = sorted(bare & _last_years(state))
+    if missing > MAX_MISSING * photos and lost:
         print(
             f"photosieve: the last feed stays: {missing} of {photos} photos have no "
-            f"index row; the new feed covers {covered} years, the last one {last}",
+            f"index row, among them all photos of its years {lost}",
             file=sys.stderr,
         )
         return 1

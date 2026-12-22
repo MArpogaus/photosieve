@@ -334,10 +334,11 @@ not take whole years out of the feed.
 A lost index or a new version of the features leaves most photos without
 a current row. So the feed has a floor (`MAX_MISSING` in `run.py`). The
 run keeps the last feed when two things hold. More than 5 % of the
-photos with a preview have no current row, and the new feed covers fewer
-years than `feed/results.json`. The run then exits 1, writes neither
-file and prints the counts to stderr. The index of a new user covers
-more years each night, so the floor never stops that feed. With a
+photos with a preview have no current row, and a year of
+`feed/results.json` has photos but no row at all. The run then exits 1,
+writes neither file and prints the counts to stderr. During the first
+index of a user, each year of the last feed keeps its rows. So the floor
+never stops that feed, also after a change of the scopes. With a
 complete index, each new feed replaces the last one, also after a change
 of the scopes or the delete of photos.
 
@@ -535,7 +536,7 @@ slower (estimate):
 | No positives | the fit fails; quality score, and the taste check does not pass |
 | Engine fails, reboot | the next `index` run goes on after the last committed batch |
 | Photo without index row | `feed` and its taste check leave the photo out; `feed` counts it per year; the results of the year stay open |
-| Index lost, or new features | `feed` keeps the last feed and exits 1 while the new one covers fewer years; the taste check waits |
+| Index lost, or new features | `feed` keeps the last feed and exits 1 while a year of it has no row; the taste check waits |
 
 ## 8. Security
 

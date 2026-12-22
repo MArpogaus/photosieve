@@ -424,9 +424,6 @@ class TestMakeFeed:
             for name in feed.VIEWS:
                 ranks = rows[rows["view"] == name]["rank"].tolist()
                 assert ranks == list(range(1, result["views"][name] + 1))
-            picks = rows[rows["view"] == "picks"]
-            if len(picks):
-                assert result["cover"] == int(picks.iloc[0]["fileid"])
         assert re.fullmatch(
             r"feed: \d+ results in \d+ years, score quality",
             capsys.readouterr().out.strip(),

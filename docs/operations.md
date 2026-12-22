@@ -134,7 +134,8 @@ has exactly these keys:
 | `spread` | `top` takes the best motives. `days` gives each day an equal share. |
 
 Each result has 3 views. `picks` holds the favorites, then one photo
-per motive, up to the size. `best` holds the top photo of each motive.
+per motive, up to the size. A part with more favorites than the size
+picks among its favorites only. `best` holds the top photo of each motive.
 `delete` holds the other photos of each burst, worst first, without
 favorites. A favorite is the top photo of its motive or burst.
 
@@ -159,7 +160,6 @@ with one entry per result:
 | `start`, `end` | First and last day of the part, `YYYY-MM-DD`. |
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
-| `cover` | Fileid of the first pick, or `null`. |
 | `views` | Number of photos per view: `picks`, `best` and `delete`. |
 | `place` | Place name, for trips and places only. |
 
@@ -174,8 +174,9 @@ The feed covers each year of the manifest. A year with a photo without
 an index row makes no results yet: the run prints the year and goes on.
 For several users, give each user an own state directory. All states
 can share one index: mount one directory for it and point
-`PHOTOSIEVE_INDEX_DIR` to it. Run `index --all-years` once on the
-manifests of all users, or once for each user.
+`PHOTOSIEVE_INDEX_DIR` to it. Run `index --all-years` once on one
+manifest that joins the manifests of all users, each file once, or once
+for each user.
 
 ## Places
 

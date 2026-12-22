@@ -8,6 +8,5 @@ end
 photos
 favorites
 score
-cover
 views
 place

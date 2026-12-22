@@ -14,7 +14,8 @@ of each year. A part with fewer photos than ``min_photos`` makes no result.
 
 Each result has three views of the same scores. ``picks`` holds the
 favorites of the part, then the best photo of one motive after the other,
-up to the size. The spread ``days`` gives each day an equal share of the
+up to the size. A part with more favorites than the size picks among its
+favorites only. The spread ``days`` gives each day an equal share of the
 size. ``best`` holds the top photo of each motive. ``delete`` holds the
 other photos of each burst, worst first, without favorites. A burst is the
 part of a moment inside one motive. A favorite is the top photo of its
@@ -446,7 +447,6 @@ def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
             rid = f"{scope.name}:{key}"
             found = views(s, mask, scope)
             days = s.day[mask]
-            picks = found["picks"]
             results.append(
                 {
                     "id": rid,
@@ -459,7 +459,6 @@ def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
                     "photos": int(mask.sum()),
                     "favorites": int((mask & favorite).sum()),
                     "score": s.kind,
-                    "cover": int(picks[0]) if len(picks) else None,
                     "views": {name: len(found[name]) for name in VIEWS},
                     **extra,
                 }

@@ -84,10 +84,11 @@ class TestReadManifest:
         with pytest.raises(ValueError, match="preview"):
             data.read_manifest(_write(tmp_path / "m.tsv", [row]))
 
-    def test_rejects_empty(self, tmp_path):
-        """An empty export fails instead of giving an empty year."""
-        with pytest.raises(ValueError, match="empty"):
-            data.read_manifest(_write(tmp_path / "m.tsv", []))
+    def test_an_empty_export_has_no_photos(self, tmp_path):
+        """The export of a user without photos gives no row and each column."""
+        df = data.read_manifest(_write(tmp_path / "m.tsv", []))
+        assert len(df) == 0
+        assert list(df.columns) == list(data.MANIFEST_COLUMNS)
 
 
 class TestSplitYear:

@@ -82,7 +82,8 @@ def read_manifest(path: Path) -> pd.DataFrame:
     Returns
     -------
     pd.DataFrame
-        One row per photo with the columns of ``MANIFEST_COLUMNS``.
+        One row per photo with the columns of ``MANIFEST_COLUMNS``. An
+        empty file gives no row: the user has no photos.
 
     Raises
     ------
@@ -100,7 +101,7 @@ def read_manifest(path: Path) -> pd.DataFrame:
             quoting=csv.QUOTE_NONE,
         )
     except pd.errors.EmptyDataError:
-        raise ValueError(f"{path}: empty manifest") from None
+        raw = pd.DataFrame(columns=range(len(MANIFEST_COLUMNS)), dtype=str)
     if raw.shape[1] != len(MANIFEST_COLUMNS):
         raise ValueError(
             f"manifest has {raw.shape[1]} columns, expected {len(MANIFEST_COLUMNS)}"

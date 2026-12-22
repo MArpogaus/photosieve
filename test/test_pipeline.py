@@ -18,6 +18,7 @@ from conftest import REPO
 
 from photosieve import data, features, index
 from photosieve import run as driver
+from photosieve.feed import PHOTO_COLUMNS
 
 pytestmark = pytest.mark.slow
 
@@ -135,6 +136,17 @@ def test_reordered_rows_keep_features(run):
     assert _to_do(_index_and_feed(run)) == [0]
     assert _files(run.state, "split") == split
     assert _files(run.state, "feed") == feed
+
+
+def test_an_empty_export_replaces_the_last_feed(library, tmp_path):
+    """A user who has no photo left gets a feed without a result."""
+    run = _setup(tmp_path, library)
+    _index_and_feed(run)
+    (run.state / "export" / "manifest.tsv").write_text("")
+    run("feed", "--check")
+    files = _files(run.state, "feed")
+    assert json.loads(files["results.json"]) == {"results": []}
+    assert files["photos.tsv"].decode().split() == list(PHOTO_COLUMNS)
 
 
 @pytest.mark.parametrize(

@@ -10,8 +10,8 @@ if [ ! -f params.yaml ]; then
 	echo "photosieve: $state/params.yaml is missing; template: $src/params.yaml" >&2
 	exit 2
 fi
-if [ ! -s export/manifest.tsv ]; then
-	echo "photosieve: $state/export/manifest.tsv is missing or empty" >&2
+if [ ! -f export/manifest.tsv ]; then
+	echo "photosieve: $state/export/manifest.tsv is missing" >&2
 	exit 2
 fi
 exec python -P -m photosieve.run "$@"

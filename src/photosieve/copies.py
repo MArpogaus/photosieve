@@ -1,20 +1,16 @@
 # %% Description
 """Strict copies: photos of one year that show the same picture.
 
-Two photos are linked when their cosine similarity is at least ``cos``,
-their aspect ratios differ by at most 1 %, as stored, and their capture
-times differ by at most 2 s: a rotated copy or another shot of the same
-scene is no strict copy. The linked photos form a group. Its keeper is the
-photo with the most pixels, then the smallest fileid. A member that
-reaches the keeper only through a chain, with a cosine to the keeper below
-``cos``, is left out.
+A photo is a copy of a photo with more pixels when their cosine similarity
+is at least ``cos``, their aspect ratios differ by at most 1 %, as stored,
+and their capture times differ by at most 2 s: a rotated copy or another
+shot of the same scene is no strict copy. Its keeper is the largest of
+these photos that is no copy itself, then the one with the smallest fileid.
 """
 
 # %% Imports
 import numpy as np
 import pandas as pd
-from scipy.sparse import coo_array
-from scipy.sparse.csgraph import connected_components
 
 from photosieve.motives import pairs
 
@@ -42,9 +38,7 @@ def copies(meta: pd.DataFrame, emb: np.ndarray, cos: float) -> np.ndarray:
     Returns
     -------
     np.ndarray
-        Per row the row of its keeper, or -1. A row has a keeper when it is in
-        its group, its ``cos`` to the keeper reaches ``cos``, it lies within
-        ``SAME_S`` of the keeper and it has fewer pixels than the keeper.
+        Per row the row of its keeper, or -1.
     """
     fileid = meta["fileid"].to_numpy()
     w, h = meta["w"].to_numpy(np.int64), meta["h"].to_numpy(np.int64)
@@ -58,21 +52,15 @@ def copies(meta: pd.DataFrame, emb: np.ndarray, cos: float) -> np.ndarray:
             continue
         run = np.arange(start, stop)
 
-        def similar(rows: slice, run: np.ndarray = run) -> np.ndarray:
+        def larger(rows: slice, run: np.ndarray = run) -> np.ndarray:
             a, b = ratio[run[rows], None], ratio[None, run]
             same = np.abs(epoch[run[rows], None] - epoch[None, run]) <= SAME_S
+            same &= pix[run[rows], None] < pix[None, run]
             return same & (np.abs(a - b) <= ASPECT * np.maximum(a, b))
 
-        src, dst = pairs(emb[run], cos - 1e-5, similar)
-        graph = coo_array(
-            (np.ones(len(src), dtype=np.int8), (src, dst)), shape=(len(run),) * 2
-        )
-        _, comp = connected_components(graph, directed=False)
-        order = np.lexsort((fileid[run], -pix[run]))
-        _, first = np.unique(comp[order], return_index=True)
-        top = run[order[first][comp]]
-        near = np.abs(epoch[run] - epoch[top]) <= SAME_S
-        near &= np.einsum("ij,ij->i", emb[run], emb[top]) >= cos - 1e-5
-        copy = near & (pix[run] < pix[top])
-        keeper[run[copy]] = top[copy]
+        small, large = (run[side] for side in pairs(emb[run], cos - 1e-5, larger))
+        top = ~np.isin(large, small)
+        small, large = small[top], large[top]
+        order = np.lexsort((-fileid[large], pix[large]))
+        keeper[small[order]] = large[order]
     return keeper

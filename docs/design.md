@@ -274,19 +274,15 @@ share per day (`select_events` with exponent 0). `best` is the top photo
 of each motive among the top photos of its bursts. The counts and the
 dates of a result take the photos of the part only.
 
-Strict copies (R8): the engine links two photos of one year that show
-the same picture when three tests pass. The cosine of their embeddings
-is at least `copies.cos` of `params/feed.yaml` (0.98). Their aspect
-ratios, as stored, differ by at most 1 %. Their capture times (`epoch`)
-differ by at most 2 s. A rotated copy is not linked. Another shot of the
-same scene, for example a burst or a long exposure, is not linked.
-Linked photos form a group. The keeper has the most pixels; with equal
-pixels it has the smallest fileid. A member has fewer pixels than the
-keeper, so photos with equal pixels are not copies. Some photos link to
-the group only through a chain. Such a photo is no member when its
-`cos` to the keeper is below `copies.cos`. It is also no member when
-its capture time is more than 2 s from the keeper. Photos without an
-embedding are no members.
+Strict copies (R8): a photo is a copy of a photo of its year with more
+pixels when three tests pass. The cosine of their embeddings is at least
+`copies.cos` of `params/feed.yaml` (0.98). Their aspect ratios, as
+stored, differ by at most 1 %. Their capture times (`epoch`) differ by
+at most 2 s. So a rotated photo is no copy. Another shot of the same
+scene, for example a burst or a long exposure, is no copy. The keeper is
+the largest of these photos that is no copy itself; with equal pixels it
+has the smallest fileid. A photo that is like a copy but not like its
+keeper stays out. A photo without an embedding stays out too.
 
 A smaller own copy of another own photo is a strict copy. It is never a
 top or a pick. Unless it is a favorite, it is in `delete`, also when the larger

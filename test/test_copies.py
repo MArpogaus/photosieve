@@ -69,19 +69,25 @@ def test_the_bound_of_the_similarity(cos, found):
     assert _found([BIG, (400, 300)], degrees) == [-1, found]
 
 
-def test_chain_member_far_in_time_from_the_keeper_is_left_out():
-    """C links to B within 2 s but is 4 s from the keeper A: it is left out."""
+def test_a_copy_of_a_copy_far_in_time_from_the_keeper_is_left_out():
+    """C links to the copy B within 2 s but is 4 s from the keeper A."""
     assert _found([BIG, MIDDLE, SMALL], epoch=[0, 2, 4]) == [-1, 0, -1]
 
 
-def test_chain_member_unlike_the_keeper_is_left_out():
-    """C joins through B but is below the limit to the keeper A: it is left out."""
+def test_a_copy_of_a_copy_unlike_the_keeper_is_left_out():
+    """C links to the copy B but is below the limit to the keeper A."""
     angle = np.degrees(np.arccos(0.985))
     assert _found([BIG, MIDDLE, SMALL], [0, angle, 2 * angle]) == [-1, 0, -1]
 
 
+def test_a_copy_of_the_second_of_two_large_shots_names_that_shot():
+    """The first shot is like the second one, but not like the copy of it."""
+    angle = np.degrees(np.arccos(0.985))
+    assert _found([BIG, BIG, SMALL], [0, angle, 2 * angle]) == [-1, -1, 1]
+
+
 def test_larger_shot_later_does_not_take_the_keeper():
-    """A larger photo 100 s later is no link, so the 1-s pair keeps its group."""
+    """A larger photo 100 s later is no link, so the 1-s pair stays a pair."""
     assert _found([BIG, MIDDLE, (900, 675)], epoch=[0, 1, 100]) == [-1, 0, -1]
 
 
@@ -94,6 +100,7 @@ def test_each_run_of_photos_finds_its_own_copies():
 def test_equal_keepers_go_by_the_smallest_fileid():
     """Of two largest photos the one with the smaller fileid is the keeper."""
     assert _found([BIG, BIG, SMALL], fileid=[9, 5, 1]) == [-1, -1, 1]
+    assert _found([BIG, BIG, SMALL], fileid=[5, 9, 1]) == [-1, -1, 0]
 
 
 def test_groups_stay_apart():

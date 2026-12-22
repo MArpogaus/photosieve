@@ -38,7 +38,7 @@ use.
 | C. Facet plus glue | Culling with a keeper budget, taste ranker from favorites. | One maintainer; 8 GB of images and models; 0.8 to 2 s per photo, so 11 to 28 h of CPU for the history; no Nextcloud write-back. (photo_platforms.md) | fallback if the taste check fails |
 | D. Immich | Large community. | No quality score, no learning from favorites, favorites stay in Immich; no migrator exists. (photo_platforms.md) | rejected |
 | E. Engine, SQL export, occ script | Cheapest; no PHP and no NC-major upkeep; reuses the one-shot unit pattern of the host; engine without secrets or network. | SQL couples to NC tables; write-back is a shell script; no UI. | **first build** |
-| F. Thin PHP app on top of E | Settings page and status inside Nextcloud. | Second language; app install task; `max-version` bump per NC major or the playbook fails; same tag events as E; a root path unit reads a file of the web user (rueckschau, `docs/design.md`). | **built second** (0.2.0) |
+| F. Thin PHP app on top of E | Settings page and status inside Nextcloud. | Second language; app install task; `max-version` bump per NC major or the playbook fails; same tag events as E. | **built second** (0.2.0) |
 | G. App with the engine inside | One install through `custom_apps`. | 2 GB runtime and models in `custom_apps`, runs with the DB and a writable data directory. | rejected |
 | H. Other tools | `selects` has SigLIP 2, burst pick, taste learning. | `selects`: v0.1.x, writes into the photo folder, learns from XMP keep/reject. `photo-sorter`: 1 star. PhotoPrism, LibrePhotos: no aesthetic score. digiKam: no headless mode. czkawka and imagededup find duplicates without time context. (photo_platforms.md, digikam.md, ml_models.md) | rejected |
 
@@ -86,8 +86,8 @@ The engine reads these inputs and writes these outputs in `/state`:
 - Outputs: `index.sqlite` (3.2). The target `feed` writes
   `feed/results.json` and `feed/photos.tsv`. When it keeps the last
   feed, it writes neither file and exits 1 (3.3). Its taste check writes
-  `feed/taste.json` and `feed/taste.txt` (4.3). The adapter does not
-  read these two files.
+  `feed/taste.json` and `feed/taste.txt` (4.3). The adapter reads only
+  the time of `feed/taste.json`, for the order of the users.
 
 The contract between the engine and its adapter is the fixture in
 `test/golden/`. It holds a frozen sample of manifest rows and the
@@ -136,10 +136,11 @@ Python package `photosieve` with a small driver. Layout:
 
 - `src/photosieve/`: `data.py` (manifest, split, preview loading),
   `features.py` (embedding, quality), `index.py` (the index),
-  `models.py` (moments, training, scoring, selection), `feed.py` (the
-  scopes and their results), `metrics.py` (recall, baselines, report
-  table). It also holds `run.py`
-  (the driver) and `simulations.py` (synthetic data with known truth).
+  `models.py` (moments, training, scoring, selection), `motives.py`
+  (motives), `copies.py` (strict copies) and `trips.py` (home, trips and
+  events). Then `feed.py` (the scopes and their results), `metrics.py`
+  (recall, baselines, report table), `run.py` (the driver) and
+  `simulations.py` (synthetic data with known truth).
 - `params.yaml` (template of the host values), `scopes.yaml` (template
   of the scopes), `params/features.yaml` (image values),
   `params/feed.yaml` (burst rule, motives and taste check of the feed) and
@@ -154,8 +155,7 @@ adapter can check it before a run. The driver reads `params/` from the
 image directory and writes into `/state`.
 `/state/params.yaml` holds the host values (template: `params.yaml`):
 `years` and `variant`. `index` embeds the photos of `years`. `feed` and
-`index --all-years` take each year of the manifest. The engine ignores
-the blocks `books` and `assisted` of an old file.
+`index --all-years` take each year of the manifest.
 `params/features.yaml` comes from the image:
 embedder, `features_version`, `model_sha256`, the weights path and the
 preview mount. A new image therefore brings new weights and their hash
@@ -233,7 +233,7 @@ part with at least `min_photos` photos is one result. The schema is in
 
 `scopes.yaml` is the file of one user. Its one key `scopes` is
 optional; without it, the user gets the template of the image. Any other
-key is an error, also `book_years` and `assisted_years`. With the file,
+key is an error. With the file,
 the `window` and the `trips` block of `params.yaml` do not apply:
 they hold values of the host user, such as a home. A state without the
 file keeps the values of `params.yaml`. So each user can
@@ -480,11 +480,12 @@ of the scopes or the delete of photos.
 - Limits: a trip over New Year splits at the year boundary. The first
   year of a library has no year before, so a holiday at its start can be
   the home for some days. A move
-  during the year makes the new home a long trip. A home with GPS in
+  makes the time at the new home one long trip until that home has more
+  months, also in the next year. A home with GPS in
   fewer months than a long holiday, or without GPS, loses to that
   holiday. A commute or weekend flat beyond `away_km` gives many short
-  trips. A trip with GPS only every few days falls apart. The runbook
-  maps each to a `params.yaml` setting; the rule stays simple.
+  trips. A trip with GPS only every few days falls apart. The rule stays
+  simple: the backlog item "Trips without a home" replaces it.
 - An event is a trip or one day outside trips. The motives form inside
   one event (4.2).
 
@@ -493,7 +494,7 @@ of the scopes or the delete of photos.
 - `simulations.py` writes a seeded manifest, tiny previews and
   `truth.json` with a planted taste rule. Tests: recall on the planted
   truth beats the baselines. Permuted labels of the test year do not
-  change the selection. No positives stop the engine. The results hold
+  change the selection. Without positives the fit fails. The results hold
   only photos of the manifest. Reordered manifest rows index nothing
   again (S5).
 - Each test turns red when a change removes its guard.
@@ -510,18 +511,15 @@ slower (estimate):
 | dHash, Laplacian, exposure | 6 |
 | total | 132 |
 
-- The first `index` run takes 132 ms for each photo in `years`. Eight
-  book years of 10k take 3 h in the sandbox and 4.5 to 9 h on an idle
+- The first `index` run takes 132 ms for each photo. Eight
+  years of 10k take 3 h in the sandbox and 4.5 to 9 h on an idle
   host. A
-  deadline splits this work over several nights. If S4 projects more
-  than a day under load, cap `years` to the newest 5 or 6 book years. The
-  taste check then waits, because it needs each book year in the index.
+  deadline splits this work over several nights.
 - A later `index` run embeds only the new photos: 40 to 80 min for a
   new year on the host.
 - Taste check: about a minute per test year on synthetic data. Peak RSS
   on synthetic years of 12k photos: 1.3 GB to fit 4 years, 1.5 GB for a
   check over 8 years. S4 measures the host.
-- Start when the Recognize queue is empty and in the day.
 - Missing previews: S1 counts them per year with hours and GB; backfill
   per year (`occ preview:generate-all --path`), not for the whole
   library.

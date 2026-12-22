@@ -1,4 +1,4 @@
-"""Tests of photosieve.motives and the motive variant."""
+"""Tests of photosieve.motives."""
 
 import numpy as np
 from conftest import variant

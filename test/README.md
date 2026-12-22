@@ -1,7 +1,8 @@
 # Test suite
 
 The suite guarantees four things. The engine learns a planted taste from
-earlier favorites. It never reads the labels of the year that it ranks.
+earlier favorites. The taste check never reads the labels of the year
+that it ranks.
 Its results hold only photos of the manifest. The pipeline changes only what
 it owns.
 
@@ -20,8 +21,8 @@ The tests of the Nextcloud app and the host scripts are in the
    per-moment variant beats every baseline by the pass margin.
 4. Frozen-data contracts: the generator regenerates bit-identically from
    its seed; reordered manifest rows give the same split bytes.
-5. Stability guards: no label leak from the test year, no positives stop
-   the engine, unreadable previews fail the index run, a kept photo
+5. Stability guards: no label leak from the test year, no fit without
+   positives, unreadable previews fail the index run, a kept photo
    appears once.
 
 ## Files

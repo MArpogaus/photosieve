@@ -274,10 +274,9 @@ class YearData:
     emb : np.ndarray
         Image embeddings, shape ``(n, d)``, float32, L2-normalized.
     favorite : np.ndarray
-        Boolean labels. Only training code and metrics may read them.
+        Boolean labels.
     feed_favorite : np.ndarray
-        Boolean labels: the favorites that the user made in the feed. Only
-        training code and metrics may read them.
+        Boolean labels: the favorites that the user made in the feed.
     missing : np.ndarray
         Fileids of the year without a preview or features.
     missing_favorites : np.ndarray

@@ -111,26 +111,24 @@ Open:
 | L0 index | per photo: embedding, quality, time, position, place, faces, favorite | a nightly timer, only new or changed photos |
 | L1 structure | moments, motives, scenes, trips, copies, people, places | each run, from the index; people also from a faces table |
 | L2 taste | a model trained on the favorites | each run |
-| L3 collection | a scope, a ranking, a size and a spread | each year run, one per collection |
+| L3 result | a part of a scope, a ranking, a size and a spread | each feed run |
 
-A collection is a view of the same data. It never embeds again. In
-`params.yaml`, the key `filter` of a collection names its scope.
+A result is a view of the same data. It never embeds again.
 
-| Collection | Scope | Ranking | Output |
-|---|---|---|---|
-| Year | one year | taste, one per motive | tag and album |
-| Trips | each trip of the year | taste, spread over the days | one album per trip |
-| Person over time | one named Recognize cluster | taste, a few per year | album (later) |
-| Place over time | one place | taste, a few per visit | album (later) |
-| Topic | a text query to the SigLIP 2 text tower | taste | album (later) |
-| Month | each month of the year | taste | album (later) |
-| Day out | each day outside the trips with many photos | taste | album (later) |
+| Scope | Parts | Built |
+|---|---|---|
+| Year | one year | yes |
+| Trips | each trip of the year | yes |
+| Month | each month of the year | yes |
+| Place | one place in one year | yes |
+| Place over time | one place, a few photos per visit | later |
+| Person over time | one named Recognize cluster, a few photos per year | later |
+| Topic | a text query to the SigLIP 2 text tower | later |
+| Day out | each day outside the trips with many photos | later |
+| Range of dates | the photos between two dates | later |
 
-Only the favorites give a ground truth. The backtest measures how well
-the model finds them in a year. The user reviews the albums in Memories.
-
-The albums reset to the picks in each run (rueckschau `docs/design.md`
-2.3).
+Only the favorites give a ground truth. The taste check measures how well
+the model finds them in a year.
 
 ## Plan (agreed 2026-12-14)
 
@@ -150,33 +148,22 @@ collections again.
 
 ### 3. Units (rueckschau)
 
-A first part is in the pull request `cloud/collection-targets` of
-rueckschau: its run script uses the targets of steps 1 and 2. The units
-and the targets of the app stay.
+One timer already starts the index and then the feed at 03:30.
 
 - All units run in the systemd manager of the service user. No root
   units, no `/etc/rueckschau.env`, no `--machine=` hops.
-- `rueckschau-index.timer` starts at 03:30, after the nightly reboot,
-  with `RuntimeMaxSec=3h`. The first backfill runs as a one-off job.
-- The feed timer of step 7 also starts at 03:30 and also indexes, and
-  both runs lock the same state. One timer runs the index and then the
-  feed. The feed run gets its own script, so no script switches modes.
-- The 36 h run limit and the 37 h stale rule go away: a collection run
-  takes minutes.
+- The 36 h run limit and the 37 h stale rule go away: a run has a budget
+  of 1 h.
 
 ### 4. occ as the one interface (rueckschau)
 
 - `occ rueckschau:export <user>` writes the manifest to stdout through
   the database connection of Nextcloud. The host needs no `psql` and
   no `podman exec` into the database. The export runs in a read-only
-  transaction. It takes the shares as the feed export does. The faces
-  come with "people" (see the end of the plan).
-- `occ rueckschau:take-request` returns and removes a waiting request.
-  A user timer runs it every 5 min and starts the run.
-- `occ rueckschau:import <year>` reads the result files on stdin and
-  checks them as the bridge does today. `occ rueckschau:feed <user>`
-  does the same for the feed files of a user. `rueckschau-bridge.sh`
-  goes away.
+  transaction. The faces come with "people" (see the end of the plan).
+- `occ rueckschau:feed <user>` reads the feed files of a user on stdin
+  and checks them as the bridge does today. `rueckschau-bridge.sh` goes
+  away.
 
 ### 5. Install (rueckschau)
 
@@ -186,14 +173,13 @@ and the targets of the app stay.
   installs the scripts and the user units, and copies the app into
   `custom_apps`.
 - The image digest is a role default, so Renovate bumps it.
-- `docs/install.md` keeps the role variables, the backtest gate and
-  the trash notes only.
+- `docs/install.md` keeps the role variables and the trash notes only.
 - Test on a fresh VM, then migrate the host once through the role.
 
 ### Kept on purpose
 
 The engine runs without network and reads previews only. The taste
-model has a backtest gate. Each pick has a reason. Deletes go to the
+model has the taste check as a gate. Each pick has a reason. Deletes go to the
 trash only, with protected folders. The admin pages stay admin only;
 the feed and the scopes are pages of each user.
 AppAPI stays out: HaRP holds the container socket, and manual-install
@@ -288,7 +274,8 @@ Done 2026-12-22, in the pull requests `cloud/feed-engine` and
   app reports this outcome, and the docs say so. The app keeps a file
   that is larger than the trash takes, the one refusal that it can see
   before the delete.
-- A photo in an album of any user is no delete candidate, as a favorite.
+- The app keeps a photo that is in an album of any user, as it keeps a
+  favorite.
 - A candidate never has more pixels than its keeper.
 - Inside a burst, the quality score picks the keeper until a burst
   measure of the taste passes (step 12).
@@ -423,12 +410,16 @@ of `params/feed.yaml`.
   - the error rows of the scopes form;
   - a hint on the button "Favorite": a favorite from the feed does not
     count in the taste check;
+  - the text of "Hide": name the effect on the photo and the result;
+  - the date of the last run on a result;
+  - a grace time before a delete, and the delete view of a saved result;
   - sharper covers on a phone (a `srcset` with the 1024 preview).
 - **Picks from the burst tops.** In taste mode before a burst pass, the
   pick and the best photo of one motive can differ. This needs shared
   photos in a burst. Take the picks from the burst tops and the favorites.
 - **A cap for the number of results.** The adapter refuses a
-  `results.json` above 1 MiB, about 2,850 results. A user with many
+  `results.json` above 1 MiB, about 2,850 results, and a `photos.tsv`
+  above 256 MiB. A user with many
   scopes over many years can pass it, and the feed then stays old. Cap
   the number in the engine and say so in the status.
 - **Leftovers of the year run.** `years`, `window`, `variant`, the
@@ -472,10 +463,6 @@ AppAPI and Talk. Where no app gives a pattern, the defensive default:
 3. Results into app data: name allowlist, size cap, format check. The
    app reads the files in the data directory after it checks the user
    id and the name, and never renders them as HTML.
-4. Web request to the host: root reads the request file without
-   following links, at most 16 bytes, regular files only.
-5. Tags and albums: restricted tag, add only, never remove what the
-   user set (reference: Recognize).
 
 ## Open review findings
 

@@ -2,8 +2,8 @@
 """Moments, the taste model and the selection of suggestions.
 
 A moment is a run of photos taken close together that look alike: a burst
-or a series of near-duplicates. The model learns from the favorites of
-other book years. Selection never reads the labels of the year it ranks.
+or a series of near-duplicates. The model learns from the favorites. In the
+taste check it learns from other book years than the one that it ranks.
 """
 
 # %% Imports

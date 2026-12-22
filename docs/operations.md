@@ -32,10 +32,15 @@ ncu podman run --rm --network=none --cap-drop=all --read-only \
 
 | Key | Meaning |
 |---|---|
-| `years` | The years that `index` embeds. A list of 1 to 100 unique 4-digit years, else every target exits 2. `feed` and `index --all-years` take each year of the manifest. The first `index` run embeds every photo of these years, 40 to 80 min per year on the host. A later run embeds only new or changed photos. |
+| `years` | The years that `index` embeds without `--all-years`. A list of 1 to 100 unique 4-digit years, else every target exits 2. |
 | `variant` | Variant of the taste check and of the taste score of the feed. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
-| `window` | Optional. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The estimate of home takes the photos outside the window too. |
-| `trips` | Optional. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home` (`[lat, lon]`; empty estimates it per year). |
+| `window` | Optional, for a run by hand. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The estimate of home takes the photos outside the window too. |
+| `trips` | Optional, for a run by hand. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home` (`[lat, lon]`; empty estimates it per year). |
+
+The nightly run of rueckschau uses only `variant`. It takes each year of
+the manifest, and the scopes of each user replace `window` and `trips`.
+The first `index` run embeds every photo, 40 to 80 min per year on the
+host. A later run embeds only new or changed photos.
 
 The variant file in the image (`params/<variant>.yaml`) holds the
 settings of the variant. Change it only in a new image.
@@ -45,8 +50,7 @@ book year is a year with at least `taste.min_favorites` favorites (50,
 `params/feed.yaml`). A favorite that you made with the action
 "favorite" of the feed does not count. The engine finds the book years
 in the manifest; no list of years sets them. The taste check waits for
-the index of each book year, so list all of them in `years`. Later runs
-reuse the index.
+the index of each book year.
 
 ## Feed
 
@@ -115,8 +119,9 @@ with one entry per result:
 | `place` | Place name, for trips and places only. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
-`rank`, `fileid`, `score`, `keeper`, `etag` and `keeper_etag`. `keeper`
-is the top own photo of the burst for a row of `delete`, else 0. The two
+`rank`, `fileid`, `score`, `keeper`, `etag` and `keeper_etag`. In a row
+of `delete`, `keeper` is the top own photo of the burst or the larger
+copy; else it is 0. The two
 etags are those of the photo and of its keeper in the manifest. They are
 empty in the rows of the other views. The file has the header also
 without a row.
@@ -142,7 +147,8 @@ photosieve: the last feed stays: 9120 of 80000 photos have no index row, among t
 This happens after a new version of the features, or when the index is
 lost. The next `index` runs fill the index, newest year first, and the
 feed goes on by itself. When the number of photos without an index row
-does not fall from night to night, check the log of the `index` run.
+does not fall from night to night, check the log of the `index` run with
+`journalctl -u rueckschau-feed`.
 
 For several users, give each user an own state directory. All states
 can share one index: mount one directory for it and point
@@ -165,19 +171,6 @@ ncu podman exec -i -u www-data nextcloud-app php occ memories:places-setup
 ```
 
 A second run asks before it downloads the data again.
-
-### When the trips look wrong
-
-The engine estimates home per year from the own GPS photos of 12 months:
-the place with photos in the most months. The 12 months end at the last
-own GPS photo of the year. That fails when few photos at home carry a
-position. Set what you know in the `trips` block of `params.yaml`:
-
-| You see | Cause | Set |
-|---|---|---|
-| A trip at your home town, or your longest trip missing | Home has few GPS photos, or none (location off at home) | `home: [lat, lon]` of your home |
-| Many 2-day trips to the same place | A commute or a weekend flat beyond 50 km | `away_km` above that distance |
-| A known trip missing | Its photos carry a position only every few days | `max_gap_days` 2 or 3 |
 
 ## Index
 

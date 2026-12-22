@@ -160,7 +160,6 @@ class TestReadScopes:
             (None, "scopes.yaml must hold exactly the key scopes"),
             ([YEAR], "scopes.yaml must hold exactly the key scopes"),
             ({"scopes": [YEAR], "x": 1}, "scopes.yaml must hold exactly the key"),
-            ({"book_years": [2024]}, "scopes.yaml must hold exactly the key scopes"),
             ({"scopes": []}, "scopes must be a list of 1 to 50 entries"),
             ({"scopes": YEAR}, "scopes must be a list of 1 to 50 entries"),
             ({"scopes": [YEAR] * 51}, "scopes must be a list of 1 to 50 entries"),

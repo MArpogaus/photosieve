@@ -1,8 +1,6 @@
 [
 {"case": "the template", "content": {"scopes": [{"name": "year", "by": "year", "min_photos": 1, "size": 200, "spread": "top"}, {"name": "trips", "by": "trip", "min_photos": 20, "size": 40, "spread": "days"}, {"name": "months", "by": "month", "min_photos": 100, "size": 20, "spread": "days"}, {"name": "places", "by": "place", "min_photos": 50, "size": 20, "spread": "top"}]}, "ok": true},
 {"case": "no key takes the template", "content": {}, "ok": true},
-{"case": "book years", "content": {"book_years": [2021, 2022]}, "ok": false},
-{"case": "assisted years", "content": {"assisted_years": []}, "ok": false},
 {"case": "bounds", "content": {"scopes": [{"name": "trips", "by": "trip", "min_photos": 1, "size": 1, "spread": "days"}, {"name": "b", "by": "trip", "min_photos": 1000000, "size": 500, "spread": "days"}]}, "ok": true},
 {"case": "no scope", "content": {"scopes": []}, "ok": false},
 {"case": "scopes no list", "content": {"scopes": {"name": "x"}}, "ok": false},

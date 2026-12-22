@@ -37,7 +37,7 @@ ncu podman run --rm --network=none --cap-drop=all --read-only \
 | `window` | Optional, for a run by hand. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The estimate of home takes the photos outside the window too. |
 | `trips` | Optional, for a run by hand. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home` (`[lat, lon]`; empty estimates it per year). |
 
-The nightly run of rueckschau uses only `variant`. It takes each year of
+The nightly run of rueckschau checks `years`, but uses only `variant`. It takes each year of
 the manifest, and the scopes of each user replace `window` and `trips`.
 The first `index` run embeds every photo, 40 to 80 min per year on the
 host. A later run embeds only new or changed photos.

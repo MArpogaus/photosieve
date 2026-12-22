@@ -1,1 +1,1 @@
-"""Album suggestions for a Nextcloud photo library."""
+"""Photo suggestions for a Nextcloud photo library."""

@@ -10,7 +10,7 @@ The user wants suggestions from the 6,000 to 12,000 photos of each
 year. The feed of each user groups them by year, trip, month or place
 (3.3). The user collects the photos of a printed book in an album. The
 user marks the photos that they like as Nextcloud favorites. The
-favorites of earlier years are the training labels. A book year is a
+favorites train the score of the user. A book year is a
 year with enough favorites (4.1).
 
 ### Requirements
@@ -162,8 +162,8 @@ preview mount. A new image therefore brings new weights and their hash
 together.
 
 Each run first checks that `years` is a list of 1 to 100 unique 4-digit years.
-A `feed` run then checks `scopes.yaml` (3.3), the name of the variant
-and `params/feed.yaml`. A bad value stops the run with code 2 and one
+A `feed` run then checks `scopes.yaml` (3.3) and the name of the
+variant. A bad value stops the run with code 2 and one
 message before any heavy work. Then the driver runs `split` for each
 year of the manifest:
 
@@ -536,7 +536,7 @@ slower (estimate):
 
 - Engine: no network, no capabilities, read-only root, no secrets;
   previews read-only, own state `:Z`.
-- Supply chain: packages from `uv.lock` (one source archive, see 3.2),
+- Supply chain: packages from `uv.lock` (only wheels, see 3.2),
   pinned models, `.containerignore` keeps photos and fixtures out. CI:
   `MArpogaus/image-builder-action` builds, verifies and pins every base
   image and attaches SLSA provenance. It signs in the environment

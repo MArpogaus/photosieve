@@ -11,9 +11,9 @@ A favorite is a photo that the user likes, not a book photo. The user
 makes each book from an album of their own. Rückschau suggests albums
 of a year and of its trips as a start for these albums (2026-12-15).
 
-State 2026-12-14: on `dev` the engine writes the picks, the trips and
-the strict copies of a year. The app rueckschau sets the tag, the
-albums and the copies review. Both run end to end on the test VM. The
+State 2026-12-22: the engine makes the feed of each user. The app
+rueckschau shows it and does what the user clicks. Both run end to end
+on the dev stack. The feed did not run on a real library yet. The
 production host still runs the old `photobook` names.
 
 ## Principles
@@ -32,8 +32,9 @@ production host still runs the old `photobook` names.
    - Picks: the best photos of the scope, by taste and quality, up to a
      size.
    - Best: the top photo of each motive or burst.
-   - Delete candidates: the other own photos of a burst. Each names the
-     top own photo of its burst as its keeper.
+   - Delete candidates: the other own photos of a burst and the smaller
+     own copies. Each names the top own photo of its burst or its larger
+     copy as its keeper.
 5. Score: the favorites of a user train the score of that user. Each
    view reads it, and no view trains a model of its own.
 6. Reuse: a new scope or view is a new grouping or a new selection of this
@@ -95,7 +96,7 @@ Actions:
 16. The decisions stay across runs. Only favorites train the score; a
     hidden photo does not.
 17. A photo goes to the trash only on a click of the user, and only
-    when the user owns the file. The checks of the copies review apply.
+    when the user owns the file. The checks of rueckschau `docs/design.md` 2.4 apply.
 18. All data stays on the server.
 
 Open:
@@ -208,9 +209,8 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
   of each burst stays, also when a shared photo is better.
 - Each run makes motives, also in the variant `moment`. A burst is the
   part of a moment inside one motive.
-- The score is the taste score when the last backtest of the user
+- The score is the taste score when the last taste check of the user
   passed. Else it is a quality score from sharpness, exposure and faces.
-  `scopes.yaml` names the book years of the user.
 - A result id holds the scope and the key of its group, so it stays
   across runs. The key of a place is a hash of its name.
 - The collections `year` and `trips` stay until the follow-up of step 8
@@ -371,8 +371,8 @@ of `params/feed.yaml`.
     so a broken JSON row cannot fail the export.
   - Undated photos never place by their date: no trip, no day event,
     no label in the year of their file time.
-  - A step `place` after `embed` searches the dated photos of all
-    years in `years` (no time window) for each undated photo:
+  - A step `place` after `index` searches the dated photos of all
+    years for each undated photo:
     - copy: dHash distance at most 6 and cosine at least 0.9, mostly a
       messenger copy of a photo of the library;
     - similar: cosine at least a threshold. The threshold is the
@@ -383,8 +383,7 @@ of `params/feed.yaml`.
   - A placed photo takes the date of its match, so it joins that
     moment and its event. The engine never suggests a copy and its
     original together. Its favorite counts in that year.
-  - Unplaced photos stay out of the suggestions; the year report
-    counts them. Years outside `years` hold no matches.
+  - Unplaced photos stay out of the suggestions.
   - Cost: nothing embeds again; the split by file time stays. The
     search over about 50 000 dated photos takes seconds per 1000
     undated photos.
@@ -458,7 +457,7 @@ AppAPI and Talk. Where no app gives a pattern, the defensive default:
 
 1. DB: a role with `SELECT` on the read tables only, read-only by
    default (no reference).
-2. Worker scope: decided by D9 of the feed. The run exports each user
+2. Worker scope: the run exports each user
    who turned the feed on and indexes the previews of all of them.
 3. Results into app data: name allowlist, size cap, format check. The
    app reads the files in the data directory after it checks the user

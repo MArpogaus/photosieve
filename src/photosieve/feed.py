@@ -135,8 +135,8 @@ class Structure:
     day : np.ndarray
         Local date per row, ``YYYY-MM-DD``.
     keeper : np.ndarray
-        Row of the keeper per row: the top own photo of the burst for a
-        delete candidate, else -1.
+        Row of the keeper per row: the top own photo of the burst or the
+        larger copy for a delete candidate, else -1.
     """
 
     target: YearData
@@ -519,8 +519,9 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     dict[str, np.ndarray]
         Fileids per view in the order to show: ``picks`` favorites first,
         ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
-        each photo of ``delete``, the top own photo of its burst. ``picks``
-        and ``best`` can hold a keeper that lies outside the part.
+        each photo of ``delete``, the top own photo of its burst or its
+        larger copy. ``picks`` and ``best`` can hold a keeper that lies
+        outside the part.
     """
     fileid = s.target.fileid
     delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)

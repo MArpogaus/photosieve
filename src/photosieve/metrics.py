@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from photosieve.data import YearData
+from photosieve.feed import quality_score
 from photosieve.models import Ranker, choose, fit, groups, select
 from photosieve.trips import TripRule, detect, events
 
@@ -31,11 +32,6 @@ MEASURE_LEGEND = (
 
 
 # %% Private helpers
-def _zscore(x: np.ndarray) -> np.ndarray:
-    sd = x.std()
-    return (x - x.mean()) / sd if sd > 0 else np.zeros_like(x)
-
-
 def _quiet(config: dict) -> dict:
     return {**config, "select": {**config["select"], "surprise": 0}}
 
@@ -188,7 +184,10 @@ def baseline_time(fileid: np.ndarray, moment: np.ndarray, k: int) -> np.ndarray:
 
 
 def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarray:
-    """Pick the best-exposed sharp photos, at most one per moment.
+    """Pick the photos with the best quality score, at most one per moment.
+
+    The score is the one of the feed (:func:`photosieve.feed.quality_score`),
+    so the backtest compares the taste with the order that it replaces.
 
     Parameters
     ----------
@@ -204,11 +203,7 @@ def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarr
     np.ndarray
         Selected fileids.
     """
-    score = (
-        _zscore(meta["sharpness"].to_numpy(float))
-        + _zscore(meta["contrast"].to_numpy(float))
-        - _zscore((meta["dark"] + meta["bright"]).to_numpy(float))
-    )
+    score = quality_score(meta)
     return select(meta["fileid"].to_numpy(), score, moment, k, per_moment=True)
 
 

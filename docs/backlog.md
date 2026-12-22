@@ -267,7 +267,7 @@ The user plans a redesign of the pages (see "Later").
   run. The copies review stays. This is a follow-up: the year page
   stays until then.
 
-Next: steps 10 to 12 (below), then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
+Next: steps 11 and 12 (below), then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
 people (the faces of Recognize per user) and a hook in Memories.
 
 ## Plan: after the architecture review (2026-12-22)
@@ -296,6 +296,10 @@ Done 2026-12-22, in the pull requests `cloud/feed-engine` and
 
 ### 10. Right output (photosieve)
 
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau. With the new baseline `quality`, the
+margin of the synthetic backtest moves from +0.167 to +0.183.
+
 - Home and trips come from the own photos of the user. Shared photos
   join by date.
 - One quality score for the feed and the backtest. A face adds a small
@@ -303,8 +307,10 @@ Done 2026-12-22, in the pull requests `cloud/feed-engine` and
 - A photo without an index row drops out; its year keeps its results.
 - The tops of each motive and burst come once per year; each result
   filters them. So one photo has one verdict.
-- The engine marks a result of a period that has not ended "so far".
-  The app shows it without Save and Hide until the period ends.
+- The engine marks a result of a period that has not ended "so far"
+  (key `open`). A trip stays open until `max_gap_days` + 1 days after
+  its last day. The app shows it without Save and Hide until the period
+  ends and refuses both on the server. Photo actions still work.
 
 ### 11. Feed only (both)
 

@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -25,9 +26,10 @@ def _content(*entries):
     return {"scopes": list(entries)}
 
 
-def _structure(target, config=None):
-    score = feed.quality_score(target.meta)
-    return feed.structure(target, score, "quality", config or variant("moment"), FEED)
+def _structure(target, config=None, score=None):
+    kind = "quality" if score is None else "taste"
+    score = feed.quality_score(target.meta) if score is None else score
+    return feed.structure(target, score, kind, config or variant("moment"), FEED)
 
 
 @pytest.fixture
@@ -50,10 +52,10 @@ def _scopes():
     return read_scopes(TEMPLATE)
 
 
-def _make(root, params, years, scopes=None):
+def _make(root, params, years, scopes=None, today=date(2026, 12, 22)):
     config = variant("moment")
     scopes = _scopes() if scopes is None else scopes
-    return run.make_feed(root, params, config, FEED, list(years), MODEL, scopes)
+    return run.make_feed(root, params, config, FEED, list(years), MODEL, scopes, today)
 
 
 def _pass(root):
@@ -274,12 +276,56 @@ class TestQualityScore:
         score = feed.quality_score(meta)
         assert score[0] < score[1] < score[2]
         assert score[3] < score[2]
-        assert ((score >= 0) & (score <= 1)).all()
+        assert ((score >= 0) & (score <= 1 + feed.FACE_BONUS)).all()
+
+    def test_a_face_does_not_beat_a_sharp_photo(self):
+        """A face adds a small bonus: the blurriest face loses to a sharp photo."""
+        n = 1000
+        meta = pd.DataFrame(
+            {
+                "sharpness": np.arange(n, dtype=float),
+                "dark": np.zeros(n),
+                "bright": np.zeros(n),
+                "faces": np.r_[1, np.zeros(n - 1, int)],
+            }
+        )
+        score = feed.quality_score(meta)
+        assert score.argmax() == n - 1
+        assert score[0] == pytest.approx(0.5 * (1 + 1 / n) + feed.FACE_BONUS)
 
     def test_empty_year(self):
         """A year without photos has no scores."""
         meta = pd.DataFrame({c: [] for c in ("sharpness", "dark", "bright", "faces")})
         assert feed.quality_score(meta).shape == (0,)
+
+
+class TestOpen:
+    """A result is open while a later run can still add photos to it."""
+
+    TODAY = date(2026, 12, 22)
+
+    @pytest.mark.parametrize(
+        ("result", "found"),
+        [
+            ({"by": "year", "year": 2026, "key": "2026"}, True),
+            ({"by": "year", "year": 2025, "key": "2025"}, False),
+            ({"by": "place", "year": 2026, "key": "2026-ab"}, True),
+            ({"by": "place", "year": 2025, "key": "2025-ab"}, False),
+            ({"by": "month", "year": 2026, "key": "2026-12"}, True),
+            ({"by": "month", "year": 2026, "key": "2026-11"}, False),
+            (
+                {"by": "trip", "year": 2026, "key": "2026-12-15", "end": "2026-12-20"},
+                True,
+            ),
+            (
+                {"by": "trip", "year": 2026, "key": "2026-12-15", "end": "2026-12-19"},
+                False,
+            ),
+        ],
+    )
+    def test_each_period(self, result, found):
+        """A trip with max_gap_days 1 stays open 2 days after its last day."""
+        assert feed.is_open(result, self.TODAY, 1) is found
 
 
 class TestStructure:
@@ -301,7 +347,7 @@ class TestStructure:
         assert not delete & set(target.fileid[target.favorite].tolist())
         assert not delete & set(found["best"].tolist())
         tops = target.fileid[
-            feed._top(np.arange(len(target.fileid)), s.burst, s, s.quality)
+            feed._top(np.arange(len(target.fileid)), s.burst, s.target, s.quality)
         ]
         assert delete | set(tops.tolist()) | set(
             target.fileid[target.favorite].tolist()
@@ -329,13 +375,13 @@ class TestStructure:
         size = np.bincount(s.burst)
         top = next(
             t
-            for t in feed._top(rows, s.burst, s, s.quality)
+            for t in feed._top(rows, s.burst, s.target, s.quality)
             if size[s.burst[t]] >= 2
             and not target.favorite[s.burst == s.burst[t]].any()
         )
         own = np.ones(len(rows), dtype=bool)
         own[top] = False
-        shared = replace(s, target=replace(target, meta=target.meta.assign(own=own)))
+        shared = _structure(replace(target, meta=target.meta.assign(own=own)))
         scope = Scope("year", "year", 1, 30, "top")
         found = feed.views(shared, np.ones(len(rows), dtype=bool), scope)
         burst = set(target.fileid[s.burst == s.burst[top]].tolist())
@@ -352,11 +398,38 @@ class TestStructure:
         found = feed.views(s, np.ones(len(rows), dtype=bool), scope)
         assert len(found["keeper"]) == len(found["delete"]) > 0
         row = pd.Series(rows, index=target.fileid)
-        tops = feed._top(rows, s.burst, s, s.quality)
+        tops = feed._top(rows, s.burst, s.target, s.quality)
         top_of = pd.Series(target.fileid[tops], index=s.burst[tops])
         bursts = s.burst[row.loc[found["delete"]].to_numpy()]
         assert (found["keeper"] == top_of.loc[bursts].to_numpy()).all()
         assert not set(found["keeper"].tolist()) & set(found["delete"].tolist())
+
+    def test_trips_come_from_the_own_photos(self, years):
+        """Shared photos far away make no trip; a shared photo joins a trip by date."""
+        target = years[max(years)]
+        base = variant("moment")
+        config = {**base, "trips": {**base["trips"], "max_gap_days": 7}}
+        day = np.asarray(_structure(target).day)
+        days = np.unique(day)
+        close = np.flatnonzero(
+            np.diff(pd.to_datetime(days).values).astype("timedelta64[D]").astype(int)
+            <= 7
+        )
+        shared_days, own_days = (
+            days[close[0] : close[0] + 2],
+            days[close[2] : close[2] + 2],
+        )
+        meta = target.meta.assign(lat=47.0, lon=8.0, own=True)
+        far = np.isin(day, shared_days) | np.isin(day, own_days)
+        meta.loc[far, "lat"] = 54.0
+        meta.loc[np.isin(day, shared_days), "own"] = False
+        busy = max(own_days, key=lambda d: int((day == d).sum()))
+        guest = np.flatnonzero(day == busy)[0]
+        meta.loc[guest, ["own", "lat"]] = [False, 47.0]
+        s = _structure(replace(target, meta=meta), config)
+        assert s.trips["start"].astype(str).str[:10].tolist() == [own_days[0]]
+        assert (s.trip[np.isin(day, shared_days)] == -1).all()
+        assert s.trip[guest] == 0
 
     def test_the_quality_score_picks_the_top_of_a_burst(self, years):
         """A taste score in reverse order changes no keeper of a burst."""
@@ -365,7 +438,7 @@ class TestStructure:
         rows = np.arange(len(target.fileid))
         scope = Scope("year", "year", 1, 30, "top")
         everything = np.ones(len(rows), dtype=bool)
-        taste = replace(s, score=-s.quality, kind="taste")
+        taste = _structure(target, score=-s.quality)
         found = feed.views(taste, everything, scope)
         before = feed.views(s, everything, scope)
         assert len(found["keeper"]) > 0
@@ -381,17 +454,36 @@ class TestStructure:
         burst = np.flatnonzero(np.bincount(s.burst) >= 2)[0]
         motive = s.motive == s.motive[s.burst == burst][0]
         target = replace(s.target, favorite=s.target.favorite & ~motive)
-        s = replace(s, target=target)
-        top = feed._top(rows[s.burst == burst], s.burst, s, s.quality)[0]
+        s = _structure(target)
+        top = feed._top(rows[s.burst == burst], s.burst, s.target, s.quality)[0]
         member = next(r for r in rows[s.burst == burst] if r != top)
         score = s.quality.copy()
         score[member] = score.max() + 1.0
-        taste = replace(s, score=score, kind="taste")
+        taste = _structure(target, score=score)
         scope = Scope("year", "year", 1, 30, "top")
         found = feed.views(taste, np.ones(len(rows), dtype=bool), scope)
         assert target.fileid[member] in found["delete"]
         assert target.fileid[member] not in found["best"]
         assert not set(found["best"].tolist()) & set(found["delete"].tolist())
+
+    def test_a_part_shows_the_verdicts_of_the_year(self, years):
+        """A part without the top of a burst keeps the members as candidates."""
+        s = _structure(years[max(years)])
+        rows = np.arange(len(s.target.fileid))
+        burst = np.flatnonzero(np.bincount(s.burst) >= 3)[0]
+        motive = s.motive == s.motive[s.burst == burst][0]
+        s = _structure(replace(s.target, favorite=s.target.favorite & ~motive))
+        top = feed._top(rows[s.burst == burst], s.burst, s.target, s.quality)[0]
+        part = rows != top
+        scope = Scope("year", "year", 1, 30, "top")
+        found = feed.views(s, part, scope)
+        members = s.target.fileid[(s.burst == burst) & part]
+        assert set(members) <= set(found["delete"].tolist())
+        assert not set(members) & set(found["best"].tolist())
+        keeper = dict(
+            zip(found["delete"].tolist(), found["keeper"].tolist(), strict=True)
+        )
+        assert {keeper[m] for m in members.tolist()} == {s.target.fileid[top]}
 
     def test_a_photo_with_more_pixels_than_its_keeper_stays(self, years):
         """A candidate never has more pixels than its keeper; equal is fine."""
@@ -404,7 +496,7 @@ class TestStructure:
         larger, equal = row.loc[found["delete"][:2]].to_numpy()
         meta = target.meta.copy()
         meta.iloc[larger, meta.columns.get_loc("w")] += 1
-        bigger = replace(s, target=replace(target, meta=meta))
+        bigger = _structure(replace(target, meta=meta))
         after = feed.views(bigger, everything, scope)
         assert target.fileid[larger] not in after["delete"]
         assert target.fileid[equal] in after["delete"]
@@ -424,7 +516,7 @@ class TestStructure:
         members = rows[s.burst == burst]
         favorite = target.favorite.copy()
         favorite[members[:2]] = True
-        liked = replace(s, target=replace(target, favorite=favorite))
+        liked = _structure(replace(target, favorite=favorite))
         scope = Scope("year", "year", 1, 30, "top")
         found = feed.views(liked, np.ones(len(rows), dtype=bool), scope)
         delete = set(found["delete"].tolist())
@@ -604,10 +696,10 @@ class TestMakeFeed:
         results = json.loads((root / "feed" / "results.json").read_text())["results"]
         assert {r["score"] for r in results} == {"quality"}
 
-    def test_book_year_without_index_rows_is_no_training_year(
+    def test_book_year_with_a_missing_index_row_still_trains(
         self, home, library, monkeypatch
     ):
-        """A book year that waits for the index is left out of the training."""
+        """A book year with a photo without an index row trains and has results."""
         root, params, _ = home
         _pass(root)
         fits = []
@@ -625,10 +717,10 @@ class TestMakeFeed:
             con.commit()
         assert run._feed(manifest, params, REPO, root, MODEL, _scopes()) == 0
         results = json.loads((root / "feed" / "results.json").read_text())["results"]
-        assert books[-1] not in {r["year"] for r in results}
+        assert books[-1] in {r["year"] for r in results}
         assert {r["score"] for r in results} == {"taste"}
         n_years = variant("moment")["train"]["n_years"]
-        assert [[t.year for t in train] for train in fits] == [books[:-1][-n_years:]]
+        assert [[t.year for t in train] for train in fits] == [books[-n_years:]]
 
     def test_years_without_results_keep_the_types(self, home):
         """A year without a part leaves the file ids of photos.tsv whole."""
@@ -669,6 +761,34 @@ class TestMakeFeed:
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert {r["score"] for r in summary["results"]} == {"quality"}
 
+    def test_a_result_of_a_period_that_has_not_ended_is_open(self, home):
+        """In June, the year and the months from June on are open; the rest not."""
+        root, params, years = home
+        last = max(years)
+        scopes = [
+            Scope("year", "year", 1, 30, "top"),
+            Scope("months", "month", 1, 30, "top"),
+        ]
+        assert _make(root, params, years, scopes, date(last, 6, 15)) == 0
+        results = json.loads((root / "feed" / "results.json").read_text())["results"]
+        found = {r["id"] for r in results if r["open"]}
+        months = {r["key"] for r in results if r["year"] == last and r["by"] == "month"}
+        assert found == {f"year:{last}"} | {
+            f"months:{m}" for m in months if m >= f"{last}-06"
+        }
+        assert any(m < f"{last}-06" for m in months)
+
+    def test_open_trips_follow_the_gap_of_the_trip_rule(self, home, monkeypatch):
+        """make_feed hands the max_gap_days of the variant to is_open."""
+        root, params, years = home
+        gaps = []
+        monkeypatch.setattr(
+            run, "is_open", lambda r, today, gap: gaps.append(gap) or False
+        )
+        assert _make(root, params, years) == 0
+        assert gaps
+        assert set(gaps) == {variant("moment")["trips"]["max_gap_days"]}
+
     def test_files_follow_the_golden_lists(self, home):
         """photos.tsv and results.json hold the columns and keys of golden/."""
         root, params, years = home
@@ -701,8 +821,8 @@ class TestMakeFeed:
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert {r["year"] for r in summary["results"]} == set(years)
 
-    def test_year_without_index_rows_waits(self, home, library, capsys):
-        """A year with photos that have no index row makes no results yet."""
+    def test_a_photo_without_an_index_row_drops_out(self, home, library, capsys):
+        """A photo without an index row drops out; its year keeps its results."""
         root, params, years = home
         manifest = data.read_manifest(library[0] / "manifest.tsv")
         rows = manifest[(manifest["year"] == years[0]) & (manifest["preview"] != "")]
@@ -711,11 +831,14 @@ class TestMakeFeed:
             con.execute(f"DELETE FROM photo WHERE fileid = {int(first[0])}")
             con.commit()
         assert run._feed(manifest, params, REPO, root, MODEL, _scopes()) == 0
-        assert f"feed: {years[0]} waits for the index; 1 photo has no row" in (
+        assert f"feed: {years[0]} leaves out 1 photo without an index row" in (
             capsys.readouterr().out
         )
         summary = json.loads((root / "feed" / "results.json").read_text())
-        assert {r["year"] for r in summary["results"]} == set(years[1:])
+        assert {r["year"] for r in summary["results"]} == set(years)
+        photos = pd.read_csv(root / "feed" / "photos.tsv", sep="\t")
+        assert int(first[0]) not in set(photos["fileid"])
+        assert set(first[1:]) & set(photos["fileid"])
 
     def test_index_in_another_directory(self, home, library, tmp_path, monkeypatch):
         """PHOTOSIEVE_INDEX_DIR moves the index out of the state directory."""

@@ -25,7 +25,9 @@ another user shares is never a delete candidate and never keeps an own
 photo out of the view. A burst is the part of a moment inside one
 motive. A favorite is the top photo of its motive or burst. Else the
 highest score is the top of a motive, and the highest quality score is
-the top of a burst, also when the taste score orders the rest.
+the top of a burst, also when the taste score orders the rest. The run
+finds these tops and keepers once per year, and each result shows those of
+its part. So one photo has one verdict in all results.
 
 All years of a user get the same kind of score: the taste score when the
 driver has a model, else the quality score.
@@ -34,6 +36,7 @@ driver has a model, else the quality score.
 # %% Imports
 import hashlib
 from dataclasses import dataclass
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -53,6 +56,7 @@ SPREADS = ("top", "days")
 VIEWS = ("picks", "best", "delete")
 MAX_SCOPES = 50
 MAX_NAME = 32
+FACE_BONUS = 0.1
 PHOTO_COLUMNS = ("result", "view", "rank", "fileid", "score", "keeper")
 PHOTO_TYPES = ("str", "str", "int64", "int64", "float64", "int64")
 
@@ -121,11 +125,19 @@ class Structure:
     burst : np.ndarray
         Burst label per row: one label per moment and motive.
     trips : pd.DataFrame
-        The trips of the year (see :func:`photosieve.trips.detect`).
+        The trips of the year (see :func:`photosieve.trips.detect`), found
+        from the own photos: a shared photo moves neither home nor a trip.
     trip : np.ndarray
-        Trip index per row, -1 outside trips.
+        Trip index per row, -1 outside trips. A shared photo joins the trip
+        of its date.
     day : np.ndarray
         Local date per row, ``YYYY-MM-DD``.
+    best : np.ndarray
+        Rows of the top photo of each motive among the top photos of the
+        bursts; each result shows those of its part.
+    keeper : np.ndarray
+        Row of the keeper per row: the top own photo of the burst for a
+        delete candidate, else -1.
     """
 
     target: YearData
@@ -137,6 +149,8 @@ class Structure:
     trips: pd.DataFrame
     trip: np.ndarray
     day: np.ndarray
+    best: np.ndarray
+    keeper: np.ndarray
 
 
 # %% Private helpers
@@ -204,12 +218,33 @@ def _labels(first: np.ndarray, second: np.ndarray) -> np.ndarray:
 
 
 def _top(
-    rows: np.ndarray, group: np.ndarray, s: Structure, score: np.ndarray
+    rows: np.ndarray, group: np.ndarray, target: YearData, score: np.ndarray
 ) -> np.ndarray:
-    fileid, favorite = s.target.fileid, s.target.favorite
+    fileid, favorite = target.fileid, target.favorite
     order = rows[np.lexsort((fileid[rows], -score[rows], ~favorite[rows], group[rows]))]
     first = np.r_[True, group[order][1:] != group[order][:-1]]
     return order[first[: len(order)]]
+
+
+def _verdicts(
+    target: YearData,
+    motive: np.ndarray,
+    burst: np.ndarray,
+    score: np.ndarray,
+    quality: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    meta = target.meta
+    rows = np.arange(len(target.fileid))
+    best = _top(_top(rows, burst, target, quality), motive, target, score)
+    mine = rows[meta["own"].to_numpy(bool)]
+    tops = _top(mine, burst, target, quality)
+    rest = np.setdiff1d(mine, tops)
+    rest = rest[~target.favorite[rest]]
+    keeper = np.full(len(rows), -1, np.int64)
+    keeper[rest] = pd.Series(tops, index=burst[tops]).loc[burst[rest]].to_numpy()
+    pixels = meta["w"].to_numpy(np.int64) * meta["h"].to_numpy(np.int64)
+    keeper[rest[pixels[rest] > pixels[keeper[rest]]]] = -1
+    return best, keeper
 
 
 def _by_score(rows: np.ndarray, s: Structure, worst_first: bool) -> np.ndarray:
@@ -320,9 +355,11 @@ def photo_table(tables: list[pd.DataFrame]) -> pd.DataFrame:
 def quality_score(meta: pd.DataFrame) -> np.ndarray:
     """Score photos by their quality, without taste.
 
-    The score is the mean of 3 terms in [0, 1]: the rank of the sharpness
-    within the rows, 1 minus the larger share of almost black or almost
-    white pixels, and 1 for a photo with a face.
+    The score is the mean of 2 terms in [0, 1]: the rank of the sharpness
+    within the rows, and 1 minus the larger share of almost black or almost
+    white pixels. A photo with a face gets ``FACE_BONUS`` on top, so a face
+    decides only between photos of about the same quality. The feed and the
+    baseline ``quality`` of the backtest use this score.
 
     Parameters
     ----------
@@ -341,7 +378,7 @@ def quality_score(meta: pd.DataFrame) -> np.ndarray:
     bright = meta["bright"].to_numpy(np.float64)
     exposure = 1.0 - np.maximum(dark, bright)
     face = (meta["faces"].to_numpy(np.float64) > 0).astype(np.float64)
-    return np.nan_to_num((sharp + exposure + face) / 3.0)
+    return np.nan_to_num((sharp + exposure) / 2.0 + FACE_BONUS * face)
 
 
 def structure(
@@ -370,19 +407,24 @@ def structure(
     """
     meta, emb = target.meta, target.emb
     moment = moments(meta, emb, MomentRule(**feed["burst"]))
-    found = detect(meta, TripRule.from_config(config))
+    found = detect(meta[meta["own"].to_numpy(bool)], TripRule.from_config(config))
     tau, copy = float(feed["motives"]["tau"]), float(feed["motives"]["copy"])
     motive = motives(target.fileid, emb, events(meta, found), tau, copy)
+    quality = quality_score(meta)
+    burst = _labels(motive, moment)
+    best, keeper = _verdicts(target, motive, burst, score, quality)
     return Structure(
         target,
         score,
         kind,
-        quality_score(meta),
+        quality,
         motive,
-        _labels(motive, moment),
+        burst,
         found,
         trip_of(meta, found),
         day_of(meta),
+        best,
+        keeper,
     )
 
 
@@ -442,23 +484,42 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
         each photo of ``delete``, the top own photo of its burst.
     """
     fileid = s.target.fileid
-    rows = np.flatnonzero(mask)
-    meta = s.target.meta
-    fronts = _top(rows, s.burst, s, s.quality)
-    best = _by_score(_top(fronts, s.motive, s, s.score), s, worst_first=False)
-    mine = rows[meta["own"].to_numpy(bool)[rows]]
-    tops = _top(mine, s.burst, s, s.quality)
-    rest = np.setdiff1d(mine, tops)
-    rest = _by_score(rest[~s.target.favorite[rest]], s, worst_first=True)
-    keeper = pd.Series(tops, index=s.burst[tops]).loc[s.burst[rest]].to_numpy()
-    pixels = meta["w"].to_numpy(np.int64) * meta["h"].to_numpy(np.int64)
-    smaller = pixels[rest] <= pixels[keeper]
+    best = _by_score(s.best[mask[s.best]], s, worst_first=False)
+    delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)
     return {
-        "picks": _picks(rows, s, scope),
+        "picks": _picks(np.flatnonzero(mask), s, scope),
         "best": fileid[best],
-        "delete": fileid[rest[smaller]],
-        "keeper": fileid[keeper[smaller].astype(np.int64)],
+        "delete": fileid[delete],
+        "keeper": fileid[s.keeper[delete]],
     }
+
+
+def is_open(result: dict, today: date, gap: int) -> bool:
+    """Tell whether a later run can still add photos to a result.
+
+    A year and a place stay open until the year ends, a month until the
+    month ends. A trip stays open while an away day can still extend it:
+    until ``gap + 1`` days after its last day (see ``max_gap_days``).
+
+    Parameters
+    ----------
+    result : dict
+        A result of :func:`year_results`.
+    today : date
+        The date of the run.
+    gap : int
+        The ``max_gap_days`` of the trip rule.
+
+    Returns
+    -------
+    bool
+        True while the period of the result has not ended.
+    """
+    if result["by"] == "trip":
+        return (today - date.fromisoformat(result["end"])).days <= gap + 1
+    if result["by"] == "month":
+        return today.isoformat()[:7] <= result["key"]
+    return today.year <= int(result["year"])
 
 
 def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.DataFrame]:

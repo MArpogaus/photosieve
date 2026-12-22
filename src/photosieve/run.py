@@ -22,7 +22,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +37,7 @@ from photosieve.features import make_embedder
 from photosieve.feed import (
     Scope,
     User,
+    is_open,
     photo_table,
     quality_score,
     read_user,
@@ -53,7 +54,7 @@ from photosieve.metrics import (
 )
 from photosieve.models import Ranker, check_training, fit, training_years
 from photosieve.transparency import write_shown
-from photosieve.trips import table, with_overrides
+from photosieve.trips import TripRule, table, with_overrides
 
 # %% Globals
 CONTRACT = 4
@@ -419,7 +420,7 @@ def _ranker(
 ) -> Ranker | None:
     if not names:
         return None
-    train = [index.load_year(state, n, model) for n in names]
+    train = [index.load_year(state, n, model, partial=True) for n in names]
     try:
         return fit(train, config)
     except ValueError:
@@ -428,7 +429,7 @@ def _ranker(
 
 def make_feed(
     state: Path, params: dict, config: dict, feed: dict, years: list[int],
-    model: index.Model, scopes: list[Scope],
+    model: index.Model, scopes: list[Scope], today: date,
 ) -> int:  # fmt: skip
     """Make the results of the scopes and write the files of ``feed/``.
 
@@ -448,11 +449,15 @@ def make_feed(
     feed : dict
         Content of ``params/feed.yaml``.
     years : list[int]
-        Years with photos, split and indexed, the oldest first.
+        Years with photos and split, the oldest first. A photo without an
+        index row drops out of its year.
     model : index.Model
         The current version of the features.
     scopes : list[Scope]
         The scopes of the user.
+    today : date
+        The date of the run; a result whose period has not ended is
+        ``open`` (see :func:`photosieve.feed.is_open`).
 
     Returns
     -------
@@ -464,16 +469,17 @@ def make_feed(
     names = books[-n_years:] if _passed(state, params["variant"]) else []
     ranker = _ranker(state, names, config, model)
     kind = "quality" if ranker is None else "taste"
+    gap = TripRule.from_config(config).max_gap_days
     results: list[dict] = []
     tables: list[pd.DataFrame] = []
     for year in years:
-        target = index.load_year(state, year, model)
+        target = index.load_year(state, year, model, partial=True)
         if ranker is None:
             score = quality_score(target.meta)
         else:
             score = ranker.score(target.meta, target.emb)[1]
         found, rows = year_results(structure(target, score, kind, config, feed), scopes)
-        results += found
+        results += [{**r, "open": is_open(r, today, gap)} for r in found]
         tables.append(rows)
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
@@ -581,11 +587,19 @@ def _feed(
         split(manifest, year, state, window)
         left = index.unindexed(state, year, model)
         if left:
-            photos = "1 photo has" if left == 1 else f"{left} photos have"
-            print(f"feed: {year} waits for the index; {photos} no row")
-        else:
-            years.append(year)
-    return make_feed(state, params, config, feed, years, model, scopes)
+            noun = "photo" if left == 1 else "photos"
+            print(f"feed: {year} leaves out {left} {noun} without an index row")
+        years.append(year)
+    return make_feed(
+        state,
+        params,
+        config,
+        feed,
+        years,
+        model,
+        scopes,
+        datetime.now(UTC).astimezone().date(),
+    )
 
 
 def run(args: argparse.Namespace, src: Path, state: Path) -> int:

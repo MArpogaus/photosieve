@@ -207,6 +207,18 @@ class TestLoadYear:
         with pytest.raises(ValueError, match=f"1 photos of {year} have no index row"):
             index.load_year(state, year, MODEL)
 
+    def test_partial_load_counts_a_photo_without_row_as_missing(self, lib):
+        """With partial, a photo without a row is missing and the rest loads."""
+        files, root, manifest, state = lib
+        fileid = files["fileid"][0]
+        year = int(manifest.loc[manifest["fileid"] == fileid, "year"].iloc[0])
+        _split(state, manifest, year)
+        _update(state, files.iloc[1:], root)
+        loaded = index.load_year(state, year, MODEL, partial=True)
+        assert fileid in loaded.missing
+        assert fileid not in loaded.fileid
+        assert len(loaded.fileid) > 0
+
     def test_unreadable_photo_is_missing(self, lib):
         """A photo whose preview could not be read is listed as missing."""
         files, root, manifest, state = lib

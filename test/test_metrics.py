@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from conftest import merging_motive, plan, true_inputs, variant
 
-from photosieve import metrics, models
+from photosieve import feed, metrics, models
 from photosieve.models import choose
 from photosieve.trips import TripRule, detect, events
 
@@ -60,10 +60,20 @@ class TestBaselines:
         """Quality baseline picks the sharpest photo of a moment."""
         meta = pd.DataFrame({
             "fileid": self.fileid[:3], "sharpness": [1.0, 3.0, 2.0],
-            "contrast": [0.2] * 3, "dark": [0.0] * 3, "bright": [0.0] * 3,
+            "dark": [0.0] * 3, "bright": [0.0] * 3, "faces": [0] * 3,
         })  # fmt: skip
         got = metrics.baseline_quality(meta, np.zeros(3, int), 2)
         np.testing.assert_array_equal(got, [101])
+
+    def test_quality_is_the_score_of_the_feed(self):
+        """The baseline orders the photos by the quality score of the feed."""
+        meta = pd.DataFrame({
+            "fileid": self.fileid[:3], "sharpness": [2.0, 2.0, 1.0],
+            "dark": [0.5, 0.0, 0.0], "bright": [0.0] * 3, "faces": [0, 0, 1],
+        })  # fmt: skip
+        got = metrics.baseline_quality(meta, np.arange(3), 3)
+        order = np.argsort(-feed.quality_score(meta), kind="stable")
+        np.testing.assert_array_equal(got, self.fileid[:3][order])
 
 
 class TestBacktestYears:

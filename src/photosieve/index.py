@@ -331,7 +331,7 @@ def unindexed(state: Path, year: int, model: Model) -> int:
         return _absent(files, status(con, files, model))
 
 
-def load_year(state: Path, year: int, model: Model) -> YearData:
+def load_year(state: Path, year: int, model: Model, partial: bool = False) -> YearData:
     """Join the split files of one year with its index rows.
 
     Parameters
@@ -342,6 +342,9 @@ def load_year(state: Path, year: int, model: Model) -> YearData:
         Calendar year.
     model : Model
         The current version of the features.
+    partial : bool
+        When true, a photo with a preview but no current row joins
+        ``missing`` instead of stopping the load.
 
     Returns
     -------
@@ -353,14 +356,14 @@ def load_year(state: Path, year: int, model: Model) -> YearData:
     Raises
     ------
     ValueError
-        If a photo with a preview has no current row.
+        If a photo with a preview has no current row and ``partial`` is false.
     """
     split = state / "split"
     files = read_list(split / f"{year}.list.tsv")
     with closing(connect(state)) as con:
         have = status(con, files, model)
         absent = _absent(files, have)
-        if absent:
+        if absent and not partial:
             raise ValueError(f"{absent} photos of {year} have no index row")
         table, emb = _features(con, files.loc[have == READY, "fileid"])
         if not len(emb):

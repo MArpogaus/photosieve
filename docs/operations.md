@@ -144,9 +144,11 @@ top photo of its motive or burst. Else the quality score picks the top
 photo of a burst, also in taste mode.
 
 When the last backtest of `variant` passed, one model trains on the
-`n_years` newest book years with index rows. Each year then gets its
-taste score. Else, or when the fit fails, each year gets the quality
-score. It ranks by sharpness, exposure and faces. The field `score` of
+`n_years` newest book years. Each year then gets its taste score. Else,
+or when the fit fails, each year gets the quality score. It ranks by
+sharpness and exposure; a face adds a small bonus. The backtest baseline
+`quality` uses the same score. Home and trips come from the own photos
+of the user; a shared photo joins the trip of its date. The field `score` of
 each result names the score.
 
 A result id is the name of the scope, a colon and a key. The key is the
@@ -165,6 +167,7 @@ with one entry per result:
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
 | `views` | Number of photos per view: `picks`, `best` and `delete`. |
+| `open` | True while a later run can still add photos: a year or a place until the year ends, a month until the month ends, a trip until `max_gap_days` + 1 days after its last day. The app shows such a result as "so far". |
 | `place` | Place name, for trips and places only. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
@@ -176,8 +179,9 @@ columns and the keys. `params/feed.yaml` of the image sets the burst
 rule and the motives of the feed. Its values and the template scopes
 are starting values.
 
-The feed covers each year of the manifest. A year with a photo that has
-a preview but no index row makes no results yet: the run prints the year and goes on.
+The feed covers each year of the manifest. A photo that has a preview
+but no index row drops out until the index has its row. The run prints
+the year and the number of such photos.
 For several users, give each user an own state directory. All states
 can share one index: mount one directory for it and point
 `PHOTOSIEVE_INDEX_DIR` to it. Run `index --all-years` once on one

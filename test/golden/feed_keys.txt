@@ -10,3 +10,4 @@ favorites
 score
 views
 place
+open

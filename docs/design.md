@@ -313,17 +313,28 @@ then the quality score, then the fileid. This holds also when the taste
 score orders the rest, because the taste is not trained to order the
 shots of one burst. Inside a motive, a favorite comes first, then the
 score. So
-`best` and `delete` never share a photo.
+`best` and `delete` never share a photo. The run finds the tops and
+the keepers once per year. Each result shows those of its part, so one
+photo has one verdict in all results.
 
 All years of a run get the same kind of score. When the last backtest
 of `variant` passed (`evaluate/<variant>.json`, `decision.pass`), one
-model trains on the `n_years` newest book years with index rows. It
+model trains on the `n_years` newest book years. It
 gives each year the taste score. A book year therefore also scores its
 own photos, but its favorites stay in the picks anyway. Else, or when
-the fit fails, each year gets the quality score. It is the mean of 3
-terms: the sharpness rank, 1 minus the larger share of black or white
-pixels, and 1 for a face. One fit per night keeps the run of a user
-short.
+the fit fails, each year gets the quality score. It is the mean of the
+sharpness rank and 1 minus the larger share of black or white pixels.
+A face adds 0.1, so a face decides only between photos of about the
+same quality. The baseline `quality` of the backtest uses the same
+score, so the backtest compares the taste with the order that it
+replaces. One fit per night keeps the run of a user short.
+
+A result of a period that has not ended has `open` set. A year or a
+place stays open until the year ends, a month until the month ends. A
+trip stays open while an away day can still extend it, until
+`max_gap_days` + 1 days after its last day. The app shows such a result as "so far" and offers no
+save or hide until the next run closes it. Its id stays, so the closed
+result replaces it.
 
 A result id holds the scope name and the key of its part. The key of a
 place is a hash of its name, so an id holds only safe characters. The
@@ -332,8 +343,10 @@ part. So the id stays when photos come or go. The key of a trip is its
 start date, so the id stays while the first day of the trip keeps its
 photos. The files replace the old ones whole. The run makes
 each year in turn and loads only that year and the training years. A
-year with a photo that has a preview but no index row makes no results. The run prints
-the year and goes on, so a long first index can take several nights.
+photo that has a preview but no index row drops out, as a photo
+without a preview does. Its year keeps its results, and the run prints
+the number of such photos. So a long first index of shared photos does
+not take whole years out of the feed.
 
 ## 4. ML design
 
@@ -493,7 +506,9 @@ the year and goes on, so a long first index can take several nights.
   of a year does not change, so the new column embeds nothing again.
 - Home: the 0.1° cell with GPS photos in the most distinct months of the
   year (then days, then photos). Its position is the median position of
-  its photos.
+  its photos. The feed finds home and trips from the own photos of the
+  user only. A shared photo joins the trip of its date, so the photos of
+  a partner move neither home nor a trip.
   Months first, so that a holiday of a few weeks does not beat a home
   with sparse GPS photos. The variant config holds
   the thresholds. A `trips` block in `params.yaml` overrides them and

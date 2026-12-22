@@ -99,10 +99,10 @@ a copy that its export query must match. A change of a column
 changes the golden files in the same commit.
 
 `test/golden/contract.txt` holds the contract number. The number is the
-version of the targets, of the names of the output files and of the
-largest `size`. The target `contract` prints it. A change of a target,
-of a file name or of the largest `size` raises the number in the same
-commit. The adapter keeps a copy and stops before the export when the
+version of the manifest columns, of the targets, of the names and
+columns of the output files and of the largest `size`. The target
+`contract` prints it. A change of one of them raises the number in the
+same commit. The adapter keeps a copy and stops before the export when the
 numbers differ. It also caps the picks of the year at the largest
 `size`.
 
@@ -157,7 +157,7 @@ embedder, `features_version`, `model_sha256`, the weights path and the
 preview mount. A new image therefore brings new weights and their hash
 together. The year of a collection comes only from the unit instance.
 
-Each run first checks that `years` is a list of unique 4-digit years.
+Each run first checks that `years` is a list of 1 to 100 unique 4-digit years.
 A `collection`, `evaluate` or `feed` run then checks `scopes.yaml` (3.4).
 A `collection` or `evaluate` run then checks the rest of the config. The
 driver exits with code 2 and one message before any heavy work in these
@@ -304,7 +304,10 @@ is the top photo of each motive. `delete` is every other own photo of
 a burst that is no favorite. The manifest column `own` marks the files
 in the home storage of the user. The top own photo of each burst stays
 out of `delete`, also when a shared photo is better. A shared photo is
-never in `delete`. A favorite comes first in the order of its
+never in `delete`. Each photo of `delete` names the top own photo of its
+burst as its keeper (column `keeper` of `feed/photos.tsv`). The adapter
+moves a photo to the trash only while its keeper exists, so no burst
+loses its last own photo. A favorite comes first in the order of its
 motive or burst, then the score, then the fileid. So a top photo is the
 same in `best` and in its burst, and `best` and `delete` never share a
 photo.
@@ -326,7 +329,7 @@ part. So the id stays when photos come or go. The key of a trip is its
 start date, so the id stays while the first day of the trip keeps its
 photos. The files replace the old ones whole. The run makes
 each year in turn and loads only that year and the training years. A
-year with a photo without an index row makes no results. The run prints
+year with a photo that has a preview but no index row makes no results. The run prints
 the year and goes on, so a long first index can take several nights.
 
 ## 4. ML design

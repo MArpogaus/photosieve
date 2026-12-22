@@ -33,7 +33,7 @@ ncu podman run --rm --network=none --cap-drop=all --read-only \
 
 | Key | Meaning |
 |---|---|
-| `years` | The years that `index` embeds and that a collection or the backtest may use: the book years and the years to select. A list of unique 4-digit years, else every target exits 2. `feed` and `index --all-years` take each year of the manifest. The first `index` run embeds every photo of these years, 40 to 80 min per year on the host. A later run embeds only new or changed photos. |
+| `years` | The years that `index` embeds and that a collection or the backtest may use: the book years and the years to select. A list of 1 to 100 unique 4-digit years, else every target exits 2. `feed` and `index --all-years` take each year of the manifest. The first `index` run embeds every photo of these years, 40 to 80 min per year on the host. A later run embeds only new or changed photos. |
 | `books.book_years` | Years with complete favorites. A favorite is a photo that you like. These favorites are the labels. |
 | `assisted.assisted_years` | Book years whose favorites came partly from these suggestions. They are no test years. A yearly run trains on them. In the backtest, they train only test years after them. |
 | `variants` | Variants that the backtest compares. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
@@ -166,14 +166,16 @@ with one entry per result:
 | `place` | Place name, for trips and places only. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
-`rank`, `fileid` and `score`. It has the header also without a row.
+`rank`, `fileid`, `score` and `keeper`. `keeper` is the top own photo
+of the burst for a row of `delete`, else 0. It has the header also
+without a row.
 `test/golden/feed_columns.txt` and `test/golden/feed_keys.txt` hold the
 columns and the keys. `params/feed.yaml` of the image sets the burst
 rule and the motives of the feed. Its values and the template scopes
 are starting values.
 
-The feed covers each year of the manifest. A year with a photo without
-an index row makes no results yet: the run prints the year and goes on.
+The feed covers each year of the manifest. A year with a photo that has
+a preview but no index row makes no results yet: the run prints the year and goes on.
 For several users, give each user an own state directory. All states
 can share one index: mount one directory for it and point
 `PHOTOSIEVE_INDEX_DIR` to it. Run `index --all-years` once on one

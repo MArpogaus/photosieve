@@ -18,10 +18,11 @@ up to the size. A part with more favorites than the size picks among its
 favorites only. The spread ``days`` gives each day an equal share of the
 size. ``best`` holds the top photo of each motive. ``delete`` holds the
 own photos of each burst except its top own photo, worst first, without
-favorites. A photo that another user shares is never a delete candidate
-and never keeps an own photo out of the view. A burst is the part of a
-moment inside one motive. A favorite is the top photo of its motive or
-burst; else the highest score is.
+favorites. Each of them names that top own photo as its keeper. A photo
+that another user shares is never a delete candidate and never keeps an
+own photo out of the view. A burst is the part of a moment inside one
+motive. A favorite is the top photo of its motive or burst; else the
+highest score is.
 
 All years of a user get the same kind of score: the taste score when the
 driver has a model, else the quality score.
@@ -49,8 +50,8 @@ SPREADS = ("top", "days")
 VIEWS = ("picks", "best", "delete")
 MAX_SCOPES = 50
 MAX_NAME = 32
-PHOTO_COLUMNS = ("result", "view", "rank", "fileid", "score")
-PHOTO_TYPES = ("str", "str", "int64", "int64", "float64")
+PHOTO_COLUMNS = ("result", "view", "rank", "fileid", "score", "keeper")
+PHOTO_TYPES = ("str", "str", "int64", "int64", "float64", "int64")
 
 
 # %% Classes
@@ -430,18 +431,22 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     -------
     dict[str, np.ndarray]
         Fileids per view in the order to show: ``picks`` favorites first,
-        ``best`` best first, ``delete`` worst first.
+        ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
+        each photo of ``delete``, the top own photo of its burst.
     """
     fileid = s.target.fileid
     rows = np.flatnonzero(mask)
     best = _by_score(_top(rows, s.motive, s), s, worst_first=False)
     mine = rows[s.target.meta["own"].to_numpy(bool)[rows]]
-    rest = np.setdiff1d(mine, _top(mine, s.burst, s))
-    rest = rest[~s.target.favorite[rest]]
+    tops = _top(mine, s.burst, s)
+    rest = np.setdiff1d(mine, tops)
+    rest = _by_score(rest[~s.target.favorite[rest]], s, worst_first=True)
+    keeper = pd.Series(tops, index=s.burst[tops]).loc[s.burst[rest]]
     return {
         "picks": _picks(rows, s, scope),
         "best": fileid[best],
-        "delete": fileid[_by_score(rest, s, worst_first=True)],
+        "delete": fileid[rest],
+        "keeper": fileid[keeper.to_numpy(np.int64)],
     }
 
 
@@ -495,6 +500,7 @@ def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
                             "rank": np.arange(1, len(ids) + 1),
                             "fileid": ids,
                             "score": score_of.loc[ids].to_numpy().round(4),
+                            "keeper": found["keeper"] if name == "delete" else 0,
                         }
                     )
                 )

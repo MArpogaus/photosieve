@@ -341,6 +341,42 @@ class TestStructure:
         assert target.fileid[top] in kept
         assert len(kept) == 2
 
+    def test_each_delete_candidate_names_the_top_own_photo(self, years):
+        """The keeper of a delete candidate is the top own photo of its burst."""
+        target = years[max(years)]
+        s = _structure(target)
+        rows = np.arange(len(target.fileid))
+        scope = Scope("year", "year", 1, 30, "top")
+        found = feed.views(s, np.ones(len(rows), dtype=bool), scope)
+        assert len(found["keeper"]) == len(found["delete"]) > 0
+        row = pd.Series(rows, index=target.fileid)
+        tops = feed._top(rows, s.burst, s)
+        top_of = pd.Series(target.fileid[tops], index=s.burst[tops])
+        bursts = s.burst[row.loc[found["delete"]].to_numpy()]
+        assert (found["keeper"] == top_of.loc[bursts].to_numpy()).all()
+        assert not set(found["keeper"].tolist()) & set(found["delete"].tolist())
+
+    def test_a_second_favorite_of_a_burst_is_no_delete_candidate(self, years):
+        """Two favorites of one burst both stay out of the view delete."""
+        target = years[max(years)]
+        rows = np.arange(len(target.fileid))
+        s = _structure(target)
+        size = np.bincount(s.burst)
+        burst = next(
+            b
+            for b in np.flatnonzero(size >= 3)
+            if not target.favorite[s.burst == b].any()
+        )
+        members = rows[s.burst == burst]
+        favorite = target.favorite.copy()
+        favorite[members[:2]] = True
+        liked = replace(s, target=replace(target, favorite=favorite))
+        scope = Scope("year", "year", 1, 30, "top")
+        found = feed.views(liked, np.ones(len(rows), dtype=bool), scope)
+        delete = set(found["delete"].tolist())
+        assert not delete & set(target.fileid[members[:2]].tolist())
+        assert delete & set(target.fileid[members[2:]].tolist())
+
     def test_delete_is_worst_first(self, years):
         """The delete view starts with the lowest score."""
         target = years[max(years)]
@@ -362,6 +398,25 @@ class TestStructure:
         liked = set(target.fileid[target.favorite].tolist())
         assert set(picks[:n_liked].tolist()) == liked
 
+    @pytest.mark.parametrize("spread", ["top", "days"])
+    def test_more_favorites_than_the_size_pick_favorites_only(self, years, spread):
+        """A part with more favorites than the size picks among its favorites.
+
+        The favorites get the lowest score, and each burst is a motive, so a
+        pick by score alone would take no favorite.
+        """
+        target = years[max(years)]
+        base = _structure(target)
+        score = np.where(target.favorite, 0.0, 1.0)
+        s = replace(base, motive=base.burst, score=score)
+        n_liked = int(target.favorite.sum())
+        assert len(np.unique(s.motive[target.favorite])) == n_liked > 3
+        scope = Scope("year", "year", 1, n_liked - 2, spread)
+        picks = feed.views(s, np.ones(len(target.fileid), dtype=bool), scope)["picks"]
+        liked = set(target.fileid[target.favorite].tolist())
+        assert len(picks) == scope.size
+        assert set(picks.tolist()) <= liked
+
 
 class TestParts:
     """A scope splits a year by its grouping."""
@@ -376,6 +431,21 @@ class TestParts:
         sizes = sorted(int(m.sum()) for _, m, _ in found)
         cut = Scope("months", "month", sizes[-1], 10, "days")
         assert len(feed.parts(s, cut)) == sizes.count(sizes[-1])
+
+    def test_a_result_counts_the_favorites_of_its_part(self, years):
+        """The favorites of a month result are those of the month only."""
+        target = years[max(years)]
+        s = _structure(target)
+        results, _ = feed.year_results(s, [Scope("months", "month", 1, 10, "days")])
+        by_key = {
+            key: mask
+            for key, mask, _ in feed.parts(s, Scope("months", "month", 1, 10, "days"))
+        }
+        counts = [r["favorites"] for r in results]
+        assert counts == [
+            int((by_key[r["key"]] & target.favorite).sum()) for r in results
+        ]
+        assert sum(counts) == int(target.favorite.sum()) > max(counts)
 
     def test_trips_carry_the_start_and_the_place(self, trip_years):
         """A trip part has its start date as key and its place."""
@@ -513,10 +583,16 @@ class TestMakeFeed:
         big = Scope("big", "year", max(sizes.values()), 5, "top")
         assert _make(root, params, years, [big]) == 0
         text = (root / "feed" / "photos.tsv").read_text()
-        assert text.startswith("result\tview\trank\tfileid\tscore\n")
+        assert text.startswith("\t".join(feed.PHOTO_COLUMNS) + "\n")
         photos = pd.read_csv(root / "feed" / "photos.tsv", sep="\t")
-        assert photos["fileid"].dtype == np.int64
-        assert not re.search(r"\t\d+\.0\t", text)
+        assert (photos[["fileid", "keeper"]].dtypes == np.int64).all()
+        rows = [line.split("\t") for line in text.splitlines()[1:]]
+        assert all(r[3].isdigit() and r[5].isdigit() for r in rows)
+        delete = photos["view"] == "delete"
+        assert delete.any()
+        assert (photos.loc[delete, "keeper"] != photos.loc[delete, "fileid"]).all()
+        assert (photos.loc[delete, "keeper"] > 0).all()
+        assert (photos.loc[~delete, "keeper"] == 0).all()
 
     def test_no_result_writes_the_header(self, home):
         """A feed without results still has the columns of photos.tsv."""

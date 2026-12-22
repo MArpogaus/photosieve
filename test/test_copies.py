@@ -118,7 +118,8 @@ def test_equal_keepers_go_by_the_smallest_fileid():
 def test_the_largest_of_two_larger_photos_is_the_keeper():
     """The two larger photos are not alike, so none of them is a copy."""
     angle = np.degrees(np.arccos(0.985))
-    assert _found([BIG, MIDDLE, SMALL], [0, 2 * angle, angle]) == [-1, -1, 0]
+    degrees = [0, 2 * angle, angle]
+    assert _found([BIG, MIDDLE, SMALL], degrees, [9, 5, 1]) == [-1, -1, 0]
 
 
 def test_two_pictures_stay_apart():

@@ -33,11 +33,10 @@ from photosieve.features import make_embedder
 from photosieve.feed import (
     NAME,
     Scope,
-    User,
     is_open,
     photo_table,
     quality_score,
-    read_user,
+    read_scopes,
     read_years,
     structure,
     year_results,
@@ -48,7 +47,6 @@ from photosieve.trips import TripRule, with_overrides, year_rule
 
 # %% Globals
 CONTRACT = 7
-TASTE_KEYS = ("min_favorites", "recheck_days")
 MAX_MISSING = 0.05
 
 
@@ -88,44 +86,13 @@ def _check_years(params: dict) -> None:
         raise ValueError("years must not be empty")
 
 
-def _check_number(
-    value: object, name: str, key: str, ok: Callable[[float], bool], what: str
-) -> None:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not ok(value):
-        raise ValueError(f"{key} of {name} must be {what}")
-
-
-def _check_copies(feed: dict) -> None:
-    block = feed.get("copies")
-    _check_number(
-        block.get("cos") if isinstance(block, dict) else None,
-        "feed",
-        "copies.cos",
-        lambda v: 0 < v <= 1,
-        "a number in (0, 1]",
-    )
-
-
-def _check_taste(feed: dict) -> None:
-    block = feed.get("taste")
-    for key in TASTE_KEYS:
-        _check_number(
-            block.get(key) if isinstance(block, dict) else None,
-            "feed",
-            f"taste.{key}",
-            lambda v: isinstance(v, int) and v > 0,
-            "a positive integer",
-        )
-
-
-def _user(state: Path, src: Path) -> User:
+def _scopes(state: Path, src: Path) -> list[Scope]:
     path = state / "scopes.yaml"
-    template = yaml.safe_load((src / "scopes.yaml").read_text())
-    if not path.is_file():
-        return read_user(None, template)
     try:
-        content = yaml.safe_load(path.read_text())
-        return read_user({} if content is None else content, template)
+        content = yaml.safe_load(path.read_text()) if path.is_file() else None
+        if content in (None, {}):
+            content = yaml.safe_load((src / "scopes.yaml").read_text())
+        return read_scopes(content)
     except (yaml.YAMLError, ValueError) as err:
         raise ValueError(f"scopes.yaml: {err}") from err
 
@@ -360,7 +327,7 @@ def taste(
     if any(years[y].missing > MAX_MISSING * years[y].photos for y in books):
         print("feed: the taste check is due and waits for the index")
         return stored
-    loaded = {y: index.load_year(state, y, model, partial=True) for y in books}
+    loaded = {y: index.load_year(state, y, model) for y in books}
     verdict = {"date": today.isoformat(), "model": asdict(model), "book_years": books}
     try:
         rules = {y: years[y].rule for y in books}
@@ -391,7 +358,7 @@ def _ranker(
 ) -> Ranker | None:
     if not names:
         return None
-    train = [index.load_year(state, n, model, partial=True) for n in names]
+    train = [index.load_year(state, n, model) for n in names]
     try:
         return fit(train, config)
     except ValueError:
@@ -453,7 +420,7 @@ def make_feed(
     results: list[dict] = []
     tables: list[pd.DataFrame] = []
     for year, held in years.items():
-        target = index.load_year(state, year, model, partial=True)
+        target = index.load_year(state, year, model)
         if ranker is None:
             score = quality_score(target.meta)
         else:
@@ -524,8 +491,6 @@ def _feed(
             params,
         )
         feed = yaml.safe_load((src / "params" / "feed.yaml").read_text())
-        _check_copies(feed)
-        _check_taste(feed)
     except ValueError as err:
         return _fail(err)
     rule = TripRule.from_config(config)
@@ -577,11 +542,11 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
             params = {**params, "years": _all_years(manifest), "window": {}}
         return index_photos(manifest, params, features, state, args.deadline)
     try:
-        user = _user(state, src)
+        scopes = _scopes(state, src)
     except ValueError as err:
         return _fail(err)
     params = _with_user(params, state)
-    return _feed(manifest, params, src, state, model, user.scopes, args.check)
+    return _feed(manifest, params, src, state, model, scopes, args.check)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -49,6 +49,10 @@ class TestDistance:
         """A point is 0 km from itself."""
         assert trips.distance_km(*HOME, *HOME) == 0
 
+    def test_the_180th_meridian_is_no_gap(self):
+        """Two positions on both sides of the meridian are close."""
+        assert trips.distance_km(-16.0, 179.95, -16.0, -179.95) < 11
+
 
 class TestConfig:
     """The trip rule from a variant config and params.yaml."""
@@ -182,14 +186,13 @@ class TestDetect:
     """Trip detection."""
 
     def test_recovers_planted_trips(self, planted):
-        """Start, days and place of every planted trip, nothing else."""
+        """Start, end and place of every planted trip, nothing else."""
         meta, truth = planted
         rule = trips.year_rule(meta, 2023, trips.TripRule())
         found = trips.detect(meta, rule)
-        got = list(zip(found["start"], found["days"], found["place"], strict=True))
-        want = [(t["start"], t["days"], t["place"]) for t in truth["trips"]]
-        assert got == want
-        assert (found["km"] >= 190).all()
+        days = pd.to_datetime(found["end"]) - pd.to_datetime(found["start"])
+        got = list(zip(found["start"], days.dt.days + 1, found["place"], strict=True))
+        assert got == [(t["start"], t["days"], t["place"]) for t in truth["trips"]]
 
     def test_gap_without_gps_joins(self):
         """A day without GPS photos between away days stays in the trip."""
@@ -203,10 +206,9 @@ class TestDetect:
             ]
         )
         found = trips.detect(meta, trips.TripRule(home=HOME))
-        assert found[["start", "end", "days", "photos"]].values.tolist() == [
-            ["2024-03-01", "2024-03-03", 3, 11]
+        assert found.to_dict("records") == [
+            {"start": "2024-03-01", "end": "2024-03-03", "place": "Porto"}
         ]
-        assert found.loc[0, "place"] == "Porto"
 
     def test_long_gap_splits(self):
         """More than max_gap_days without photos ends the trip."""
@@ -246,13 +248,6 @@ class TestDetect:
             ]
         )
         assert trips.detect(meta, trips.TripRule(home=HOME)).empty
-
-    def test_km_is_the_median_distance(self):
-        """The trip distance ignores one far photo and the 180th meridian."""
-        east, west = (-16.0, 179.95), (-16.0, -179.95)
-        meta = _meta([("2024-03-01", east, 2), ("2024-03-02", west, 2)])
-        found = trips.detect(meta, trips.TripRule(home=(-17.7, 178.0), away_km=10))
-        assert 180 < found.loc[0, "km"] < 300
 
     def test_place_tie_goes_to_the_first_name(self):
         """Two places with the same count: the first in sort order wins."""

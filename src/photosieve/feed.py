@@ -58,7 +58,6 @@ from photosieve.trips import TripRule, day_of, detect, events, trip_of
 
 # %% Globals
 FIELDS = ("name", "by", "min_photos", "size", "spread")
-USER_KEYS = ("scopes",)
 MAX_YEARS = 100
 BYS = ("year", "trip", "month", "place")
 SPREADS = ("top", "days")
@@ -104,19 +103,6 @@ class Scope:
     min_photos: int
     size: int
     spread: str
-
-
-@dataclass(frozen=True)
-class User:
-    """The content of ``scopes.yaml``, with the template for missing scopes.
-
-    Attributes
-    ----------
-    scopes : list[Scope]
-        The scopes of the user, else those of the template.
-    """
-
-    scopes: list[Scope]
 
 
 @dataclass(frozen=True)
@@ -376,39 +362,6 @@ def read_scopes(content: object) -> list[Scope]:
     found = [_entry(entry) for entry in block]
     check_unique([scope.name for scope in found], "scope")
     return found
-
-
-def read_user(content: object, template: object) -> User:
-    """Check the content of ``scopes.yaml`` of a user.
-
-    Parameters
-    ----------
-    content : object
-        The parsed YAML, or ``None`` when the state has no ``scopes.yaml``.
-    template : object
-        The parsed template of the image, used when ``scopes`` is missing.
-
-    Returns
-    -------
-    User
-        The scopes of the user.
-
-    Raises
-    ------
-    ValueError
-        If the content is no mapping, holds another key, or its scopes
-        break the rules of :func:`read_scopes`.
-    """
-    if content is None:
-        return User(read_scopes(template))
-    if not isinstance(content, dict) or not set(content) <= set(USER_KEYS):
-        raise ValueError(
-            "scopes.yaml must be a mapping with no other keys than "
-            + ", ".join(USER_KEYS)
-        )
-    return User(
-        read_scopes({"scopes": content["scopes"]} if "scopes" in content else template)
-    )
 
 
 def photo_table(tables: list[pd.DataFrame]) -> pd.DataFrame:

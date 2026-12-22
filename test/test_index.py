@@ -195,18 +195,6 @@ def _split(state, manifest, year, window=None):
 class TestLoadYear:
     """Year targets read the split files and the index."""
 
-    def test_photo_without_row_fails(self, lib):
-        """A photo with a preview but no row stops the load and is counted."""
-        files, root, manifest, state = lib
-        year = int(
-            manifest.loc[manifest["fileid"] == files["fileid"][0], "year"].iloc[0]
-        )
-        _split(state, manifest, year)
-        _update(state, files.iloc[1:], root)
-        assert index.unindexed(state, year, MODEL) == 1
-        with pytest.raises(ValueError, match=f"1 photos of {year} have no index row"):
-            index.load_year(state, year, MODEL)
-
     def test_feed_favorites_load_with_their_rows(self, lib):
         """Each row carries its feed favorite flag; the meta has no labels."""
         files, root, manifest, state = lib
@@ -233,7 +221,8 @@ class TestLoadYear:
         year = int(manifest.loc[manifest["fileid"] == fileid, "year"].iloc[0])
         _split(state, manifest, year)
         _update(state, files.iloc[1:], root)
-        loaded = index.load_year(state, year, MODEL, partial=True)
+        assert index.unindexed(state, year, MODEL) == 1
+        loaded = index.load_year(state, year, MODEL)
         assert fileid in loaded.missing
         assert fileid not in loaded.fileid
         assert len(loaded.fileid) > 0

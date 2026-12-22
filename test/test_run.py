@@ -156,7 +156,7 @@ class TestTaste:
 
         monkeypatch.setattr(run, "taste_check", check)
         monkeypatch.setattr(run, "report", lambda name, result: f"report {name}")
-        monkeypatch.setattr(index, "load_year", lambda state, y, model, partial: y)
+        monkeypatch.setattr(index, "load_year", lambda state, y, model: y)
         return calls
 
     def test_a_check_without_a_file_writes_both_files(self, tmp_path, checks, capsys):
@@ -273,7 +273,7 @@ class TestTaste:
 
     def test_too_few_book_years_give_a_reason(self, tmp_path, monkeypatch):
         """Fewer than 3 book years fail the check with the reason in both files."""
-        monkeypatch.setattr(index, "load_year", lambda state, y, model, partial: y)
+        monkeypatch.setattr(index, "load_year", lambda state, y, model: y)
         verdict = _taste(tmp_path, True, BOOKS[1:])
         reason = "need at least 3 book years, have [2023, 2024]"
         assert verdict["reason"] == reason

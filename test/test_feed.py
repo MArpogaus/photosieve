@@ -16,7 +16,7 @@ import yaml
 from conftest import MODEL, REPO, variant
 
 from photosieve import data, feed, index, run
-from photosieve.feed import Scope, User, read_scopes, read_user
+from photosieve.feed import Scope, read_scopes
 from photosieve.trips import TripRule, year_rule
 
 YEAR = {"name": "year", "by": "year", "min_photos": 1, "size": 30, "spread": "top"}
@@ -155,6 +155,7 @@ class TestReadScopes:
             (None, "scopes.yaml must hold exactly the key scopes"),
             ([YEAR], "scopes.yaml must hold exactly the key scopes"),
             ({"scopes": [YEAR], "x": 1}, "scopes.yaml must hold exactly the key"),
+            ({"book_years": [2024]}, "scopes.yaml must hold exactly the key scopes"),
             ({"scopes": []}, "scopes must be a list of 1 to 50 entries"),
             ({"scopes": YEAR}, "scopes must be a list of 1 to 50 entries"),
             ({"scopes": [YEAR] * 51}, "scopes must be a list of 1 to 50 entries"),
@@ -165,41 +166,6 @@ class TestReadScopes:
         """The file holds one list of 1 to 50 entries with unique names."""
         with pytest.raises(ValueError, match=message):
             read_scopes(content)
-
-
-class TestReadUser:
-    """The file of a user may leave out each key."""
-
-    def test_no_file_gives_the_template(self):
-        """Without a file the user has the template scopes."""
-        assert read_user(None, TEMPLATE) == User(read_scopes(TEMPLATE))
-
-    def test_no_key_gives_the_template(self):
-        """A file without scopes gives the template scopes."""
-        assert read_user({}, TEMPLATE) == User(read_scopes(TEMPLATE))
-
-    def test_own_scopes(self):
-        """Own scopes replace the template."""
-        content = {"scopes": [YEAR]}
-        assert read_user(content, TEMPLATE) == User(
-            [Scope("year", "year", 1, 30, "top")]
-        )
-
-    @pytest.mark.parametrize(
-        ("content", "message"),
-        [
-            ([YEAR], "scopes.yaml must be a mapping with no other keys than scopes$"),
-            ({"scopez": [YEAR]}, "must be a mapping with no other keys than"),
-            ({"scopes": []}, "scopes must be a list of 1 to 50 entries"),
-            ({"book_years": [2024]}, "must be a mapping with no other keys than"),
-            ({"assisted_years": []}, "must be a mapping with no other keys than"),
-            ({"scopes": [YEAR], "book_years": []}, "no other keys than scopes$"),
-        ],
-    )
-    def test_bad_file_fails(self, content, message):
-        """Unknown keys and bad scopes fail; the year lists are unknown keys."""
-        with pytest.raises(ValueError, match=message):
-            read_user(content, TEMPLATE)
 
 
 GOLDEN = json.loads((REPO / "test" / "golden" / "scopes.json").read_text())
@@ -213,13 +179,14 @@ class TestSharedRules:
         assert GOLDEN[0]["content"] == TEMPLATE
 
     @pytest.mark.parametrize("case", GOLDEN, ids=lambda case: case["case"])
-    def test_case(self, case):
+    def test_case(self, tmp_path, case):
         """A case marked ok passes; each other case fails."""
+        (tmp_path / "scopes.yaml").write_text(json.dumps(case["content"]))
         if case["ok"]:
-            read_user(case["content"], TEMPLATE)
+            assert run._scopes(tmp_path, REPO)
         else:
-            with pytest.raises(ValueError, match=r"."):
-                read_user(case["content"], TEMPLATE)
+            with pytest.raises(ValueError, match=r"^scopes\.yaml: "):
+                run._scopes(tmp_path, REPO)
 
 
 HOST = {
@@ -235,14 +202,18 @@ class TestUserParams:
 
     def test_missing_file_gives_the_template(self, tmp_path):
         """Without scopes.yaml the user has the template scopes."""
-        user = run._user(tmp_path, REPO)
-        assert user == User(read_scopes(TEMPLATE))
+        assert run._scopes(tmp_path, REPO) == read_scopes(TEMPLATE)
 
-    def test_empty_file_gives_the_template(self, tmp_path):
-        """An empty scopes.yaml gives the template scopes."""
-        (tmp_path / "scopes.yaml").write_text("")
-        user = run._user(tmp_path, REPO)
-        assert user == User(read_scopes(TEMPLATE))
+    @pytest.mark.parametrize("text", ["", "{}"])
+    def test_empty_file_gives_the_template(self, tmp_path, text):
+        """A scopes.yaml without a key gives the template scopes."""
+        (tmp_path / "scopes.yaml").write_text(text)
+        assert run._scopes(tmp_path, REPO) == read_scopes(TEMPLATE)
+
+    def test_own_scopes_replace_the_template(self, tmp_path):
+        """The user gets the scopes of the own file only."""
+        (tmp_path / "scopes.yaml").write_text(json.dumps(_content(YEAR)))
+        assert run._scopes(tmp_path, REPO) == [Scope("year", "year", 1, 30, "top")]
 
     @pytest.mark.parametrize(
         ("text", "message"),
@@ -255,7 +226,7 @@ class TestUserParams:
         """A broken file names scopes.yaml in the error."""
         (tmp_path / "scopes.yaml").write_text(text)
         with pytest.raises(ValueError, match=message):
-            run._user(tmp_path, REPO)
+            run._scopes(tmp_path, REPO)
 
     def test_the_file_drops_the_window_and_the_trips(self, tmp_path):
         """With scopes.yaml the window and the trips of params.yaml do not apply."""
@@ -282,92 +253,6 @@ class TestUserParams:
         monkeypatch.setattr(run, "_feed", lambda *args: args[1])
         args = SimpleNamespace(target="feed", check=False)
         assert run.run(args, REPO, root) == {**params, "window": {}}
-
-    def test_old_year_blocks_still_run(self, home, library, monkeypatch):
-        """A params.yaml with the blocks books and assisted still makes the feed."""
-        root, params, years = home
-        old = {
-            **params,
-            "books": {"book_years": [years[0]]},
-            "assisted": {"assisted_years": []},
-        }
-        (root / "params.yaml").write_text(yaml.safe_dump(old))
-        (root / "export").mkdir()
-        shutil.copy(library[0] / "manifest.tsv", root / "export" / "manifest.tsv")
-        monkeypatch.setattr(run, "_feed", lambda *args: args[1])
-        args = SimpleNamespace(target="feed", check=False)
-        assert run.run(args, REPO, root) == old
-        monkeypatch.undo()
-        assert run.run(args, REPO, root) == 0
-        assert (root / "feed" / "results.json").is_file()
-
-
-class TestFeedParams:
-    """The driver checks params/feed.yaml before any work."""
-
-    @pytest.mark.parametrize("cos", [0, 1.5, -0.2, "x", None, True, [0.9]])
-    def test_bad_cos_stops_the_feed(self, library, tmp_path, capsys, cos):
-        """A copies.cos that is no number in (0, 1] exits 2 before any split."""
-        src, root = tmp_path / "src", tmp_path / "state"
-        shutil.copytree(REPO / "params", src / "params")
-        feed_yaml = {**FEED, "copies": {"cos": cos}}
-        (src / "params" / "feed.yaml").write_text(yaml.safe_dump(feed_yaml))
-        root.mkdir()
-        manifest = data.read_manifest(library[0] / "manifest.tsv")
-        params = {"variant": "moment", "window": {}}
-        assert run._feed(manifest, params, src, root, MODEL, _scopes(), False) == 2
-        assert "copies.cos of feed must be a number in (0, 1]" in (
-            capsys.readouterr().err
-        )
-        assert not (root / "split").exists()
-
-    @pytest.mark.parametrize(
-        "content",
-        [{}, {"copies": None}, {"copies": {}}, {"copies": 0.98}, {"copies": [1]}],
-    )
-    def test_missing_cos_fails_the_check(self, content):
-        """copies.cos has no default in the code: params/feed.yaml must set it."""
-        with pytest.raises(ValueError, match=r"copies\.cos of feed must be a number"):
-            run._check_copies(content)
-
-    @pytest.mark.parametrize("cos", [1, 1.0, 0.01, 0.98])
-    def test_good_cos_passes_the_check(self, cos):
-        """The check accepts every number above 0 up to and including 1."""
-        run._check_copies({"copies": {"cos": cos}})
-
-    @pytest.mark.parametrize("key", ["min_favorites", "recheck_days"])
-    @pytest.mark.parametrize("value", [0, -1, 2.0, 7.5, "7", None, True, [7]])
-    def test_bad_taste_value_stops_the_feed(
-        self, library, tmp_path, capsys, key, value
-    ):
-        """A taste value that is no positive integer exits 2 before any split."""
-        src, root = tmp_path / "src", tmp_path / "state"
-        shutil.copytree(REPO / "params", src / "params")
-        feed_yaml = {**FEED, "taste": {**FEED["taste"], key: value}}
-        (src / "params" / "feed.yaml").write_text(yaml.safe_dump(feed_yaml))
-        root.mkdir()
-        manifest = data.read_manifest(library[0] / "manifest.tsv")
-        params = {"variant": "moment", "window": {}}
-        assert run._feed(manifest, params, src, root, MODEL, _scopes(), False) == 2
-        assert f"taste.{key} of feed must be a positive integer" in (
-            capsys.readouterr().err
-        )
-        assert not (root / "split").exists()
-
-    @pytest.mark.parametrize(
-        "content",
-        [{}, {"taste": None}, {"taste": 50}, {"taste": {"min_favorites": 50}},
-         {"taste": {"recheck_days": 7}}],
-    )  # fmt: skip
-    def test_missing_taste_value_fails_the_check(self, content):
-        """Both taste values have no default in the code."""
-        with pytest.raises(ValueError, match=r"^taste\.\w+ of feed must be a positive"):
-            run._check_taste(content)
-
-    @pytest.mark.parametrize("value", [1, 7, 50, 10**6])
-    def test_good_taste_values_pass_the_check(self, value):
-        """The check accepts every integer from 1 on."""
-        run._check_taste({"taste": {"min_favorites": value, "recheck_days": value}})
 
 
 class TestQualityScore:

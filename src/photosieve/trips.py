@@ -15,7 +15,7 @@ import pandas as pd
 
 # %% Globals
 EARTH_KM = 6371.0088
-TRIP_COLUMNS = ("start", "end", "days", "photos", "place", "km")
+TRIP_COLUMNS = ("start", "end", "place")
 
 
 @dataclass(frozen=True)
@@ -98,22 +98,14 @@ def _away_runs(known: pd.Series, rule: TripRule) -> list[list[pd.Timestamp]]:
 
 
 def _trip_row(
-    meta: pd.DataFrame,
-    date: pd.Series,
-    dist: np.ndarray,
-    run: list[pd.Timestamp],
-    away_km: float,
-) -> dict:
+    meta: pd.DataFrame, date: pd.Series, run: list[pd.Timestamp]
+) -> dict[str, str]:
     start, end = run[0], run[-1]
     inside = ((date >= start) & (date <= end)).to_numpy()
-    away = inside & (dist > away_km)
     return {
         "start": start.date().isoformat(),
         "end": end.date().isoformat(),
-        "days": (end - start).days + 1,
-        "photos": int(inside.sum()),
         "place": _mode(meta["place"][inside]),
-        "km": round(float(np.median(dist[away]))),
     }
 
 
@@ -248,8 +240,7 @@ def detect(meta: pd.DataFrame, rule: TripRule) -> pd.DataFrame:
     -------
     pd.DataFrame
         One row per trip in time order with ``TRIP_COLUMNS``: first and
-        last local date, calendar days, photos (GPS or not), the most
-        frequent place and the median distance of its away photos in km.
+        last local date and the most frequent place.
     """
     empty = pd.DataFrame({c: [] for c in TRIP_COLUMNS})
     if rule.home is None or meta.empty:
@@ -260,7 +251,7 @@ def detect(meta: pd.DataFrame, rule: TripRule) -> pd.DataFrame:
     known = pd.Series(dist, index=date.to_numpy()).dropna()
     known = known.groupby(level=0).median().sort_index()
     rows = [
-        _trip_row(meta, date, dist, run, rule.away_km)
+        _trip_row(meta, date, run)
         for run in _away_runs(known, rule)
         if (run[-1] - run[0]).days + 1 >= rule.min_days
     ]

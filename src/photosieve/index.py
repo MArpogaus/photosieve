@@ -114,10 +114,6 @@ def _width(con: sqlite3.Connection, model: Model) -> int:
     return 0 if row is None else row[0] // 4
 
 
-def _absent(files: pd.DataFrame, have: np.ndarray) -> int:
-    return int(((have == ABSENT) & (files["preview"] != "")).to_numpy().sum())
-
-
 # %% Public functions
 def connect(state: Path, write: bool = False) -> sqlite3.Connection:
     """Open the index of a state directory.
@@ -305,10 +301,11 @@ def unindexed(state: Path, year: int, model: Model) -> int:
     """
     files = read_list(state / "split" / f"{year}.list.tsv")
     with closing(connect(state)) as con:
-        return _absent(files, status(con, files, model))
+        have = status(con, files, model)
+    return int(((have == ABSENT) & (files["preview"] != "")).to_numpy().sum())
 
 
-def load_year(state: Path, year: int, model: Model, partial: bool = False) -> YearData:
+def load_year(state: Path, year: int, model: Model) -> YearData:
     """Join the split files of one year with its index rows.
 
     Parameters
@@ -319,29 +316,19 @@ def load_year(state: Path, year: int, model: Model, partial: bool = False) -> Ye
         Calendar year.
     model : Model
         The current version of the features.
-    partial : bool
-        When true, a photo with a preview but no current row joins
-        ``missing`` instead of stopping the load.
 
     Returns
     -------
     YearData
         The photos that have features. ``missing`` holds the photos without a
-        preview and those whose preview the index could not read. A year
-        without features keeps the embedding width of the index.
-
-    Raises
-    ------
-    ValueError
-        If a photo with a preview has no current row and ``partial`` is false.
+        preview, without a current row, and those whose preview the index
+        could not read. A year without features keeps the embedding width of
+        the index.
     """
     split = state / "split"
     files = read_list(split / f"{year}.list.tsv")
     with closing(connect(state)) as con:
         have = status(con, files, model)
-        absent = _absent(files, have)
-        if absent and not partial:
-            raise ValueError(f"{absent} photos of {year} have no index row")
         table, emb = _features(con, files.loc[have == READY, "fileid"])
         if not len(emb):
             emb = np.zeros((0, _width(con, model)), np.float32)

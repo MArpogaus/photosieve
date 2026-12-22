@@ -376,6 +376,4 @@ def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
     (run.state / "scopes.yaml").write_text("book_years: [2024]")
     proc = run("feed", check=False)
     assert proc.returncode == 2
-    assert "scopes.yaml must be a mapping with no other keys than scopes" in (
-        proc.stderr
-    )
+    assert "scopes.yaml must hold exactly the key scopes" in proc.stderr

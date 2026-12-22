@@ -475,8 +475,7 @@ of the scopes or the delete of photos.
   GPS photos inside the run join it while the gap between away days is
   at most `max_gap_days` (1). A home day ends the run. A trip lasts at
   least `min_days` (2). All photos of its local dates belong to it,
-  GPS or not. Its place is the most frequent `place` of its photos; its
-  distance is the median distance of its away photos from home.
+  GPS or not. Its place is the most frequent `place` of its photos.
 - Limits: a trip over New Year splits at the year boundary. The first
   year of a library has no year before, so a holiday at its start can be
   the home for some days. A move

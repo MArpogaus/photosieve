@@ -38,8 +38,7 @@ ncu podman run --rm --network=none --cap-drop=all --read-only \
 | `trips` | Optional. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home` (`[lat, lon]`; empty estimates it per year). |
 
 The variant file in the image (`params/<variant>.yaml`) holds the
-settings of the variant. Change it only in a new image. The engine
-ignores the blocks `books` and `assisted` of an old `params.yaml`.
+settings of the variant. Change it only in a new image.
 
 A favorite is a photo that you like. The favorites are the labels. A
 book year is a year with at least `taste.min_favorites` favorites (50,
@@ -59,8 +58,7 @@ The target `feed` makes the results of the scopes of one user. It reads
 |---|---|
 | `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 4 scopes of the template `/opt/photosieve/scopes.yaml`. |
 
-Any other key stops the run with exit 2, also `book_years` and
-`assisted_years`. With the file, the `window` and the `trips` block of
+Any other key stops the run with exit 2. With the file, the `window` and the `trips` block of
 `params.yaml` do not apply. Each scope has exactly these keys:
 
 | Key | Meaning |
@@ -125,9 +123,8 @@ without a row.
 `test/golden/feed_columns.txt` and `test/golden/feed_keys.txt` hold the
 columns and the keys. `params/feed.yaml` of the image sets the burst
 rule and the motives of the feed. Its block `taste` sets
-`min_favorites` (50) and `recheck_days` (7). Each is a positive
-integer, else `feed` exits 2. Its values and the template scopes are
-starting values.
+`min_favorites` (50) and `recheck_days` (7). These values and the
+template scopes are starting values.
 
 The feed covers each year of the manifest. A photo that has a preview
 but no index row drops out until the index has its row. The run prints

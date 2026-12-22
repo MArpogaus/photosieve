@@ -13,8 +13,7 @@ repos:
   - id: check-shebang-scripts-are-executable
   - id: check-toml
   - id: check-yaml
-  - exclude: ^test/golden/2024\.json$
-    id: end-of-file-fixer
+  - id: end-of-file-fixer
   - id: mixed-line-ending
   - exclude: ^test/golden/manifest\.tsv$
     id: trailing-whitespace

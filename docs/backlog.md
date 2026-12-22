@@ -444,6 +444,11 @@ of `params/feed.yaml`.
   the margin drops below half of the required margin.
 - **PHP tests in CI.** The CI of rueckschau runs no test of the PHP code.
   Set up PHPUnit with a server and PostgreSQL before step 4.
+- **Small points of the app.** The journal file grows without a limit and
+  has no reader. The two feed files change in two moves, not in one step.
+  After a database error, the list of favorites is empty instead of
+  unreadable. The settings do not say that the files of group folders and
+  external storages stay out.
 - **Junk in the trash review.** Screenshots, receipts and pocket shots
   as delete candidates. It needs the SigLIP 2 text tower or labels of
   the user.

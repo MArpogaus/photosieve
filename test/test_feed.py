@@ -300,7 +300,9 @@ class TestStructure:
         delete = set(found["delete"].tolist())
         assert not delete & set(target.fileid[target.favorite].tolist())
         assert not delete & set(found["best"].tolist())
-        tops = target.fileid[feed._top(np.arange(len(target.fileid)), s.burst, s)]
+        tops = target.fileid[
+            feed._top(np.arange(len(target.fileid)), s.burst, s, s.quality)
+        ]
         assert delete | set(tops.tolist()) | set(
             target.fileid[target.favorite].tolist()
         ) == set(target.fileid.tolist())
@@ -327,7 +329,7 @@ class TestStructure:
         size = np.bincount(s.burst)
         top = next(
             t
-            for t in feed._top(rows, s.burst, s)
+            for t in feed._top(rows, s.burst, s, s.quality)
             if size[s.burst[t]] >= 2
             and not target.favorite[s.burst == s.burst[t]].any()
         )
@@ -350,11 +352,63 @@ class TestStructure:
         found = feed.views(s, np.ones(len(rows), dtype=bool), scope)
         assert len(found["keeper"]) == len(found["delete"]) > 0
         row = pd.Series(rows, index=target.fileid)
-        tops = feed._top(rows, s.burst, s)
+        tops = feed._top(rows, s.burst, s, s.quality)
         top_of = pd.Series(target.fileid[tops], index=s.burst[tops])
         bursts = s.burst[row.loc[found["delete"]].to_numpy()]
         assert (found["keeper"] == top_of.loc[bursts].to_numpy()).all()
         assert not set(found["keeper"].tolist()) & set(found["delete"].tolist())
+
+    def test_the_quality_score_picks_the_top_of_a_burst(self, years):
+        """A taste score in reverse order changes no keeper of a burst."""
+        target = years[max(years)]
+        s = _structure(target)
+        rows = np.arange(len(target.fileid))
+        scope = Scope("year", "year", 1, 30, "top")
+        everything = np.ones(len(rows), dtype=bool)
+        taste = replace(s, score=-s.quality, kind="taste")
+        found = feed.views(taste, everything, scope)
+        before = feed.views(s, everything, scope)
+        assert len(found["keeper"]) > 0
+        assert set(found["keeper"].tolist()) == set(before["keeper"].tolist())
+        assert set(found["delete"].tolist()) == set(before["delete"].tolist())
+        assert not (found["delete"] == before["delete"]).all()
+        assert not set(found["best"].tolist()) & set(found["delete"].tolist())
+
+    def test_best_never_holds_a_delete_candidate(self, years):
+        """The taste top of a motive inside a burst yields to the burst top."""
+        s = _structure(years[max(years)])
+        rows = np.arange(len(s.target.fileid))
+        burst = np.flatnonzero(np.bincount(s.burst) >= 2)[0]
+        motive = s.motive == s.motive[s.burst == burst][0]
+        target = replace(s.target, favorite=s.target.favorite & ~motive)
+        s = replace(s, target=target)
+        top = feed._top(rows[s.burst == burst], s.burst, s, s.quality)[0]
+        member = next(r for r in rows[s.burst == burst] if r != top)
+        score = s.quality.copy()
+        score[member] = score.max() + 1.0
+        taste = replace(s, score=score, kind="taste")
+        scope = Scope("year", "year", 1, 30, "top")
+        found = feed.views(taste, np.ones(len(rows), dtype=bool), scope)
+        assert target.fileid[member] in found["delete"]
+        assert target.fileid[member] not in found["best"]
+        assert not set(found["best"].tolist()) & set(found["delete"].tolist())
+
+    def test_a_photo_with_more_pixels_than_its_keeper_stays(self, years):
+        """A candidate never has more pixels than its keeper; equal is fine."""
+        target = years[max(years)]
+        s = _structure(target)
+        scope = Scope("year", "year", 1, 30, "top")
+        everything = np.ones(len(target.fileid), dtype=bool)
+        found = feed.views(s, everything, scope)
+        row = pd.Series(np.arange(len(target.fileid)), index=target.fileid)
+        larger, equal = row.loc[found["delete"][:2]].to_numpy()
+        meta = target.meta.copy()
+        meta.iloc[larger, meta.columns.get_loc("w")] += 1
+        bigger = replace(s, target=replace(target, meta=meta))
+        after = feed.views(bigger, everything, scope)
+        assert target.fileid[larger] not in after["delete"]
+        assert target.fileid[equal] in after["delete"]
+        assert len(after["delete"]) == len(found["delete"]) - 1
 
     def test_a_second_favorite_of_a_burst_is_no_delete_candidate(self, years):
         """Two favorites of one burst both stay out of the view delete."""

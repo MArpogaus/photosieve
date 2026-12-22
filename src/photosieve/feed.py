@@ -16,13 +16,16 @@ Each result has three views of the same scores. ``picks`` holds the
 favorites of the part, then the best photo of one motive after the other,
 up to the size. A part with more favorites than the size picks among its
 favorites only. The spread ``days`` gives each day an equal share of the
-size. ``best`` holds the top photo of each motive. ``delete`` holds the
+size. ``best`` holds the top photo of each motive among the top photos of its
+bursts. ``delete`` holds the
 own photos of each burst except its top own photo, worst first, without
-favorites. Each of them names that top own photo as its keeper. A photo
-that another user shares is never a delete candidate and never keeps an
-own photo out of the view. A burst is the part of a moment inside one
-motive. A favorite is the top photo of its motive or burst; else the
-highest score is.
+favorites and without photos that have more pixels than that top photo.
+Each of them names that top own photo as its keeper. A photo that
+another user shares is never a delete candidate and never keeps an own
+photo out of the view. A burst is the part of a moment inside one
+motive. A favorite is the top photo of its motive or burst. Else the
+highest score is the top of a motive, and the highest quality score is
+the top of a burst, also when the taste score orders the rest.
 
 All years of a user get the same kind of score: the taste score when the
 driver has a model, else the quality score.
@@ -111,6 +114,8 @@ class Structure:
         Score per row, higher is better.
     kind : str
         ``taste`` or ``quality``.
+    quality : np.ndarray
+        Quality score per row; it picks the top photo of each burst.
     motive : np.ndarray
         Motive label per row.
     burst : np.ndarray
@@ -126,6 +131,7 @@ class Structure:
     target: YearData
     score: np.ndarray
     kind: str
+    quality: np.ndarray
     motive: np.ndarray
     burst: np.ndarray
     trips: pd.DataFrame
@@ -197,11 +203,11 @@ def _labels(first: np.ndarray, second: np.ndarray) -> np.ndarray:
     return pd.factorize(pairs)[0].astype(np.int64)
 
 
-def _top(rows: np.ndarray, group: np.ndarray, s: Structure) -> np.ndarray:
+def _top(
+    rows: np.ndarray, group: np.ndarray, s: Structure, score: np.ndarray
+) -> np.ndarray:
     fileid, favorite = s.target.fileid, s.target.favorite
-    order = rows[
-        np.lexsort((fileid[rows], -s.score[rows], ~favorite[rows], group[rows]))
-    ]
+    order = rows[np.lexsort((fileid[rows], -score[rows], ~favorite[rows], group[rows]))]
     first = np.r_[True, group[order][1:] != group[order][:-1]]
     return order[first[: len(order)]]
 
@@ -371,6 +377,7 @@ def structure(
         target,
         score,
         kind,
+        quality_score(meta),
         motive,
         _labels(motive, moment),
         found,
@@ -436,17 +443,21 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     """
     fileid = s.target.fileid
     rows = np.flatnonzero(mask)
-    best = _by_score(_top(rows, s.motive, s), s, worst_first=False)
-    mine = rows[s.target.meta["own"].to_numpy(bool)[rows]]
-    tops = _top(mine, s.burst, s)
+    meta = s.target.meta
+    fronts = _top(rows, s.burst, s, s.quality)
+    best = _by_score(_top(fronts, s.motive, s, s.score), s, worst_first=False)
+    mine = rows[meta["own"].to_numpy(bool)[rows]]
+    tops = _top(mine, s.burst, s, s.quality)
     rest = np.setdiff1d(mine, tops)
     rest = _by_score(rest[~s.target.favorite[rest]], s, worst_first=True)
-    keeper = pd.Series(tops, index=s.burst[tops]).loc[s.burst[rest]]
+    keeper = pd.Series(tops, index=s.burst[tops]).loc[s.burst[rest]].to_numpy()
+    pixels = meta["w"].to_numpy(np.int64) * meta["h"].to_numpy(np.int64)
+    smaller = pixels[rest] <= pixels[keeper]
     return {
         "picks": _picks(rows, s, scope),
         "best": fileid[best],
-        "delete": fileid[rest],
-        "keeper": fileid[keeper.to_numpy(np.int64)],
+        "delete": fileid[rest[smaller]],
+        "keeper": fileid[keeper[smaller].astype(np.int64)],
     }
 
 

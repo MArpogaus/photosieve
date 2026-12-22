@@ -300,17 +300,20 @@ favorites of the part. A part with more favorites than the size picks
 among its favorites only. It fills the size with one photo per motive
 (`select`) or with an equal share per day (`select_events` with
 exponent 0). `best`
-is the top photo of each motive. `delete` is every other own photo of
-a burst that is no favorite. The manifest column `own` marks the files
+is the top photo of each motive among the top photos of its bursts.
+`delete` is every other own photo of a burst that is no favorite and
+has no more pixels than the top own photo of the burst. The manifest column `own` marks the files
 in the home storage of the user. The top own photo of each burst stays
 out of `delete`, also when a shared photo is better. A shared photo is
 never in `delete`. Each photo of `delete` names the top own photo of its
 burst as its keeper (column `keeper` of `feed/photos.tsv`). The adapter
 moves a photo to the trash only while its keeper exists, so no burst
-loses its last own photo. A favorite comes first in the order of its
-motive or burst, then the score, then the fileid. So a top photo is the
-same in `best` and in its burst, and `best` and `delete` never share a
-photo.
+loses its last own photo. Inside a burst, a favorite comes first,
+then the quality score, then the fileid. This holds also when the taste
+score orders the rest, because the taste is not trained to order the
+shots of one burst. Inside a motive, a favorite comes first, then the
+score. So
+`best` and `delete` never share a photo.
 
 All years of a run get the same kind of score. When the last backtest
 of `variant` passed (`evaluate/<variant>.json`, `decision.pass`), one

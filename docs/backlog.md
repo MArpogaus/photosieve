@@ -212,7 +212,8 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
   year, trip, month or place.
 - There are 3 views. `picks` has a size and a spread, like a
   collection. `best` is the top photo of each motive. `delete` is the
-  other photos of each burst, without favorites.
+  other own photos of each burst, without favorites. The top own photo
+  of each burst stays, also when a shared photo is better.
 - Each run makes motives, also in the variant `moment`. A burst is the
   part of a moment inside one motive.
 - The score is the taste score when the last backtest of the user
@@ -225,17 +226,23 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
 
 ### 7. Users (rueckschau)
 
-Step 4 comes first, because its export takes a user.
+Done 2026-12-22, in the pull requests `cloud/feed` and
+`cloud/feed-pages` of rueckschau. It runs on the root timer and the
+bridge of today. The user agreed on 2026-12-22 that steps 3, 4 and 5
+come next and move the feed too.
 
 - The export of a user holds the own files and the files that a user
   or a group share with the user.
 - A run takes each user who turned Rückschau on. It runs the export
   per user, updates the index once on all exports, then runs the target
   `feed` per user. Each user has an own state directory.
-- The nightly timer of step 3 starts it. A run of all users takes at
-  most 1 h on the host.
+- A nightly timer starts it; step 3 makes it a user unit. A run of all
+  users takes at most 1 h on the host.
 
 ### 8. Feed pages (rueckschau)
+
+Done 2026-12-22, in the pull request `cloud/feed-pages` of rueckschau.
+The user plans a redesign of the pages (see "Later").
 
 - A page of the user lists the results as cards, newest first. A filter
   shows the results of one scope. A card opens the photos of a view.
@@ -246,13 +253,15 @@ Step 4 comes first, because its export takes a user.
 - A saved result becomes a normal album, and the run never changes it.
 - A form on the personal settings page of each user holds the scopes.
   Each row is one scope: the name, the grouping, the minimum of photos,
-  the size and the spread. Buttons add and remove a row. The app checks the rows with the rules of the engine and writes
-  `scopes.yaml`. A shared test case covers both checks. A new user
+  the size and the spread. Buttons add and remove a row. The app checks
+  the rows with the rules of the engine. The run writes `scopes.yaml`
+  from `occ rueckschau:user`. A shared test case covers both checks. A new user
   starts with the default scopes.
 - The scope `year` replaces the year page and the albums of the year
-  run. The copies review stays.
+  run. The copies review stays. This is a follow-up: the year page
+  stays until then.
 
-Then step 5. Later: topics (the text tower of SigLIP 2 in the image),
+Next: steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
 people (the faces of Recognize per user) and a hook in Memories.
 
 ## Later
@@ -291,8 +300,26 @@ people (the faces of Recognize per user) and a hook in Memories.
 - **Trips over New Year.** Trip detection runs per year, so such a trip
   splits into two trips. Detect over the neighbouring year when a
   trip touches the year edge.
-- **Prune the index.** Delete the rows of photos that left the manifest.
-  They cost disk space only.
+- **Prune the index.** Delete the rows of photos that left the manifests
+  of all users. This happens when an admin deletes a user or a user
+  turns the feed off. No page shows them, but the host keeps their features. A prune
+  keeps the photos of the year run.
+- **Trips without a home.** A trip becomes a run of days at one place
+  cluster of the GPS photos, wherever it is. Time at home then also
+  splits into such groups, by a gap without photos or by month. The
+  engine keeps collecting features only; the scopes keep the grouping.
+  This replaces the home of each user (agreed 2026-12-22).
+- **Stable trip key.** Today a trip keeps its id while its first day
+  keeps its photos. A key that survives the delete of that day keeps
+  the saved and hidden state of the trip.
+- **Feed pages redesign.** The user plans a new design of the feed
+  pages. Open points:
+  - undo of a photo hide;
+  - the error rows of the scopes form;
+  - a hint on the button "Favorite": a favorite from the feed makes a
+    book year assisted;
+  - advice after the user names the book years;
+  - sharper covers on a phone (a `srcset` with the 1024 preview).
 - **Junk in the trash review.** Screenshots, receipts and pocket shots
   as delete candidates. It needs the SigLIP 2 text tower or labels of
   the user.

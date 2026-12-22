@@ -281,7 +281,7 @@ class YearData:
     missing : np.ndarray
         Fileids of the year without a preview or features.
     missing_favorites : np.ndarray
-        The favorites among ``missing``.
+        The favorites among ``missing``, without the feed favorites.
     """
 
     year: int

@@ -338,7 +338,8 @@ def load_year(state: Path, year: int, model: Model) -> YearData:
     df = df.merge(table.assign(_row=np.arange(len(table))), on="fileid", validate="1:1")
     df = df.sort_values(["epoch", "fileid"], kind="stable").reset_index(drop=True)
     missing = np.setdiff1d(meta["fileid"].to_numpy(), df["fileid"].to_numpy())
-    favorites = labels.loc[labels["favorite"].astype(bool), "fileid"].to_numpy()
+    liked = labels["favorite"].astype(bool) & ~labels["feed_favorite"].astype(bool)
+    favorites = labels.loc[liked, "fileid"].to_numpy()
     return YearData(
         year=year,
         meta=df.drop(columns=["favorite", "feed_favorite", "_row"]),

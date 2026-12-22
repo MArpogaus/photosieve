@@ -42,6 +42,8 @@ def _column_order(metric: str) -> tuple[bool, bool]:
 
 
 def _without_feed(target: YearData) -> YearData:
+    if not target.feed_favorite.any():
+        return target
     keep = ~target.feed_favorite
     return replace(
         target,

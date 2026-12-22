@@ -214,8 +214,22 @@ class TestLoadYear:
         assert len(loaded.feed_favorite) == len(loaded.fileid)
         assert not {"favorite", "feed_favorite"} & set(loaded.meta.columns)
 
-    def test_partial_load_counts_a_photo_without_row_as_missing(self, lib):
-        """With partial, a photo without a row is missing and the rest loads."""
+    def test_missing_favorites_leave_out_the_feed_favorites(self, lib):
+        """The taste check counts only the missing favorites from outside the feed."""
+        files, root, manifest, state = lib
+        shown = manifest[manifest["preview"] != ""]
+        year = int(shown.loc[shown["favorite"], "year"].iloc[0])
+        liked = shown.loc[shown["favorite"] & (shown["year"] == year), "fileid"]
+        fed, book = liked.to_numpy()[:2]
+        _split(state, manifest.assign(feed_favorite=manifest["fileid"] == fed), year)
+        _update(state, files[~files["fileid"].isin([fed, book])], root)
+        loaded = index.load_year(state, year, MODEL)
+        assert {fed, book} <= set(loaded.missing)
+        assert book in loaded.missing_favorites
+        assert fed not in loaded.missing_favorites
+
+    def test_a_photo_without_row_is_missing(self, lib):
+        """A photo with a preview but no row is counted; the rest loads."""
         files, root, manifest, state = lib
         fileid = files["fileid"][0]
         year = int(manifest.loc[manifest["fileid"] == fileid, "year"].iloc[0])

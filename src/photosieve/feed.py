@@ -17,9 +17,11 @@ favorites of the part, then the best photo of one motive after the other,
 up to the size. A part with more favorites than the size picks among its
 favorites only. The spread ``days`` gives each day an equal share of the
 size. ``best`` holds the top photo of each motive. ``delete`` holds the
-other photos of each burst, worst first, without favorites. A burst is the
-part of a moment inside one motive. A favorite is the top photo of its
-motive or burst; else the highest score is.
+own photos of each burst except its top own photo, worst first, without
+favorites. A photo that another user shares is never a delete candidate
+and never keeps an own photo out of the view. A burst is the part of a
+moment inside one motive. A favorite is the top photo of its motive or
+burst; else the highest score is.
 
 All years of a user get the same kind of score: the taste score when the
 driver has a model, else the quality score.
@@ -413,8 +415,8 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     fileid = s.target.fileid
     rows = np.flatnonzero(mask)
     best = _by_score(_top(rows, s.motive, s), s, worst_first=False)
-    tops = _top(rows, s.burst, s)
-    rest = np.setdiff1d(rows, tops)
+    mine = rows[s.target.meta["own"].to_numpy(bool)[rows]]
+    rest = np.setdiff1d(mine, _top(mine, s.burst, s))
     rest = rest[~s.target.favorite[rest]]
     return {
         "picks": _picks(rows, s, scope),

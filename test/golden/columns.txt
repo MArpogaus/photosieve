@@ -12,3 +12,4 @@ preview
 faces
 face_max_area
 place
+own

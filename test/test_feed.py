@@ -319,6 +319,28 @@ class TestStructure:
         assert set(liked.tolist()) == set(shown.tolist())
         assert (np.diff(s.score[rows]) <= 0).all()
 
+    def test_a_shared_top_keeps_the_best_own_photo(self, years):
+        """A shared photo is no delete candidate and keeps no own photo out."""
+        target = years[max(years)]
+        s = _structure(target)
+        rows = np.arange(len(target.fileid))
+        size = np.bincount(s.burst)
+        top = next(
+            t
+            for t in feed._top(rows, s.burst, s)
+            if size[s.burst[t]] >= 2
+            and not target.favorite[s.burst == s.burst[t]].any()
+        )
+        own = np.ones(len(rows), dtype=bool)
+        own[top] = False
+        shared = replace(s, target=replace(target, meta=target.meta.assign(own=own)))
+        scope = Scope("year", "year", 1, 30, "top")
+        found = feed.views(shared, np.ones(len(rows), dtype=bool), scope)
+        burst = set(target.fileid[s.burst == s.burst[top]].tolist())
+        kept = burst - set(found["delete"].tolist())
+        assert target.fileid[top] in kept
+        assert len(kept) == 2
+
     def test_delete_is_worst_first(self, years):
         """The delete view starts with the lowest score."""
         target = years[max(years)]

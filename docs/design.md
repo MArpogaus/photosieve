@@ -300,8 +300,11 @@ favorites of the part. A part with more favorites than the size picks
 among its favorites only. It fills the size with one photo per motive
 (`select`) or with an equal share per day (`select_events` with
 exponent 0). `best`
-is the top photo of each motive. `delete` is every other photo of a
-burst that is no favorite. A favorite comes first in the order of its
+is the top photo of each motive. `delete` is every other own photo of
+a burst that is no favorite. The manifest column `own` marks the files
+in the home storage of the user. The top own photo of each burst stays
+out of `delete`, also when a shared photo is better. A shared photo is
+never in `delete`. A favorite comes first in the order of its
 motive or burst, then the score, then the fileid. So a top photo is the
 same in `best` and in its burst, and `best` and `delete` never share a
 photo.

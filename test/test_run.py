@@ -263,8 +263,8 @@ class TestContract:
         assert golden.read_text() == f"{run.CONTRACT}\n"
 
     def test_largest_size_is_part_of_the_contract(self):
-        """The adapter caps the year picks at the largest size of contract 2."""
-        assert (run.CONTRACT, models.K_MAX) == (2, 500)
+        """The adapter caps the year picks at the largest size of contract 3."""
+        assert (run.CONTRACT, models.K_MAX) == (3, 500)
 
 
 class TestIndexWindow:

@@ -6,11 +6,11 @@ from collections import Counter
 from photosieve import data, simulations
 
 V020 = {
-    "manifest.tsv": "99dcd0434cb22b5c38009a54a21be7cbbaf45fafa5badfb27b3bfbf977b86dc5",
+    "manifest.tsv": "46e1cdea9e094efd37b6cf2585b44b996177db47e86b76643a74ebaf9f1d472e",
     "truth.json": "0377a383cf7aa77d4da445db4271295f6cd50e8eea8d1ff5adc7a926eb8077b2",
 }
 TRIPS = {
-    "manifest.tsv": "9a29ad10704af5087b831ce83d14138900c1dccaebf157590c258d7b18b3756e",
+    "manifest.tsv": "f14dd60c820670c1a5da568efe88c68e614ed752a9eec385f81b80bef1eb6fe7",
     "truth.json": "ed551b266d7025d4bf407683df4830bb8cc0ee2a2fa7b9882611f6582b3cd7c8",
 }
 
@@ -27,7 +27,7 @@ class TestWarmTaste:
             assert (tmp_path / name).read_bytes() == (lib / name).read_bytes()
 
     def test_matches_v020(self, tmp_path):
-        """Without trips the output is that of v0.2.0 plus an empty place."""
+        """Without trips the output is that of v0.2.0 plus an empty place and own."""
         simulations.warm_taste(tmp_path, seed=0, years=(2023,), moments_per_year=5)
         for name, digest in V020.items():
             assert hashlib.sha256((tmp_path / name).read_bytes()).hexdigest() == digest

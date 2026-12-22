@@ -55,7 +55,7 @@ from photosieve.transparency import write_shown
 from photosieve.trips import table, with_overrides
 
 # %% Globals
-CONTRACT = 2
+CONTRACT = 3
 
 
 # %% Private helpers

@@ -33,6 +33,7 @@ MANIFEST_COLUMNS = (
     "faces",
     "face_max_area",
     "place",
+    "own",
 )
 META_COLUMNS = (
     "fileid",
@@ -45,6 +46,7 @@ META_COLUMNS = (
     "faces",
     "face_max_area",
     "place",
+    "own",
 )
 PREVIEW_RE = re.compile(r"^(?:[0-9a-f]/){7}([0-9]+)/[0-9]+-[0-9]+\.(?:jpg|png|webp)$")
 _BOOL = {"t": True, "f": False}
@@ -102,9 +104,10 @@ def read_manifest(path: Path) -> pd.DataFrame:
             f"manifest has {raw.shape[1]} columns, expected {len(MANIFEST_COLUMNS)}"
         )
     raw.columns = list(MANIFEST_COLUMNS)
-    bad_bool = ~raw["favorite"].isin(list(_BOOL))
-    if bad_bool.any():
-        raise ValueError(f"bad favorite value in {int(bad_bool.sum())} rows")
+    for flag in ("favorite", "own"):
+        bad = ~raw[flag].isin(list(_BOOL))
+        if bad.any():
+            raise ValueError(f"bad {flag} value in {int(bad.sum())} rows")
     df = pd.DataFrame(
         {
             "fileid": _number(raw["fileid"], "int64"),
@@ -121,6 +124,7 @@ def read_manifest(path: Path) -> pd.DataFrame:
             "faces": _number(raw["faces"], "int64"),
             "face_max_area": _number(raw["face_max_area"], "float64"),
             "place": raw["place"],
+            "own": raw["own"].map(_BOOL).astype(bool),
         }
     )
     if df["fileid"].duplicated().any():

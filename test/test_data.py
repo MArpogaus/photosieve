@@ -16,7 +16,7 @@ def _rel(fileid: int, name: str = "1024-768.jpg") -> str:
 
 ROW = [
     "5", "e1", "2024", "2024-05-01 12:00:00", "1714557600", "4000", "3000",
-    "", "", "f", _rel(5), "0", "0", "",
+    "", "", "f", _rel(5), "0", "0", "", "t",
 ]  # fmt: skip
 
 
@@ -29,13 +29,14 @@ class TestReadManifest:
     """Parsing and validation of the export TSV."""
 
     def test_parses_types(self, tmp_path):
-        """Fields get their types; ``t`` is a favorite."""
+        """Fields get their types; ``t`` is a favorite, ``f`` a shared photo."""
         row = list(ROW)
         row[7:10] = ["47.5", "8.25", "t"]
-        row[13] = "São Miguel"
+        row[13:15] = ["São Miguel", "f"]
         df = data.read_manifest(_write(tmp_path / "m.tsv", [row]))
         assert df.loc[0, "fileid"] == 5
         assert df.loc[0, "favorite"]
+        assert not df.loc[0, "own"]
         assert df.loc[0, "lat"] == 47.5
         assert df.loc[0, "place"] == "São Miguel"
         assert df.loc[0, "datetaken"] == pd.Timestamp("2024-05-01 12:00:00")
@@ -59,11 +60,12 @@ class TestReadManifest:
         with pytest.raises(ValueError, match="repeats"):
             data.read_manifest(_write(tmp_path / "m.tsv", [ROW, ROW]))
 
-    def test_rejects_bad_favorite(self, tmp_path):
-        """A favorite other than t or f fails."""
+    @pytest.mark.parametrize(("column", "name"), [(9, "favorite"), (14, "own")])
+    def test_rejects_bad_flag(self, tmp_path, column, name):
+        """A favorite or an own flag other than t or f fails."""
         row = list(ROW)
-        row[9] = "yes"
-        with pytest.raises(ValueError, match="favorite"):
+        row[column] = "yes"
+        with pytest.raises(ValueError, match=f"bad {name} value"):
             data.read_manifest(_write(tmp_path / "m.tsv", [row]))
 
     @pytest.mark.parametrize(

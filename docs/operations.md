@@ -136,8 +136,10 @@ has exactly these keys:
 Each result has 3 views. `picks` holds the favorites, then one photo
 per motive, up to the size. A part with more favorites than the size
 picks among its favorites only. `best` holds the top photo of each motive.
-`delete` holds the other photos of each burst, worst first, without
-favorites. A favorite is the top photo of its motive or burst.
+`delete` holds the own photos of each burst except its top own photo,
+worst first, without favorites. A shared photo (`own` is `f` in the
+manifest) is never in `delete`. A favorite is the top photo of its
+motive or burst.
 
 When the last backtest of `variant` passed, one model trains on the
 `n_years` newest book years with index rows. Each year then gets its

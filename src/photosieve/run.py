@@ -259,11 +259,12 @@ def index_photos(
     return 0
 
 
-def book_years(manifest: pd.DataFrame, minimum: int) -> list[int]:
+def book_years(manifest: pd.DataFrame, minimum: int, feed: bool = False) -> list[int]:
     """Return the book years: the years with enough favorites.
 
-    A favorite that the user made in the feed does not count. The count
-    takes each photo of the year in the manifest, with or without a preview.
+    A favorite that the user made in the feed does not count. With ``feed``
+    it counts too: these years train the model of the feed. The count takes
+    each photo of the year in the manifest, with or without a preview.
 
     Parameters
     ----------
@@ -271,13 +272,15 @@ def book_years(manifest: pd.DataFrame, minimum: int) -> list[int]:
         Output of :func:`photosieve.data.read_manifest`.
     minimum : int
         ``taste.min_favorites`` of ``params/feed.yaml``.
+    feed : bool, optional
+        Count the favorites that the user made in the feed, by default not.
 
     Returns
     -------
     list[int]
         The years with at least ``minimum`` such favorites, sorted.
     """
-    liked = manifest["favorite"] & ~manifest["feed_favorite"]
+    liked = manifest["favorite"] & (feed | ~manifest["feed_favorite"])
     counts = manifest.loc[liked, "year"].value_counts()
     return sorted(int(y) for y in counts.index[counts >= minimum])
 
@@ -397,15 +400,15 @@ def _ranker(
 
 def make_feed(
     state: Path, config: dict, feed: dict, years: dict[int, YearState],
-    books: list[int], model: index.Model, scopes: list[Scope], today: date,
+    training: list[int], model: index.Model, scopes: list[Scope], today: date,
     verdict: object,
 ) -> int:  # fmt: skip
     """Make the results of the scopes and write the files of ``feed/``.
 
     When the taste check passed, one model trains on the ``n_years``
-    newest book years and gives each year the taste score. The feed
-    favorites stay positives there. Else, or when the fit fails, each year
-    gets the quality score (see :func:`photosieve.feed.quality_score`).
+    newest years of ``training`` and gives each year the taste score. The
+    feed favorites are positives there. Else, or when the fit fails, each
+    year gets the quality score (see :func:`photosieve.feed.quality_score`).
     With the taste score, the taste also picks the top photo of each burst
     when the burst measure passed.
 
@@ -424,8 +427,9 @@ def make_feed(
         Years with photos and split, the oldest first. A photo without an
         index row drops out of its year, and each result of the year is
         ``open``.
-    books : list[int]
-        The book years among ``years``, the oldest first.
+    training : list[int]
+        The years among ``years`` with enough favorites of any kind, the
+        oldest first (see :func:`book_years` with ``feed``).
     model : index.Model
         The current version of the features.
     scopes : list[Scope]
@@ -442,7 +446,7 @@ def make_feed(
         0, or 1 when the last feed stays.
     """
     n_years = int(config["train"]["n_years"])
-    names = books[-n_years:] if _passes(verdict, "decision") else []
+    names = training[-n_years:] if _passes(verdict, "decision") else []
     ranker = _ranker(state, names, config, model)
     kind = "quality" if ranker is None else "taste"
     bursts = ranker is not None and _passes(verdict, "burst")
@@ -526,13 +530,16 @@ def _feed(
         return _fail(err)
     rule = TripRule.from_config(config)
     years = _year_states(manifest, params, state, model, rule)
-    found = book_years(manifest, feed["taste"]["min_favorites"])
-    books = [y for y in years if y in found]
+    minimum = feed["taste"]["min_favorites"]
+    books = [y for y in book_years(manifest, minimum) if y in years]
+    training = [y for y in book_years(manifest, minimum, feed=True) if y in years]
     today = datetime.now(UTC).astimezone().date()
     verdict = taste(
         state, params["variant"], config, feed, years, books, model, today, check
     )
-    return make_feed(state, config, feed, years, books, model, scopes, today, verdict)
+    return make_feed(
+        state, config, feed, years, training, model, scopes, today, verdict
+    )
 
 
 def run(args: argparse.Namespace, src: Path, state: Path) -> int:

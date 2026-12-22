@@ -100,6 +100,13 @@ class TestBookYears:
         """A feed favorite does not count; a photo without a preview does."""
         assert run.book_years(self.MANIFEST, minimum) == books
 
+    @pytest.mark.parametrize(
+        ("minimum", "years"), [(1, [2022, 2023, 2024]), (3, [2022, 2023]), (4, [])]
+    )
+    def test_the_training_years_count_each_favorite(self, minimum, years):
+        """With feed set, a favorite that the user made in the feed counts too."""
+        assert run.book_years(self.MANIFEST, minimum, feed=True) == years
+
     def test_the_years_are_plain_integers(self):
         """The book years go into taste.json, so they are plain sorted integers."""
         found = run.book_years(self.MANIFEST.iloc[::-1], 1)

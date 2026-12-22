@@ -77,9 +77,9 @@ def _states(years, missing=None):
 def _make(root, years, scopes=None, today=TODAY, verdict=None, missing=None):
     config = variant("moment")
     scopes = _scopes() if scopes is None else scopes
-    states, books = _states(years, missing), list(years[:-1])
+    states, training = _states(years, missing), list(years[:-1])
     return run.make_feed(
-        root, config, FEED, states, books, MODEL, scopes, today, verdict
+        root, config, FEED, states, training, MODEL, scopes, today, verdict
     )
 
 
@@ -1105,7 +1105,7 @@ class TestMakeFeed:
         )
 
     def test_taste_after_a_passed_check(self, home, monkeypatch):
-        """A passed taste check fits one model on the newest book years."""
+        """A passed taste check fits one model on the newest training years."""
         root, _, years = home
         fits = []
         fit = run.fit
@@ -1192,22 +1192,59 @@ class TestMakeFeed:
         n_years = variant("moment")["train"]["n_years"]
         assert [[t.year for t in train] for train in fits] == [years[-n_years:]]
 
+    def test_years_with_feed_favorites_train_and_are_not_tested(
+        self, home, src, library, monkeypatch
+    ):
+        """The newest years with favorites of any kind train the feed.
+
+        Without them the taste of a user who works in the feed stops learning.
+        """
+        root, params, years = home
+        manifest = data.read_manifest(library[0] / "manifest.tsv")
+        fed = manifest["year"].isin(years[-2:]) & manifest["favorite"]
+        manifest = manifest.assign(feed_favorite=fed)
+        tested, trained = [], []
+
+        def verdict(state, name, config, feed, years, books, *rest):
+            tested.append(books)
+            return PASS
+
+        fit = run.fit
+        monkeypatch.setattr(run, "taste", verdict)
+        monkeypatch.setattr(
+            run,
+            "fit",
+            lambda train, config: trained.append(train) or fit(train, config),
+        )
+        assert run._feed(manifest, params, src, root, MODEL, _scopes(), False) == 0
+        n_years = variant("moment")["train"]["n_years"]
+        assert tested == [years[:-2]]
+        assert [[t.year for t in train] for train in trained] == [years[-n_years:]]
+
     def test_a_book_year_outside_the_window_is_no_book_year(
         self, home, src, library, monkeypatch
     ):
         """A book year that its window empties neither trains nor is tested."""
         root, params, years = home
-        seen = []
+        seen, trained = [], []
 
         def spy(state, name, config, feed, years, books, model, today, check):
             seen.append((name, books, check))
+            return PASS
+
+        def fit(train, config):
+            trained.extend(t.year for t in train)
+            raise ValueError("no favorites")
 
         monkeypatch.setattr(run, "taste", spy)
+        monkeypatch.setattr(run, "fit", fit)
         manifest = data.read_manifest(library[0] / "manifest.tsv")
-        window = {years[1]: ["1999-01-01", "1999-01-01"]}
+        window = {years[-2]: ["1999-01-01", "1999-01-01"]}
         params = {**params, "window": window}
         assert run._feed(manifest, params, src, root, MODEL, _scopes(), True) == 0
-        assert seen == [("moment", [y for y in years if y != years[1]], True)]
+        rest = [y for y in years if y != years[-2]]
+        assert seen == [("moment", rest, True)]
+        assert trained == rest[-variant("moment")["train"]["n_years"] :]
 
     def test_the_check_loads_book_years_with_a_missing_index_row(
         self, home, monkeypatch

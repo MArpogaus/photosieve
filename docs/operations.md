@@ -179,58 +179,44 @@ there. The run prints the photos, the indexed photos and the photos to
 index. Then it prints a line every 30 s with the photos done, the rate
 and the minutes left.
 
-A run of rueckschau starts `index` first, then `feed` for each user.
-The backtest starts `evaluate`. To run a target by hand as the
-Nextcloud user, set the variables of "Before you start" first. The
-block uses the flags of `rueckschau-run.sh`, with the shared index in
-`$STATE/index`:
+A run of rueckschau starts `index` first, then `evaluate` and `feed`
+for each user. To run a target by hand as the Nextcloud user, set the
+variables of "Before you start" first. The block uses the flags of
+`rueckschau-run.sh`, with the shared index in `$STATE/index` and the
+folder of one user in `$DIR`:
 
 ```sh
 ID=$(ncu podman exec -u www-data nextcloud-app php occ config:system:get instanceid)
 STATE=$NCHOME/data/photosieve
+DIR=$STATE/users/<user>
 engine() {
   ncu podman run --rm --cgroups=split --network=none --cap-drop=all \
     --security-opt=no-new-privileges --read-only --tmpfs /tmp:size=256m \
     --pids-limit=512 -e OMP_NUM_THREADS=3 -e HOME=/tmp \
     -e PHOTOSIEVE_INDEX_DIR=/index -v "$STATE/index:/index:Z" \
     -v "$NCHOME/data/data/appdata_$ID/preview:/previews:ro" \
-    -v "$STATE:/state:Z" -v "$STATE/export:/state/export:ro" "$IMAGE" "$@"
+    -v "$DIR:/state:Z" -v "$DIR/export:/state/export:ro" "$IMAGE" "$@"
 }
 ncu mkdir -p "$STATE/index"
 ```
 
-The engine reads the manifest of the last export. The function runs a
-target by hand, for example `engine evaluate`.
+The engine reads the manifest of the last export of the user. The
+function runs a target by hand, for example `engine evaluate`. Stop the
+timer of rueckschau first, or run it while no run is active.
 
 ## Backtest
 
-The backtest holds a shutdown inhibitor, so the staged reboot waits.
+The nightly run of rueckschau starts `evaluate` for each user with
+book years. It runs when the year lists of the user changed, or when
+the last backtest is older than 7 days. It starts only while the
+budget of the run has time left. Read the result of a user:
 
 ```sh
-run0 systemd-run --unit=rueckschau-backtest --collect \
-  systemd-inhibit --what=shutdown --who=rueckschau --why=backtest \
-  systemd-run --machine=nextcloud@ --user --unit=rueckschau-run --wait --pipe --collect \
-  -p KillMode=mixed -p RuntimeMaxSec=36h -p MemoryMax=2G -p CPUQuota=300% -p CPUWeight=20 \
-  --setenv=RUECKSCHAU_IMAGE="$IMAGE" --setenv=RUECKSCHAU_USER="$NC_USER" \
-  /var/services/nextcloud/bin/rueckschau-run.sh evaluate
+ncu sh -c 'cat ~/data/photosieve/users/<user>/evaluate/*.txt'
 ```
 
-The root gate closes after its timer, long before the backtest ends.
-Open it again before each command below.
-
-| Task | Command |
-|---|---|
-| Follow the log | `run0 journalctl -u rueckschau-backtest -f` |
-| Stop a run started in the app | `run0 systemctl stop rueckschau@evaluate.service` |
-| Stop | `run0 systemctl --machine=nextcloud@ --user stop rueckschau-run` |
-| Read the result | `ncu sh -c 'cat ~/data/photosieve/evaluate/*.txt'` |
-
-The last log line starts with `rueckschau: done evaluate`. The
-variant has a table with the preview coverage per test year, the recall
-of the model and of 3 baselines, and the verdict. Only a variant with
-one photo per moment can pass. A stop sends TERM to the script only (`KillMode=mixed`). With the default
-`KillMode`, TERM also ends the podman client, and the container keeps
-running. The script stops the container and exits only when it is gone.
-The stop takes up to 30 s, because `evaluate` does not handle TERM and
-podman kills it after 30 s. No second run can start until then, also
-during start-up. Only the target `index` handles TERM.
+The variant has a table with the preview coverage per test year, the
+recall of the model and of 3 baselines, and the verdict. Only a variant
+with one photo per moment can pass. When the backtest of a user fails,
+rueckschau deletes its verdict, and the feed of the user takes the
+quality score.

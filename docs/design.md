@@ -518,7 +518,7 @@ slower (estimate):
 | ID | Question | Who, where |
 |---|---|---|
 | S1 | Favorites per year (gives `book_years`); photos outside the home storage; 1024 preview coverage incl. pre-NC-33 previews; no EXIF date; production `dbuser` | user, host, read-only SQL from the agent |
-| S2 | `--cgroups=split` limits, SELinux `:Z` with the nested `export:ro` mount, preview permissions, nested `systemd-run`, a stop of the root unit stops the inner unit, journal commands, activity entries; the request path unit on the data directory with SELinux, the bridge as `www-data`, the app install | agent on the test VM (user starts it) |
+| S2 | `--cgroups=split` limits, SELinux `:Z` with the nested `export:ro` mount, preview permissions, nested `systemd-run`, a stop of the root unit stops the inner unit, journal commands, activity entries; the feed unit and its timer with SELinux, the bridge as `www-data`, the app install | agent on the test VM (user starts it) |
 | S3 | CI build and sign by digest; host pulls; image size | agent (CI), agent on the VM |
 | S4 | Time and peak RSS per photo and of `evaluate` under load | user, host |
 | S5 | The driver with the production run flags: read-only root, index reuse, unchanged lists compute nothing | agent, sandbox |

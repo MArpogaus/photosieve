@@ -4,20 +4,16 @@
 
 ## About The Project
 
-Once a year the engine reads the 6,000 to 12,000 photos of a year. It
-suggests up to 500 photos for the year and a set for each trip.
-The suggestions are a start for albums of the year and of its trips.
-They learn from the favorites, the photos that the user likes. They
-appear in Memories as the restricted tag `rueckschau-<year>` and as
-albums in the Photos app. The engine never changes a favorite.
+Each night the engine makes the feed of each user. The feed suggests
+photos for each year, trip, month or place of the library. The
+suggestions learn from the favorites, the photos that the user likes.
+The engine never changes a favorite.
 
 - The engine (`src/photosieve`) runs in a
   container without network or capabilities. It embeds the 1024 previews
-  with the SigLIP 2 vision tower and groups bursts into moments. Then it
-  trains a logistic regression on earlier favorites and picks at most
-  one photo per moment. It also finds the trips of the year from the GPS
-  positions and picks photos per trip for the trip albums. The variant `event`
-  keeps one trip from taking more than its share.
+  with the SigLIP 2 vision tower and groups bursts into moments. After a
+  passed backtest, it trains a logistic regression on earlier favorites.
+  It also finds the trips of each year from the GPS positions.
 - The target `feed` makes the results of the scopes of one user, each
   night: one result per year, trip, month or place. Each result has 3
   views: the picks, the best photo of each motive and the delete
@@ -26,7 +22,7 @@ albums in the Photos app. The engine never changes a favorite.
 The Nextcloud side is in the repository
 [rueckschau](https://github.com/MArpogaus/rueckschau). It holds the
 export query, the host scripts and units, and the app. The app shows the
-last run, requests a run and shows the feed of each user.
+feed of each user.
 
 The design and its options are in
 [docs/design.md](https://github.com/MArpogaus/photosieve/blob/main/docs/design.md),
@@ -44,18 +40,11 @@ development setup is in
 
 ### Usage
 
-First run the backtest on the host. It shows whether the suggestions
-beat simple baselines on your favorites. After a pass, step 2
-installs the unit. Then start the yearly run with "Suggest photos" in
-the app of rueckschau, or on the host:
-
-``` bash
-run0 systemctl start --no-block rueckschau@2026.service
-```
-
-Then review the tag `rueckschau-2026` in Memories or the albums in the
-Photos app. The setup, the backtest
-and the logs are in
+First run the backtest on the host. It shows whether the taste model
+beats simple baselines on your favorites. After a pass, the feed ranks
+with the taste model; else it ranks with a quality score. The units of
+rueckschau run the index and the feed each night. The setup, the
+backtest and the logs are in
 [docs/operations.md](https://github.com/MArpogaus/photosieve/blob/main/docs/operations.md).
 
 ## Contributing

@@ -145,8 +145,8 @@ describe it.
 
 ### 2. Collections (photosieve)
 
-Done 2026-12-15, in the same pull request. `docs/design.md` 3.1 and 3.3
-and the section "Collections" of `docs/operations.md` describe it.
+Done 2026-12-15, in the same pull request. Step 11 removed the
+collections again.
 
 ### 3. Units (rueckschau)
 
@@ -208,7 +208,7 @@ Nextcloud app store.
 ### 6. Feed in the engine (photosieve)
 
 Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
-3.4 holds the design.
+3.3 holds the design.
 
 - A new target `feed` runs for one user in the state directory of that
   user. It reads the manifest and `scopes.yaml`, and writes
@@ -314,13 +314,17 @@ margin of the synthetic backtest moves from +0.167 to +0.183.
 
 ### 11. Feed only (both)
 
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau.
+
 - The year run goes with its targets and the variants `topk`, `event`
   and `motive`. Surprise picks, the scene cap and `shown.tsv` go too.
   The year tag and albums, the admin year page, the request path and
   the copies page go.
 - Strict copies (fewer pixels, near-equal embedding) join the view
   `delete` of each user under the pixel rule.
-- The engine keeps the targets `index`, `feed` and `contract`.
+- The engine keeps the targets `index`, `feed` and `contract`. The
+  target `evaluate` stays until step 12 replaces its gate.
 
 ### 12. Taste from data (both)
 
@@ -373,8 +377,7 @@ library before step 5.
   trip touches the year edge.
 - **Prune the index.** Delete the rows of photos that left the manifests
   of all users. This happens when an admin deletes a user or a user
-  turns the feed off. No page shows them, but the host keeps their features. A prune
-  keeps the photos of the year run.
+  turns the feed off. No page shows them, but the host keeps their features.
 - **Trips without a home.** A trip becomes a run of days at one place
   cluster of the GPS photos, wherever it is. Time at home then also
   splits into such groups, by a gap without photos or by month. The

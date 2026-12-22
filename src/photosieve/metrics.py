@@ -3,13 +3,14 @@
 
 The taste check leaves one book year out. It compares the model with the
 quality score of the feed in 2 measures: the recall of the favorites,
-and the share of the bursts whose top photo is a favorite. The rows of
+and a sign test on the bursts whose top photo is a favorite. The rows of
 the favorites that the user made in the feed leave the check: they echo
 the order of the feed.
 """
 
 # %% Imports
 from dataclasses import replace
+from math import comb
 
 import numpy as np
 import pandas as pd
@@ -25,8 +26,8 @@ PASS_MARGIN = 0.10
 DECISION = "recall@2fav"
 BASELINE = "quality"
 MIN_BOOK_YEARS = 3
-BURST_MIN = 20
-BURST_MARGIN = 0.05
+BURST_MIN = 100
+BURST_P = 0.05
 LEGEND = (
     "means over the test years; recall: share of the favorites picked; "
     "mrecall: share of the moments with a favorite that have a pick; "
@@ -235,7 +236,7 @@ def blind_rank(
     return ranker, *ranker.score(target.meta, target.emb)
 
 
-def burst_hits(s: Structure) -> tuple[int, int, int]:
+def burst_hits(s: Structure) -> tuple[int, int, int, int]:
     """Count the bursts that test the top photo of a burst.
 
     Such a burst holds an own favorite and an own photo that is no
@@ -248,10 +249,10 @@ def burst_hits(s: Structure) -> tuple[int, int, int]:
 
     Returns
     -------
-    tuple[int, int, int]
-        The number of these bursts, then the number of them whose top own
-        photo by the taste score is a favorite, then the same by the
-        quality score. Ties go to the smaller fileid.
+    tuple[int, int, int, int]
+        The number of these bursts, then the number of them where both scores
+        put a favorite on top, only the taste score does, and only the
+        quality score does. Ties go to the smaller fileid.
     """
     target = s.target
     own = np.flatnonzero(target.meta["own"].to_numpy(bool))
@@ -259,36 +260,43 @@ def burst_hits(s: Structure) -> tuple[int, int, int]:
     tested = np.intersect1d(burst[favorite], burst[~favorite])
     rows = own[np.isin(burst, tested)]
     taste, quality = (
-        int(target.favorite[_firsts(rows, s.burst, target.fileid, score)].sum())
+        target.favorite[_firsts(rows, s.burst, target.fileid, score)]
         for score in (s.score, s.quality)
     )
-    return len(tested), taste, quality
+    hits = (taste & quality, taste & ~quality, quality & ~taste)
+    return len(tested), *(int(hit.sum()) for hit in hits)
 
 
-def burst_measure(counts: list[tuple[int, int, int]]) -> dict:
+def burst_measure(counts: list[tuple[int, int, int, int]]) -> dict:
     """Join the burst counts of the test years into the burst verdict.
+
+    The verdict is a paired one-sided sign test. It takes the bursts where
+    only one of the two scores puts a favorite on top.
 
     Parameters
     ----------
-    counts : list[tuple[int, int, int]]
+    counts : list[tuple[int, int, int, int]]
         Output of :func:`burst_hits` per test year.
 
     Returns
     -------
     dict
         ``bursts`` (the tested bursts), ``taste`` and ``quality`` (the
-        shares of them with a favorite on top) and ``pass``. It passes with
-        at least ``BURST_MIN`` bursts when the taste share reaches the
-        quality share plus ``BURST_MARGIN``.
+        shares of them with a favorite on top), ``p`` and ``pass``. ``p`` is
+        the chance that a fair coin gives the taste score at least as many of
+        the bursts that one score alone finds. It is 1 without such a burst.
+        The measure passes with at least ``BURST_MIN`` bursts and ``p`` of at
+        most ``BURST_P``.
     """
-    bursts, taste, quality = (sum(c[i] for c in counts) for i in range(3))
-    share = (taste / bursts, quality / bursts) if bursts else (0.0, 0.0)
-    margin = round(share[0] - share[1], 4)
+    bursts, both, taste, quality = (sum(c[i] for c in counts) for i in range(4))
+    throws = taste + quality
+    p = sum(comb(throws, i) for i in range(taste, throws + 1)) / 2**throws
     return {
         "bursts": bursts,
-        "taste": round(share[0], 4),
-        "quality": round(share[1], 4),
-        "pass": bool(bursts >= BURST_MIN and margin >= BURST_MARGIN),
+        "taste": round((both + taste) / max(bursts, 1), 4),
+        "quality": round((both + quality) / max(bursts, 1), 4),
+        "p": round(p, 4),
+        "pass": bursts >= BURST_MIN and p <= BURST_P,
     }
 
 
@@ -435,7 +443,7 @@ def report(name: str, result: dict) -> str:
     lines.append(
         f"bursts with an own favorite and another own photo: {b['bursts']} "
         f"(required {BURST_MIN}); favorite on top: taste {b['taste']:.3f}, "
-        f"quality {b['quality']:.3f} (required {BURST_MARGIN:+.2f}): "
-        f"{_verdict(b['pass'])}"
+        f"quality {b['quality']:.3f}; sign test p {b['p']:.4f} "
+        f"(required <= {BURST_P}): {_verdict(b['pass'])}"
     )
     return "\n".join(lines)

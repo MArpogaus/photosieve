@@ -150,39 +150,48 @@ class TestBurstMeasure:
         Burst 0 tests both scores. Bursts 1 and 2 hold only favorites or
         none. In burst 3 the photo that is no favorite is shared. In burst
         4 a shared photo has the best scores. In burst 5 both scores tie.
+        In burst 6 only the quality score finds the favorite.
         """
-        favorite = [1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0]
-        own = [1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1]
-        burst = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5, 5]
-        score = [9, 1, 5, 5, 5, 5, 1, 9, 5, 4, 9, 3, 3]
-        quality = [1, 9, 5, 5, 5, 5, 1, 9, 4, 5, 9, 2, 2]
-        fileid = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        favorite = [1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1]
+        own = [1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1]
+        burst = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 6, 6]
+        score = [9, 1, 5, 5, 5, 5, 1, 9, 5, 4, 9, 3, 3, 9, 8]
+        quality = [1, 9, 5, 5, 5, 5, 1, 9, 4, 5, 9, 2, 2, 1, 2]
+        fileid = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16]
         target = _year(2024, np.array(favorite, bool), np.array(own, bool), fileid)
         s = _structure(target, burst, score, quality)
-        assert metrics.burst_hits(s) == (3, 3, 1)
-        later = _year(2024, np.array(favorite, bool), np.array(own, bool),
-                      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 13])  # fmt: skip
-        assert metrics.burst_hits(_structure(later, burst, score, quality)) == (3, 2, 0)
+        assert metrics.burst_hits(s) == (4, 1, 2, 1)
+        fileid[11] = 14
+        later = _year(2024, np.array(favorite, bool), np.array(own, bool), fileid)
+        s = _structure(later, burst, score, quality)
+        assert metrics.burst_hits(s) == (4, 0, 2, 1)
 
     @pytest.mark.parametrize(
         ("counts", "expected"),
         [
-            ([(10, 6, 5), (10, 5, 4)], (20, 0.55, 0.45, True)),
-            ([(20, 11, 10)], (20, 0.55, 0.5, True)),
-            ([(19, 19, 0)], (19, 1.0, 0.0, False)),
-            ([(100, 54, 50)], (100, 0.54, 0.5, False)),
-            ([(40, 30, 30)], (40, 0.75, 0.75, False)),
-            ([(40, 10, 30)], (40, 0.25, 0.75, False)),
-            ([], (0, 0.0, 0.0, False)),
+            ([(100, 40, 5, 0)], (100, 0.45, 0.4, 0.0312, True)),
+            ([(60, 25, 3, 0), (40, 15, 2, 0)], (100, 0.45, 0.4, 0.0312, True)),
+            ([(100, 40, 4, 0)], (100, 0.44, 0.4, 0.0625, False)),
+            ([(99, 40, 59, 0)], (99, 1.0, 0.404, 0.0, False)),
+            ([(200, 0, 15, 5)], (200, 0.075, 0.025, 0.0207, True)),
+            ([(200, 0, 14, 6)], (200, 0.07, 0.03, 0.0577, False)),
+            ([(200, 0, 5, 15)], (200, 0.025, 0.075, 0.9941, False)),
+            ([(200, 150, 0, 0)], (200, 0.75, 0.75, 1.0, False)),
+            ([(5000, 0, 2700, 2300)], (5000, 0.54, 0.46, 0.0, True)),
+            ([], (0, 0.0, 0.0, 1.0, False)),
         ],
     )
-    def test_the_measure_needs_enough_bursts_and_the_margin(self, counts, expected):
-        """It passes with 20 bursts or more and the taste 0.05 ahead of the quality."""
+    def test_the_measure_is_a_one_sided_sign_test(self, counts, expected):
+        """It passes with 100 bursts or more and p of 0.05 or less.
+
+        Only the bursts where one of the scores finds a favorite give p: 15 or
+        more heads in 20 throws of a fair coin have the chance 0.0207.
+        """
         found = metrics.burst_measure(counts)
         assert found == dict(
-            zip(["bursts", "taste", "quality", "pass"], expected, strict=True)
+            zip(["bursts", "taste", "quality", "p", "pass"], expected, strict=True)
         )
-        assert (metrics.BURST_MIN, metrics.BURST_MARGIN) == (20, 0.05)
+        assert (metrics.BURST_MIN, metrics.BURST_P) == (100, 0.05)
 
 
 def _mark(years, share):
@@ -246,7 +255,8 @@ class TestTasteCheck:
 
         Measured on this generator: recall@2fav 0.80 and margin +0.36 for
         variant moment, 47 bursts. Bounds: margin >= the pass rule (0.10),
-        recall shortfall at most about 2x the measured 0.20.
+        recall shortfall at most about 2x the measured 0.20. The bursts are
+        too few for the burst measure.
         """
         _, truth = library
         result = _check(years)
@@ -254,7 +264,8 @@ class TestTasteCheck:
         assert result["summary"]["model"]["recall@2fav"] >= 0.6
         assert result["book_years"] == truth["years"]
         assert set(result["summary"]) == {"model", "quality", "random", "time"}
-        assert result["burst"]["bursts"] >= metrics.BURST_MIN
+        assert 0 < result["burst"]["bursts"] < metrics.BURST_MIN
+        assert not result["burst"]["pass"]
 
     def test_feed_favorites_leave_training_and_test(self, years, monkeypatch):
         """No fit, pick, recall or burst sees a feed favorite; the rest stays."""
@@ -382,7 +393,8 @@ def _result(per_moment: bool = True, passed: bool = True, bursts: bool = False):
         },
         "decision": {"metric": "recall@2fav", "per_moment": per_moment,
                      "margin": 0.2, "required": 0.1, "pass": passed},
-        "burst": {"bursts": 25, "taste": 0.8, "quality": 0.7, "pass": bursts},
+        "burst": {"bursts": 125, "taste": 0.8, "quality": 0.7, "p": 0.0312,
+                  "pass": bursts},
     }  # fmt: skip
 
 
@@ -403,9 +415,9 @@ class TestReport:
         """The last line counts the bursts and ends with their verdict."""
         last = metrics.report("v", _result(bursts=bursts)).splitlines()[-1]
         assert last == (
-            "bursts with an own favorite and another own photo: 25 (required 20); "
-            "favorite on top: taste 0.800, quality 0.700 (required +0.05): "
-            + ("pass" if bursts else "fail")
+            "bursts with an own favorite and another own photo: 125 (required 100); "
+            "favorite on top: taste 0.800, quality 0.700; "
+            "sign test p 0.0312 (required <= 0.05): " + ("pass" if bursts else "fail")
         )
 
     def test_decision_metric_first(self):

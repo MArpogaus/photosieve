@@ -58,12 +58,21 @@ def _scopes():
     return read_scopes(TEMPLATE)
 
 
-def _make(root, years, scopes=None, today=date(2026, 12, 22), verdict=None):
+TODAY = date(2026, 12, 22)
+
+
+def _states(years, missing=None):
+    """Say that the index lacks ``missing`` of the 100 photos of each year."""
+    missing = missing or {}
+    return {y: run.YearState(100, missing.get(y, 0)) for y in years}
+
+
+def _make(root, years, scopes=None, today=TODAY, verdict=None, missing=None):
     config = variant("moment")
     scopes = _scopes() if scopes is None else scopes
-    books = list(years[:-1])
+    states, books = _states(years, missing), list(years[:-1])
     return run.make_feed(
-        root, config, FEED, list(years), books, MODEL, scopes, today, verdict
+        root, config, FEED, states, books, MODEL, scopes, today, verdict
     )
 
 
@@ -1185,6 +1194,18 @@ class TestMakeFeed:
         }
         assert any(m < f"{last}-06" for m in months)
 
+    def test_a_result_of_a_year_with_missing_index_rows_is_open(self, home):
+        """A later run can add the photos that the index lacks; other years stay."""
+        root, _, years = home
+        scopes = [
+            Scope("year", "year", 1, 30, "top"),
+            Scope("months", "month", 1, 30, "top"),
+        ]
+        assert _make(root, years, scopes, missing={years[1]: 1}) == 0
+        results = json.loads((root / "feed" / "results.json").read_text())["results"]
+        assert {r["by"] for r in results if r["year"] == years[1]} == {"year", "month"}
+        assert all(r["open"] is (r["year"] == years[1]) for r in results)
+
     def test_open_trips_follow_the_gap_of_the_trip_rule(self, home, monkeypatch):
         """make_feed hands the max_gap_days of the variant to is_open."""
         root, _, years = home
@@ -1243,9 +1264,23 @@ class TestMakeFeed:
         )
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert {r["year"] for r in summary["results"]} == set(years)
+        assert {r["year"] for r in summary["results"] if r["open"]} == {years[0]}
         photos = pd.read_csv(root / "feed" / "photos.tsv", sep="\t")
         assert int(first[0]) not in set(photos["fileid"])
         assert set(first[1:]) & set(photos["fileid"])
+
+    def test_an_unreadable_photo_keeps_no_result_open(self, home, library, capsys):
+        """The index has a row for a preview that it cannot read, so none is missing."""
+        root, params, _ = home
+        manifest = data.read_manifest(library[0] / "manifest.tsv")
+        first = manifest.loc[manifest["preview"] != "", "fileid"].iloc[0]
+        with closing(sqlite3.connect(root / index.FILE)) as con:
+            con.execute(f"UPDATE photo SET embedding = NULL WHERE fileid = {first}")
+            con.commit()
+        assert run._feed(manifest, params, REPO, root, MODEL, _scopes(), False) == 0
+        assert "without an index row" not in capsys.readouterr().out
+        summary = json.loads((root / "feed" / "results.json").read_text())
+        assert not any(r["open"] for r in summary["results"])
 
     def test_index_in_another_directory(self, home, library, tmp_path, monkeypatch):
         """PHOTOSIEVE_INDEX_DIR moves the index out of the state directory."""

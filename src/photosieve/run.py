@@ -20,7 +20,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -49,6 +49,23 @@ from photosieve.trips import TripRule, with_overrides
 # %% Globals
 CONTRACT = 7
 TASTE_KEYS = ("min_favorites", "recheck_days")
+
+
+# %% Classes
+@dataclass(frozen=True)
+class YearState:
+    """The part of one year that the index holds.
+
+    Attributes
+    ----------
+    photos : int
+        Photos with a preview.
+    missing : int
+        Those of them without a current index row.
+    """
+
+    photos: int
+    missing: int
 
 
 # %% Private helpers
@@ -361,8 +378,9 @@ def _ranker(
 
 
 def make_feed(
-    state: Path, config: dict, feed: dict, years: list[int], books: list[int],
-    model: index.Model, scopes: list[Scope], today: date, verdict: object,
+    state: Path, config: dict, feed: dict, years: dict[int, YearState],
+    books: list[int], model: index.Model, scopes: list[Scope], today: date,
+    verdict: object,
 ) -> int:  # fmt: skip
     """Make the results of the scopes and write the files of ``feed/``.
 
@@ -381,9 +399,10 @@ def make_feed(
         Variant config with the trip overrides.
     feed : dict
         Content of ``params/feed.yaml``.
-    years : list[int]
+    years : dict[int, YearState]
         Years with photos and split, the oldest first. A photo without an
-        index row drops out of its year.
+        index row drops out of its year, and each result of the year is
+        ``open``.
     books : list[int]
         The book years among ``years``, the oldest first.
     model : index.Model
@@ -409,7 +428,7 @@ def make_feed(
     gap = TripRule.from_config(config).max_gap_days
     results: list[dict] = []
     tables: list[pd.DataFrame] = []
-    for year in years:
+    for year, held in years.items():
         target = index.load_year(state, year, model, partial=True)
         if ranker is None:
             score = quality_score(target.meta)
@@ -417,7 +436,9 @@ def make_feed(
             score = ranker.score(target.meta, target.emb)[1]
         s = structure(target, score, kind, config, feed, bursts)
         found, rows = year_results(s, scopes)
-        results += [{**r, "open": is_open(r, today, gap)} for r in found]
+        results += [
+            {**r, "open": held.missing > 0 or is_open(r, today, gap)} for r in found
+        ]
         tables.append(rows)
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
@@ -430,6 +451,24 @@ def make_feed(
 
 def _all_years(manifest: pd.DataFrame) -> list[int]:
     return sorted(int(y) for y in manifest["year"].unique())
+
+
+def _year_states(
+    manifest: pd.DataFrame, params: dict, state: Path, model: index.Model
+) -> dict[int, YearState]:
+    years = {}
+    for year in _all_years(manifest):
+        window = _window(params["window"], year)
+        rows = year_rows(manifest, year, window)
+        if not len(rows):
+            continue
+        split(manifest, year, state, window)
+        missing = index.unindexed(state, year, model)
+        if missing:
+            noun = "photo" if missing == 1 else "photos"
+            print(f"feed: {year} leaves out {missing} {noun} without an index row")
+        years[year] = YearState(int((rows["preview"] != "").sum()), missing)
+    return years
 
 
 def _feed(
@@ -452,17 +491,7 @@ def _feed(
         _check_taste(feed)
     except ValueError as err:
         return _fail(err)
-    years = []
-    for year in _all_years(manifest):
-        window = _window(params["window"], year)
-        if not len(year_rows(manifest, year, window)):
-            continue
-        split(manifest, year, state, window)
-        left = index.unindexed(state, year, model)
-        if left:
-            noun = "photo" if left == 1 else "photos"
-            print(f"feed: {year} leaves out {left} {noun} without an index row")
-        years.append(year)
+    years = _year_states(manifest, params, state, model)
     found = book_years(manifest, feed["taste"]["min_favorites"])
     books = [y for y in years if y in found]
     today = datetime.now(UTC).astimezone().date()

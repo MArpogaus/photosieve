@@ -34,7 +34,7 @@ ncu podman run --rm --network=none --cap-drop=all --read-only \
 |---|---|
 | `years` | The years that `index` embeds. A list of 1 to 100 unique 4-digit years, else every target exits 2. `feed` and `index --all-years` take each year of the manifest. The first `index` run embeds every photo of these years, 40 to 80 min per year on the host. A later run embeds only new or changed photos. |
 | `variant` | Variant of the taste check and of the taste score of the feed. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
-| `window` | Optional. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. Set `trips.home` with it: a window holds no home photos. |
+| `window` | Optional. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The estimate of home takes the photos outside the window too. |
 | `trips` | Optional. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home` (`[lat, lon]`; empty estimates it per year). |
 
 The variant file in the image (`params/<variant>.yaml`) holds the
@@ -45,9 +45,9 @@ A favorite is a photo that you like. The favorites are the labels. A
 book year is a year with at least `taste.min_favorites` favorites (50,
 `params/feed.yaml`). A favorite that you made with the action
 "favorite" of the feed does not count. The engine finds the book years
-in the manifest; no list of years sets them. For a first test, list
-only the 3 latest book years in `years`: about one night of embedding.
-Later runs reuse the index.
+in the manifest; no list of years sets them. The taste check waits for
+the index of each book year, so list all of them in `years`. Later runs
+reuse the index.
 
 ## Feed
 
@@ -72,21 +72,24 @@ Any other key stops the run with exit 2, also `book_years` and
 | `spread` | `top` takes the best motives. `days` gives each day an equal share. |
 
 Each result has 3 views. `picks` holds the favorites, then one photo
-per motive, up to the size. A part with more favorites than the size
-picks among its favorites only. `best` holds the top photo of each motive
+per motive, up to the size. With more favorites than the size, it holds
+favorites only. `best` holds the top photo of each motive
 among the top photos of its bursts. `delete` holds the own photos of
 each burst except its top own photo, worst first. It leaves out
-favorites and photos with more pixels than that top photo. A shared photo
+favorites and photos with more pixels than that top photo. It also leaves
+out photos with an unknown size (width or height 0). A shared photo
 (`own` is `f` in the manifest) is never in `delete`. A favorite is the
 top photo of its motive or burst. Else the quality score picks the top
 photo of a burst, also in taste mode, until the burst measure of the
 taste check passes. A smaller own copy of another own
 photo (`copies.cos` of `params/feed.yaml`) is in `delete` with the larger
-copy as keeper, unless it is a favorite. `picks` leaves out each photo
-of `delete`.
+copy as keeper, unless it is a favorite. `picks` and `best` leave out
+each photo of `delete` and take its keeper in, also when the keeper lies
+outside the part. So a place can show a photo without a place.
 
 When the stored taste check passed, one model trains on the `n_years`
-newest book years. The feed favorites stay positives there. Each year
+newest years with at least `taste.min_favorites` favorites. The
+favorites from the feed count here. Each year
 then gets its taste score. Else, or when the fit fails, each year gets
 the quality score. It ranks by sharpness and exposure; a face adds a
 small bonus. The baseline `quality` of the taste check uses the same
@@ -110,12 +113,14 @@ with one entry per result:
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
 | `views` | Number of photos per view: `picks`, `best` and `delete`. |
-| `open` | True while a later run can still add photos: a year or a place until the year ends, a month until the month ends, a trip until `max_gap_days` + 1 days after its last day. The app shows such a result as "so far". |
+| `open` | True while a later run can still add photos: a year or a place until the year ends, a month until the month ends, a trip until `max_gap_days` + 1 days after its last day. Each result of a year is also open while the index lacks photos of the year. The app shows such a result as "so far". |
 | `place` | Place name, for trips and places only. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
-`rank`, `fileid`, `score` and `keeper`. `keeper` is the top own photo
-of the burst for a row of `delete`, else 0. It has the header also
+`rank`, `fileid`, `score`, `keeper`, `etag` and `keeper_etag`. `keeper`
+is the top own photo of the burst for a row of `delete`, else 0. The two
+etags are those of the photo and of its keeper in the manifest. They are
+empty in the rows of the other views. The file has the header also
 without a row.
 `test/golden/feed_columns.txt` and `test/golden/feed_keys.txt` hold the
 columns and the keys. `params/feed.yaml` of the image sets the burst
@@ -127,6 +132,21 @@ starting values.
 The feed covers each year of the manifest. A photo that has a preview
 but no index row drops out until the index has its row. The run prints
 the year and the number of such photos.
+
+`feed` keeps the last feed when the index lacks more than 5 % of the
+photos with a preview and the new feed covers fewer years. It then
+exits 1 and leaves `feed/results.json` and `feed/photos.tsv` as they are.
+It prints one line to stderr, for example:
+
+```
+photosieve: the last feed stays: 9120 of 80000 photos have no index row; the new feed covers 7 years, the last one 9
+```
+
+This happens after a new version of the features, or when the index is
+lost. The next `index` runs fill the index, newest year first, and the
+feed goes on by itself. When the number of photos without an index row
+does not fall from night to night, check the log of the `index` run.
+
 For several users, give each user an own state directory. All states
 can share one index: mount one directory for it and point
 `PHOTOSIEVE_INDEX_DIR` to it. Run `index --all-years` once on one
@@ -151,8 +171,9 @@ A second run asks before it downloads the data again.
 
 ### When the trips look wrong
 
-The engine estimates home per year from the GPS photos: the place with
-photos in the most months. That fails when few photos at home carry a
+The engine estimates home per year from the own GPS photos of 12 months:
+the place with photos in the most months. The 12 months end at the last
+own GPS photo of the year. That fails when few photos at home carry a
 position. Set what you know in the `trips` block of `params.yaml`:
 
 | You see | Cause | Set |
@@ -209,7 +230,11 @@ user when the check is due. The nightly run of rueckschau passes
 without `feed/taste.json`, for other book years, or for a new version
 of the features. It is also due 7 days (`taste.recheck_days`) after
 the last check. Without `--check`, `feed` keeps the stored verdict and
-prints that the check waits. Read the result of a user:
+prints that the check waits for `--check`. It prints "waits for the
+index" while the index lacks more than 5 % of the photos of a book year.
+Then no check runs and the stored verdict stays. A verdict of another
+version of the features counts as none, so the feed takes the quality
+score until the next check. Read the result of a user:
 
 ```sh
 ncu sh -c 'cat ~/data/photosieve/users/<user>/feed/taste.txt'
@@ -225,9 +250,10 @@ year, the recall of the model and of 3 baselines, and 2 verdicts:
   feed by 0.10 or more. Only a variant with one photo per moment can
   pass. After a pass, the feed takes the taste score.
 - The burst measure: it counts the bursts with an own favorite and
-  another own photo. With at least 20 of them, the taste must put a
-  favorite on top 0.05 more often than the quality score. After a pass,
-  the taste score also picks the keeper of each burst.
+  another own photo. It needs at least 100 of them. A sign test compares
+  how often the taste and the quality score alone put a favorite on top.
+  The measure passes when `p` is 0.05 or less. After a pass, the taste
+  score also picks the keeper of each burst.
 
 With fewer than 3 book years or a fit that fails, the report names the
 reason, and the feed keeps the quality score.

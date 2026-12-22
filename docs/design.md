@@ -84,7 +84,8 @@ The engine reads these inputs and writes these outputs in `/state`:
 - `PHOTOSIEVE_INDEX_DIR`, optional: another directory for
   `index.sqlite`, so that the states of several users share one index.
 - Outputs: `index.sqlite` (3.2). The target `feed` writes
-  `feed/results.json` and `feed/photos.tsv`. Its taste check writes
+  `feed/results.json` and `feed/photos.tsv`. When it keeps the last
+  feed, it writes neither file and exits 1 (3.3). Its taste check writes
   `feed/taste.json` and `feed/taste.txt` (4.3). The adapter does not
   read these two files.
 
@@ -112,7 +113,13 @@ checks its settings form against the same cases. A change of a rule
 changes the cases in the same commit.
 
 `test/golden/feed_columns.txt` names the columns of `feed/photos.tsv`
-in order. `test/golden/feed_keys.txt` names the keys of a result in
+in order. The last two are `etag` and `keeper_etag`. For a row of the
+view `delete` they hold the etags of the photo and of its keeper, as in
+the manifest. Other rows hold empty text there. The adapter compares
+them with the files at the click, so it sees each change since the
+export.
+
+`test/golden/feed_keys.txt` names the keys of a result in
 `feed/results.json`; only `place` is optional. The adapter keeps copies
 of both files and checks its readers against them.
 
@@ -240,14 +247,11 @@ run has no favorites to fit it on. The values of `params/feed.yaml` and
 the sizes and minimums of the template `scopes.yaml` are starting
 values. No test on a real library set them yet.
 
-Each result has 3 views of the same scores. `picks` keeps the
-favorites of the part. A part with more favorites than the size picks
-among its favorites only. It fills the size with one photo per motive
-(`select`) or with an equal share per day (`select_events` with
-exponent 0). `best`
-is the top photo of each motive among the top photos of its bursts.
-`delete` is every other own photo of a burst that is no favorite and
-has no more pixels than the top own photo of the burst. The manifest column `own` marks the files
+Each result has 3 views of the same scores. `delete` is every own photo
+of a burst except the top own photo. It leaves out favorites and photos
+with more pixels than that top photo. It also leaves out a photo with an
+unknown size, a width or a height of 0. Memories stores 0 when it cannot
+read the size. The manifest column `own` marks the files
 in the home storage of the user. The top own photo of each burst stays
 out of `delete`, also when a shared photo is better. A shared photo is
 never in `delete`. Each photo of `delete` names the top own photo of its
@@ -257,9 +261,18 @@ loses its last own photo. Inside a burst, a favorite comes first,
 then the quality score, then the fileid. This holds also when the taste
 score orders the rest, until the burst measure of the taste check
 passes (4.3). Then the taste score takes the place of the quality score
-there. Inside a motive, a favorite comes first, then the score. So
-`best` and `delete` never share a photo, and `picks` leaves out each
-photo of `delete`.
+there. Inside a motive, a favorite comes first, then the score.
+
+`picks` and `best` come from the pool of the part. The pool holds the
+photos of the part that are no candidates, and the keepers of its
+candidates. Such a keeper can lie outside the part, for example a photo
+without a place. So a part never loses a motive, and `picks` and `best`
+never share a photo with `delete`. `picks` keeps the favorites of the
+pool. A pool with more favorites than the size gives favorites only. It
+fills the size with one photo per motive (`select`) or with an equal
+share per day (`select_events` with exponent 0). `best` is the top photo
+of each motive among the top photos of its bursts. The counts and the
+dates of a result take the photos of the part only.
 
 Strict copies (R8): the engine links two photos of one year that show
 the same picture when three tests pass. The cosine of their embeddings
@@ -280,15 +293,15 @@ top or a pick. Unless it is a favorite, it is in `delete`, also when the larger
 copy is in another burst. Its keeper is the larger copy. When
 the larger copy is a candidate too, the smaller copy names the keeper
 of the larger copy, so no keeper is a candidate. A shared photo is
-never the larger copy. The run finds the tops and
-the keepers once per year. Each result shows those of its part, so one
-photo has one verdict in all results.
+never the larger copy, and a photo with an unknown size is no copy. The
+run finds the candidates and the keepers once per year. Each result
+shows those of its part, so one photo has one verdict in all results.
 
 All years of a run get the same kind of score. When the stored taste
 check passed (`feed/taste.json`, `decision.pass`), one model trains on
-the `n_years` newest book years. The feed favorites stay positives
-there. The model gives each year the taste score. A book year therefore also scores its
-own photos, but its favorites stay in the picks anyway. Else, or when
+the `n_years` newest years with enough favorites of any kind (4.1). The
+model gives each year the taste score. A training year therefore also
+scores its own photos, but its favorites stay in the picks anyway. Else, or when
 the fit fails, each year gets the quality score. It is the mean of the
 sharpness rank and 1 minus the larger share of black or white pixels.
 A face adds 0.1, so a face decides only between photos of about the
@@ -296,10 +309,13 @@ same quality. The baseline `quality` of the taste check uses the same
 score, so the check compares the taste with the order that it
 replaces. One fit per night keeps the run of a user short.
 
-A result of a period that has not ended has `open` set. A year or a
-place stays open until the year ends, a month until the month ends. A
-trip stays open while an away day can still extend it, until
-`max_gap_days` + 1 days after its last day. The app shows such a result as "so far" and offers no
+A result has `open` set while a later run can still add photos to it. A
+year or a place stays open until the year ends, a month until the month
+ends. A trip stays open while an away day can still extend it, until
+`max_gap_days` + 1 days after its last day. Each result of a year is
+also open while the index lacks a photo of the year that has a preview.
+A preview that the index could not read has a row, so it keeps no result
+open. The app shows an open result as "so far" and offers no
 save or hide until the next run closes it. Its id stays, so the closed
 result replaces it.
 
@@ -315,6 +331,16 @@ without a preview does. Its year keeps its results, and the run prints
 the number of such photos. So a long first index of shared photos does
 not take whole years out of the feed.
 
+A lost index or a new version of the features leaves most photos without
+a current row. So the feed has a floor (`MAX_MISSING` in `run.py`). The
+run keeps the last feed when two things hold. More than 5 % of the
+photos with a preview have no current row, and the new feed covers fewer
+years than `feed/results.json`. The run then exits 1, writes neither
+file and prints the counts to stderr. The index of a new user covers
+more years each night, so the floor never stops that feed. With a
+complete index, each new feed replaces the last one, also after a change
+of the scopes or the delete of photos.
+
 ## 4. ML design
 
 ### 4.1 Data and labels
@@ -323,13 +349,16 @@ not take whole years out of the feed.
   (`params/feed.yaml`, 50). A favorite that the user made in the feed
   does not count. The count takes each photo of the year in the
   manifest, with or without a preview. No list of years sets them.
-- The feed trains on the N newest book years (N is `train.n_years` in
-  the variant, default 4). The taste check uses the rule of 4.3.
+- The feed trains on the N newest years with at least
+  `taste.min_favorites` favorites of any kind (N is `train.n_years` in
+  the variant, default 4). The favorites from the feed count here, so the
+  model keeps learning from a user who works in the feed. The taste check
+  uses the rule of 4.3.
 - A feed favorite is a favorite that the user made with the action
   "favorite" of the feed (manifest column `feed_favorite`). It echoes
   the order of the feed. So the taste check leaves its row out of every
   year. The fit of the feed keeps it as a positive.
-- Positive = favorite. Negative = other photos of a book year, except
+- Positive = favorite. Negative = other photos of a training year, except
   moment siblings of a favorite (selection_methods.md).
 - A fit fails when fewer than 2 training years have favorites with a
   preview. A failed fit in the taste check is a verdict that does not
@@ -395,17 +424,26 @@ not take whole years out of the feed.
   the out-of-fold taste score. It counts the bursts whose own photos
   hold a favorite and a photo that is no favorite. For each such burst,
   it asks if the top own photo by the taste score is a favorite. It
-  asks the same for the quality score. The measure passes with at
-  least 20 such bursts over all test years. The share of the taste must
-  reach the share of the quality score plus 0.05.
+  asks the same for the quality score. A paired one-sided sign test
+  compares the answers over all test years. It takes only the bursts
+  where exactly one score puts a favorite on top. The taste wins a of
+  them, the quality score b. The value `p` is the chance of at least a
+  heads in a + b throws of a fair coin. It is 1 without such a burst.
+  The measure passes when `p` is at most 0.05 with at least 100 tested
+  bursts. A pass lets the taste pick the keepers, so a small library must
+  not pass by luck.
 - When: `feed --check` runs a due check. A check is due without
   `feed/taste.json`, for other book years, or for another version of
   the features (`model`). It is also due when its `date` lies
   `taste.recheck_days` (7) days back. Without `--check`, `feed` keeps
   the stored verdict and prints that the check waits. The adapter
-  passes `--check` while its budget has time left.
+  passes `--check` while its budget has time left. A due check also waits
+  while the index lacks more than 5 % of the photos of a book year. It
+  then stores nothing. So no verdict comes from a year that the index mostly lacks.
+- A stored verdict of another version of the features counts as no
+  verdict. The feed then takes the quality score until a check passes.
 - Files: `feed/taste.json` holds `date`, `model`, `book_years`, `rows`,
-  `summary`, `coverage`, `decision` and `burst`. Too few book years or
+  `summary`, `coverage`, `decision` and `burst` (with `p`). Too few book years or
   a failed fit give a verdict with a `reason` that does not pass.
   `feed/taste.txt` is the report for a person: one table of the
   variant and the baselines, the margin and the burst measure, each
@@ -418,9 +456,13 @@ not take whole years out of the feed.
   the photo with OSM admin level 2 to 8 (country to town). It stays
   empty until the admin runs `occ memories:places-setup`. The list file
   of a year does not change, so the new column embeds nothing again.
-- Home: the 0.1° cell with GPS photos in the most distinct months of the
-  year (then days, then photos). Its position is the median position of
-  its photos. The feed finds home and trips from the own photos of the
+- Home: the 0.1° cell with GPS photos in the most distinct months of 12
+  months (then days, then photos). Its position is the median position of
+  its photos. The 12 months end at the last own GPS photo of the year. So
+  a year that starts with a holiday keeps the home of the year before.
+  The photos come from the manifest of all years, not from the index. The
+  feed and the taste check use the same home for a year. The feed finds
+  home and trips from the own photos of the
   user only. A shared photo joins the trip of its date, so the photos of
   a partner move neither home nor a trip.
   Months first, so that a holiday of a few weeks does not beat a home
@@ -435,7 +477,9 @@ not take whole years out of the feed.
   least `min_days` (2). All photos of its local dates belong to it,
   GPS or not. Its place is the most frequent `place` of its photos; its
   distance is the median distance of its away photos from home.
-- Limits: a trip over New Year splits at the year boundary. A move
+- Limits: a trip over New Year splits at the year boundary. The first
+  year of a library has no year before, so a holiday at its start can be
+  the home for some days. A move
   during the year makes the new home a long trip. A home with GPS in
   fewer months than a long holiday, or without GPS, loses to that
   holiday. A commute or weekend flat beyond `away_km` gives many short
@@ -470,7 +514,8 @@ slower (estimate):
   book years of 10k take 3 h in the sandbox and 4.5 to 9 h on an idle
   host. A
   deadline splits this work over several nights. If S4 projects more
-  than a day under load, cap `years` to the newest 5 or 6 book years.
+  than a day under load, cap `years` to the newest 5 or 6 book years. The
+  taste check then waits, because it needs each book year in the index.
 - A later `index` run embeds only the new photos: 40 to 80 min for a
   new year on the host.
 - Taste check: about a minute per test year on synthetic data. Peak RSS
@@ -490,7 +535,8 @@ slower (estimate):
 | Fewer than 3 book years | no taste check; the reason in `feed/taste.json`; quality score |
 | No positives | the fit fails; quality score, and the taste check does not pass |
 | Engine fails, reboot | the next `index` run goes on after the last committed batch |
-| Photo without index row | `feed` and its taste check leave the photo out; `feed` counts it per year |
+| Photo without index row | `feed` and its taste check leave the photo out; `feed` counts it per year; the results of the year stay open |
+| Index lost, or new features | `feed` keeps the last feed and exits 1 while the new one covers fewer years; the taste check waits |
 
 ## 8. Security
 

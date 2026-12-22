@@ -267,7 +267,7 @@ The user plans a redesign of the pages (see "Later").
   run. The copies review stays. This is a follow-up: the year page
   stays until then.
 
-Next: steps 11 and 12 (below), then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
+Next: the run on the real library, then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
 people (the faces of Recognize per user) and a hook in Memories.
 
 ## Plan: after the architecture review (2026-12-22)
@@ -339,8 +339,37 @@ Done 2026-12-22, in the pull requests `cloud/feed-engine` and
   score of the feed. A burst measure counts how often a favorite ranks
   first in its burst.
 
-Open: one repository for both parts, and a measure run on the real
-library before step 5.
+### 13. Fixes of the second review (both)
+
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau. A second review of both repositories
+found gaps in the learning, in the taste check and in a thin index.
+Contract 7.
+
+- The nightly fit trains on the newest years with enough favorites of
+  any kind, so the taste keeps learning from the feed. The taste check
+  still tests only on favorites from outside the feed.
+- The burst measure is a paired sign test. It needs 100 bursts and `p`
+  of at most 0.05.
+- A result is open also while the index lacks photos of its year.
+- The feed keeps the last feed while the index lacks more than 5 % of
+  the photos and the new feed covers fewer years. A due taste check
+  waits for the index of its book years. A verdict of another model
+  counts as none.
+- A part takes its picks and best photos from its own photos and from the
+  keepers of its candidates. So a place never loses a motive whose top
+  photo has no place.
+- The home of a year comes from the 12 months that end at the last own
+  GPS photo of the year.
+- A photo with an unknown size is no delete candidate and no keeper.
+- `feed/photos.tsv` holds the etags of each candidate and its keeper.
+  The app compares them at the click.
+- In rueckschau, the index leaves time for the feeds, and the oldest
+  taste check goes first. A restored photo comes back into the feed.
+
+The user keeps two repositories for now (2026-12-22). The run on the
+real library comes after this step and before step 5. It sets the values
+of `params/feed.yaml`.
 
 ## Later
 
@@ -395,6 +424,26 @@ library before step 5.
   - a hint on the button "Favorite": a favorite from the feed does not
     count in the taste check;
   - sharper covers on a phone (a `srcset` with the 1024 preview).
+- **Picks from the burst tops.** In taste mode before a burst pass, the
+  pick and the best photo of one motive can differ. This needs shared
+  photos in a burst. Take the picks from the burst tops and the favorites.
+- **A cap for the number of results.** The adapter refuses a
+  `results.json` above 1 MiB, about 2,850 results. A user with many
+  scopes over many years can pass it, and the feed then stays old. Cap
+  the number in the engine and say so in the status.
+- **Leftovers of the year run.** `years`, `window`, `variant`, the
+  `trips` block, the quota exponent and some generic helpers serve code
+  that is gone. A state needs only the manifest and the scopes. Drop
+  `params.yaml`, and join the manifest with the index in memory in place
+  of the files in `split/`.
+- **Small photos.** Nextcloud makes no 1024 preview for a photo of 1024
+  pixels or less, only the `max` preview. So the index never sees small
+  messenger copies. Let the export fall back to the `max` preview.
+- **A steady taste check.** Near the margin, the feed can change between
+  taste and quality from week to week. After a pass, fall back only when
+  the margin drops below half of the required margin.
+- **PHP tests in CI.** The CI of rueckschau runs no test of the PHP code.
+  Set up PHPUnit with a server and PostgreSQL before step 4.
 - **Junk in the trash review.** Screenshots, receipts and pocket shots
   as delete candidates. It needs the SigLIP 2 text tower or labels of
   the user.
@@ -441,6 +490,3 @@ AppAPI and Talk. Where no app gives a pattern, the defensive default:
   the unlisted uv and python bases, so the CI image is the only path.
 - `image-builder-action` resolves each `FROM` tag itself and refuses a
   `tag@digest` reference.
-- A window holds no home photos, so the trips table of a window needs
-  `trips.home`. The collection `trips` and the variant `event` use the
-  trips.

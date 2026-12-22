@@ -267,7 +267,7 @@ The user plans a redesign of the pages (see "Later").
   run. The copies review stays. This is a follow-up: the year page
   stays until then.
 
-Next: steps 9 to 12 (below), then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
+Next: steps 10 to 12 (below), then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
 people (the faces of Recognize per user) and a hook in Memories.
 
 ## Plan: after the architecture review (2026-12-22)
@@ -279,11 +279,16 @@ the role carry the feed only.
 
 ### 9. Safe delete (both)
 
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau.
+
 - The app moves a file to the trash through the normal delete of
   Nextcloud, so Photos, Memories, Activity and the audit log see it.
   When the trash refuses the file, Nextcloud deletes it for good. The
-  app reports this outcome, and the docs say so.
-- A photo in an album of the user is no delete candidate, as a favorite.
+  app reports this outcome, and the docs say so. The app keeps a file
+  that is larger than the trash takes, the one refusal that it can see
+  before the delete.
+- A photo in an album of any user is no delete candidate, as a favorite.
 - A candidate never has more pixels than its keeper.
 - Inside a burst, the quality score picks the keeper until a burst
   measure of the taste passes (step 12).

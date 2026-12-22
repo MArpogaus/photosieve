@@ -57,8 +57,8 @@ Users and photos:
 2. The Rückschau of a user holds the files of the user and the files
    that others share with the user.
 3. A user with too few favorites gets a ranking by quality: sharpness,
-   exposure and faces. The own score replaces it when the backtest of
-   that user passes.
+   exposure and faces. The own score replaces it when the taste
+   check of that user passes.
 
 Scopes and views:
 
@@ -229,7 +229,7 @@ come next and move the feed too.
   per user, updates the index once on all exports, then runs the target
   `feed` per user. Each user has an own state directory.
 - A nightly timer starts it; step 3 makes it a user unit. The index and
-  the start of a backtest keep to 1 h on the host.
+  the start of a taste check keep to 1 h on the host.
 
 ### 8. Feed pages (rueckschau)
 
@@ -417,14 +417,13 @@ of `params/feed.yaml`.
   pick and the best photo of one motive can differ. This needs shared
   photos in a burst. Take the picks from the burst tops and the favorites.
 - **A cap for the number of results.** The adapter refuses a
-  `results.json` above 1 MiB, about 2,850 results, and a `photos.tsv`
-  above 256 MiB. A user with many
-  scopes over many years can pass it, and the feed then stays old. Cap
+  `photos.tsv` above 256 MiB. A user with 50
+  scopes over 60,000 photos passes it, and the feed then stays old. Cap
   the number in the engine and say so in the status.
 - **Leftovers of the year run.** `years`, `window`, `variant`, the
   `trips` block, the quota exponent and some generic helpers serve code
   that is gone. A state needs only the manifest and the scopes. Drop
-  `params.yaml`, and join the manifest with the index in memory in place
+  `params.yaml` and its checks (`read_years`), and join the manifest with the index in memory in place
   of the files in `split/`.
 - **Small photos.** Nextcloud makes no 1024 preview for a photo of 1024
   pixels or less, only the `max` preview. So the index never sees small

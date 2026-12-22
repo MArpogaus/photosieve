@@ -324,12 +324,13 @@ each year in turn and loads only that year and the training years. A
 photo that has a preview but no index row drops out, as a photo
 without a preview does. Its year keeps its results, and the run prints
 the number of such photos. So a long first index of shared photos does
-not take whole years out of the feed.
+not take whole years out of the feed. An empty manifest gives a feed
+without results: the user has no photos.
 
 A lost index or a new version of the features leaves most photos without
 a current row. So the feed has a floor (`MAX_MISSING` in `run.py`). The
 run keeps the last feed when two things hold. More than 5 % of the
-photos with a preview have no current row, and a year of
+photos with a preview have no current row. A year of
 `feed/results.json` has such photos but no row at all. The run then exits 1,
 writes neither file and prints the counts to stderr. During the first
 index of a user, each year of the last feed keeps its rows. So the floor

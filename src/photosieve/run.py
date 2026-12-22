@@ -445,8 +445,7 @@ def make_feed(
         tables.append(rows)
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
-    table = photo_table(tables).to_csv(sep="\t", index=False)
-    (out / "photos.tsv").write_text(table)
+    photo_table(tables).to_csv(out / "photos.tsv", sep="\t", index=False)
     (out / "results.json").write_text(json.dumps({"results": results}, indent=1))
     print(f"feed: {len(results)} results in {len(years)} years, score {kind}")
     return 0

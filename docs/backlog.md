@@ -418,7 +418,8 @@ of `params/feed.yaml`.
   photos in a burst. Take the picks from the burst tops and the favorites.
 - **A cap for the number of results.** The adapter refuses a
   `photos.tsv` above 256 MiB. A user with 50
-  scopes over 60,000 photos passes it, and the feed then stays old. Cap
+  scopes over 60,000 photos can pass it, and the feed then stays old.
+  With 50 scopes by place, 45,000 photos need 1.8 GB of the 2 GB of the unit. Cap
   the number in the engine and say so in the status.
 - **Leftovers of the year run.** `years`, `window`, `variant`, the
   `trips` block, the quota exponent and some generic helpers serve code

@@ -285,12 +285,12 @@ Done 2026-12-22, in the pull requests `cloud/feed-engine` and
 
 Done 2026-12-22, in the pull requests `cloud/feed-engine` and
 `cloud/feed-pages` of rueckschau. With the new baseline `quality`, the
-margin of the synthetic backtest moves from +0.167 to +0.183.
+margin of the synthetic taste check moves from +0.167 to +0.183.
 
 - Home and trips come from the own photos of the user. Shared photos
   join by date.
-- One quality score for the feed and the backtest. A face adds a small
-  bonus, not a third of the score.
+- One quality score for the feed and the taste check. A face adds a
+  small bonus, not a third of the score.
 - A photo without an index row drops out; its year keeps its results.
 - The tops of each motive and burst come once per year; each result
   filters them. So one photo has one verdict.

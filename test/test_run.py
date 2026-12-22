@@ -77,7 +77,7 @@ class TestYears:
 
 
 class TestPreflight:
-    """The check before the evaluate run covers every variant and test year."""
+    """The check before the evaluate run covers every test year."""
 
     @pytest.fixture
     def evaluate(self, library):
@@ -99,14 +99,6 @@ class TestPreflight:
 
         check.config, check.years, check.params = config, years, params
         return check
-
-    def test_second_variant_is_checked(self, evaluate):
-        """A variant after the first that cannot train exits 2."""
-        config = evaluate.config
-        short = {**config, "train": {**config["train"], "n_years": 1}}
-        evaluate({"a": config})
-        with pytest.raises(ValueError, match="need 2 book years"):
-            evaluate({"a": config, "b": short})
 
     def test_second_test_year_is_checked(self, evaluate):
         """A test year after the first with too few favorites exits 2."""

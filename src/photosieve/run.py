@@ -94,47 +94,6 @@ def _check_number(
         raise ValueError(f"{key} of {name} must be {what}")
 
 
-def _check_surprise(configs: dict) -> None:
-    for name, config in configs.items():
-        share = config["select"].get("surprise", 0)
-        _check_number(
-            share, name, "select.surprise", lambda v: 0 <= v <= 1, "a number in 0..1"
-        )
-
-
-def _check_scene(configs: dict) -> None:
-    for name, config in configs.items():
-        select = config["select"]
-        if "scene_gap_s" not in select and "per_scene" not in select:
-            continue
-        gap = select.get("scene_gap_s")
-        _check_number(
-            gap, name, "select.scene_gap_s", lambda v: v > 0, "a positive number"
-        )
-        cap = select.get("per_scene")
-        _check_number(
-            cap,
-            name,
-            "select.per_scene",
-            lambda v: isinstance(v, int) and v > 0,
-            "a positive integer",
-        )
-
-
-def _check_tau(configs: dict) -> None:
-    for name, config in configs.items():
-        if "motives" not in config:
-            continue
-        for key in ("tau", "copy"):
-            _check_number(
-                config["motives"].get(key),
-                name,
-                f"motives.{key}",
-                lambda v: 0 < v <= 1,
-                "a number in (0, 1]",
-            )
-
-
 def _check_copies(feed: dict) -> None:
     block = feed.get("copies")
     _check_number(
@@ -167,7 +126,6 @@ def _with_user(params: dict, user: User) -> dict:
         "books": {**params["books"], "book_years": user.book_years},
         "assisted": {**params["assisted"], "assisted_years": user.assisted_years},
         "years": sorted({*params["years"], *user.book_years, *user.assisted_years}),
-        "variants": [params["variant"]],
     }
 
 
@@ -429,7 +387,7 @@ def evaluate_variants(
 
 
 def _configs(params: dict, src: Path, manifest: pd.DataFrame) -> dict:
-    names = params["variants"]
+    names = [params.get("variant")]
     _check_names(names)
     configs = {
         n: with_overrides(
@@ -437,9 +395,6 @@ def _configs(params: dict, src: Path, manifest: pd.DataFrame) -> dict:
         )
         for n in names
     }
-    _check_surprise(configs)
-    _check_tau(configs)
-    _check_scene(configs)
     _check_evaluate(manifest, params, configs)
     return configs
 

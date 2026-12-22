@@ -3,8 +3,8 @@
 
 A trip is a run of days away from home, found from the GPS positions of
 the photos. An event is a trip or one day outside trips. The quotas limit
-each event to a share of the suggestions that grows with its photo count
-to the power ``b``; ``b`` is fitted on the favorites of the training years.
+each event to a share of the picks that grows with its photo count to the
+power ``b``.
 """
 
 # %% Imports
@@ -15,7 +15,6 @@ import pandas as pd
 
 # %% Globals
 EARTH_KM = 6371.0088
-EXPONENTS = np.round(np.arange(0, 1.5001, 0.05), 2)
 TRIP_COLUMNS = ("start", "end", "days", "photos", "place", "km")
 
 
@@ -299,39 +298,6 @@ def events(meta: pd.DataFrame, trips: pd.DataFrame) -> np.ndarray:
     label = trip.copy()
     label[outside] = len(trips) + day_label
     return label
-
-
-def fit_exponent(
-    sizes: list[np.ndarray], favorites: list[np.ndarray], grid=EXPONENTS
-) -> float:
-    """Fit ``b`` of quota ∝ n^b by the multinomial likelihood.
-
-    Parameters
-    ----------
-    sizes : list[np.ndarray]
-        Photos per event, one array per training year.
-    favorites : list[np.ndarray]
-        Favorites per event, aligned with ``sizes``.
-    grid : array_like, optional
-        Candidate exponents, by default 0 to 1.5 in steps of 0.05.
-
-    Returns
-    -------
-    float
-        The candidate with the largest likelihood; the smallest on ties.
-    """
-    best, best_ll = float(grid[0]), -np.inf
-    for b in grid:
-        ll = 0.0
-        for n, f in zip(sizes, favorites, strict=True):
-            keep = n > 0
-            log_n = np.log(n[keep])
-            weight = b * log_n
-            norm = np.logaddexp.reduce(weight)
-            ll += float((f[keep] * (weight - norm)).sum())
-        if ll > best_ll + 1e-9:
-            best, best_ll = float(b), ll
-    return best
 
 
 def quotas(sizes: np.ndarray, k: int, b: float, cap: np.ndarray) -> np.ndarray:

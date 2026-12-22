@@ -3,5 +3,4 @@ books:
   book_years: [2022, 2023, 2024, 2025]
 assisted:
   assisted_years: []
-variants: [topk, moment, event]
 variant: moment

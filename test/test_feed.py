@@ -236,7 +236,6 @@ class TestUserParams:
             "books": {"book_years": [2020]},
             "assisted": {"assisted_years": [2020]},
             "variant": "moment",
-            "variants": ["topk", "moment"],
             "window": {2025: ["2025-06-01", "2025-06-30"]},
             "trips": {"home": [48.0, 9.0]},
         }
@@ -246,7 +245,6 @@ class TestUserParams:
             "books": {"book_years": [2021, 2022]},
             "assisted": {"assisted_years": []},
             "variant": "moment",
-            "variants": ["moment"],
             "window": {},
         }
 
@@ -722,7 +720,7 @@ class TestParts:
     def test_trips_carry_the_start_and_the_place(self, trip_years):
         """A trip part has its start date as key and its place."""
         target = trip_years[max(trip_years)]
-        s = _structure(target, variant("event"))
+        s = _structure(target, variant("moment"))
         found = feed.parts(s, Scope("trips", "trip", 1, 10, "days"))
         assert len(found) == len(s.trips) > 0
         for (key, mask, extra), row in zip(found, s.trips.itertuples(), strict=True):
@@ -735,31 +733,31 @@ class TestParts:
         """Removing photos of a part keeps the key of the part."""
         target = trip_years[max(trip_years)]
         scope = Scope("s", by, 1, 10, "top")
-        found = feed.parts(_structure(target, variant("event")), scope)
+        found = feed.parts(_structure(target, variant("moment")), scope)
         key, mask, _ = max(found, key=lambda part: int(part[1].sum()))
         rows = np.flatnonzero(mask)
         keep = np.ones(len(mask), dtype=bool)
         keep[rows[1::2]] = False
         fewer = _drop(target, keep)
-        after = feed.parts(_structure(fewer, variant("event")), scope)
+        after = feed.parts(_structure(fewer, variant("moment")), scope)
         assert key in {k for k, _, _ in after}
 
     def test_trip_key_stays_while_its_first_day_stays(self, trip_years):
         """Removing photos after the first day of a trip keeps its key."""
         target = trip_years[max(trip_years)]
         scope = Scope("s", "trip", 1, 10, "top")
-        s = _structure(target, variant("event"))
+        s = _structure(target, variant("moment"))
         key, mask, _ = max(feed.parts(s, scope), key=lambda part: int(part[1].sum()))
         later = np.flatnonzero(mask & (s.day != key))
         keep = np.ones(len(mask), dtype=bool)
         keep[later[1::2]] = False
-        after = feed.parts(_structure(_drop(target, keep), variant("event")), scope)
+        after = feed.parts(_structure(_drop(target, keep), variant("moment")), scope)
         assert key in {k for k, _, _ in after}
 
     def test_places_have_a_hashed_key(self, trip_years):
         """A place part has the year and a hash of the name as key."""
         target = trip_years[max(trip_years)]
-        s = _structure(target, variant("event"))
+        s = _structure(target, variant("moment"))
         found = feed.parts(s, Scope("places", "place", 1, 10, "top"))
         assert found
         for key, mask, extra in found:

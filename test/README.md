@@ -33,14 +33,12 @@ The tests of the Nextcloud app and the host scripts are in the
 | `test_features.py` | dHash, sharpness and exposure, embedders, sha256 check, unreadable previews, the features of one batch |
 | `test_index.py` | One row per photo, current rows, replaced rows, retried unreadable previews, whole batches on a stop, read-only readers, year loading |
 | `test_models.py` | Moments, rule recovery, PU mask, selection |
-| `test_metrics.py` | Recall, baselines, test years, label-leak guard, no positives stop the fit, backtest pass and fail, the measures of the motive variant |
+| `test_metrics.py` | Recall, baselines, test years, label-leak guard, no positives stop the fit, backtest pass and fail, the report |
 | `test_pyproject.py` | The build pins: `[build-system]` and the `build` group agree |
 | `test_simulations.py` | Regeneration, the bytes with trips, the planted favorites, planted trips that leave the other photos |
-| `test_motives.py` | Motive clusters (complete linkage, copies across events, smallest fileid), the fixed tau and copy, the motive variant |
-| `test_surprise.py` | The surprise budget, the quality floor, the stable draw |
-| `test_scenes.py` | Scene ids and the gap limit, the cap with kept favorites, refill and surprise, the backtest |
+| `test_motives.py` | Motive clusters (complete linkage, copies across events, smallest fileid), the reference clusters of sklearn |
 | `test_copies.py` | The strict-copy groups: link rule, keeper, order, blocks |
-| `test_trips.py` | Distances, home, trip detection on planted trips, events, the quota exponent and limits, the event selection, `params.yaml` overrides |
+| `test_trips.py` | Distances, home, trip detection on planted trips, events, the quotas, the event selection, `params.yaml` overrides |
 | `test_feed.py` | The rules of `scopes.yaml` and the cases of `golden/scopes.json`, the years of a user, the quality score, bursts, motives and the 3 views, the parts and their keys, the files of `feed` and their golden columns and keys, the taste model and its fallbacks, the check of `copies.cos` in `params/feed.yaml` |
 | `test_pipeline.py` | S5: the driver through the entry point: index and feed, a rerun that indexes nothing, reordered rows, a window, evaluate, a deadline, config checks (target, variant name, book years, assisted years), photos without an index row, the feed of a user with a shared index |
 | `test_golden.py` | The golden files of `test/golden/`: the evaluate report of one small run, a sample of manifest rows and the manifest reader |

@@ -11,13 +11,6 @@ def _meta(epoch, dhash):
     return pd.DataFrame({"epoch": epoch, "dhash": np.asarray(dhash, np.uint64)})
 
 
-def test_variants_differ_only_in_selection():
-    """The variants share training and moments, so the backtest compares picks."""
-    topk, moment = variant("topk"), variant("moment")
-    assert topk["select"] != moment["select"]
-    assert {**topk, "select": None} == {**moment, "select": None}
-
-
 class TestMoments:
     """Moment labels from a join rule."""
 

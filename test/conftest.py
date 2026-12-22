@@ -2,20 +2,10 @@
 
 from pathlib import Path
 
-import numpy as np
 import pytest
 import yaml
 
-from photosieve import (
-    data,
-    features,
-    index,
-    metrics,
-    motives,
-    run,
-    simulations,
-)
-from photosieve.trips import TripRule, detect, events
+from photosieve import data, features, index, run, simulations
 
 REPO = Path(__file__).resolve().parents[1]
 SEED = 0
@@ -34,33 +24,6 @@ def library(tmp_path_factory) -> tuple[Path, dict]:
     path = tmp_path_factory.mktemp("library")
     truth = simulations.warm_taste(path, seed=SEED)
     return path, truth
-
-
-def merging_motive() -> dict:
-    """Variant motive with tau fixed at 0.95, so the events change the motives."""
-    config = variant("motive")
-    config["motives"] = {"tau": 0.95, "copy": 1.0}
-    return config
-
-
-def true_inputs(years: dict, year: int, books: list[int], config: dict) -> dict:
-    """Ranker, scores and labels of one year; the ``zero`` labels hold one event."""
-    ranker, moment, score = metrics.blind_rank(years, year, books, [], config)
-    target = years[year]
-    event = events(target.meta, detect(target.meta, TripRule.from_config(config)))
-    zero = np.zeros_like(event)
-    tau = ranker.tau
-
-    def group(label):
-        if tau is None:
-            return moment
-        return motives.motives(target.fileid, target.emb, label, tau, ranker.copy)
-
-    return {
-        "ranker": ranker, "target": target, "moment": moment, "score": score,
-        "event": event, "group": group(event),
-        "zero": zero, "zero_group": group(zero),
-    }  # fmt: skip
 
 
 def _build_state(lib: Path, truth: dict, root: Path) -> Path:

@@ -136,16 +136,16 @@ def test_reordered_rows_keep_features(run):
 
 
 def test_evaluate(run):
-    """The evaluate target runs every variant; the planted taste passes."""
+    """The evaluate target runs the variant only; the planted taste passes."""
     run("index")
     proc = run("evaluate")
     assert "variant moment" in proc.stdout
     assert ": pass" in proc.stdout
-    assert (run.state / "evaluate" / "topk.json").exists()
-    assert "variant event" in (run.state / "evaluate" / "event.txt").read_text()
-    event = json.loads((run.state / "evaluate" / "event.json").read_text())
-    assert event["trips"]["away_km"] == 77
-    assert "without preview" in (run.state / "evaluate" / "moment.txt").read_text()
+    out = run.state / "evaluate"
+    assert sorted(p.name for p in out.iterdir()) == ["moment.json", "moment.txt"]
+    moment = json.loads((out / "moment.json").read_text())
+    assert moment["trips"]["away_km"] == 77
+    assert "without preview" in (out / "moment.txt").read_text()
 
 
 def test_assisted_years_reach_the_backtest(library, tmp_path):
@@ -176,7 +176,7 @@ def test_assisted_years_reach_the_backtest(library, tmp_path):
             "years must be a list of at most 100 unique 4-digit",
         ),
         (("feed",), {"variant": "../x"}, "bad variant name '../x'"),
-        (("evaluate",), {"variants": ["moment", "../x"]}, "bad variant name '../x'"),
+        (("evaluate",), {"variant": "../x"}, "bad variant name '../x'"),
         (("feed",), {"variant": "moment/../x"}, "bad variant name 'moment/../x'"),
         (("feed",), {"variant": "moment\n"}, "bad variant name 'moment\\n'"),
         (("feed",), {"variant": "moment x"}, "bad variant name 'moment x'"),
@@ -439,107 +439,3 @@ def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
     proc = run("feed", check=False)
     assert proc.returncode == 2
     assert "scopes.yaml: book_years must be a list" in proc.stderr
-
-
-@pytest.mark.parametrize("share", [1.5, -0.1, "x", None, True, [0.2]])
-def test_surprise_outside_zero_to_one_stops_the_run(library, tmp_path, share):
-    """A select.surprise that is no number in 0..1 exits 2 before any split."""
-    run = _setup(tmp_path, library)
-    path = run.src / "params" / "moment.yaml"
-    config = yaml.safe_load(path.read_text())
-    config["select"]["surprise"] = share
-    path.write_text(yaml.safe_dump(config))
-    proc = run("evaluate", check=False)
-    assert proc.returncode == 2
-    assert "select.surprise of moment must be a number in 0..1" in proc.stderr
-    assert "Traceback" not in proc.stderr
-    assert not (run.state / "split").exists()
-
-
-@pytest.mark.parametrize("tau", [0, 1.5, -0.2, "x", None, True, [0.9]])
-def test_tau_outside_zero_to_one_stops_the_run(library, tmp_path, tau):
-    """A motives.tau that is no number in (0, 1] exits 2 before any split."""
-    run = _setup(tmp_path, library, variants=["motive"])
-    path = run.src / "params" / "motive.yaml"
-    config = yaml.safe_load(path.read_text())
-    config["motives"]["tau"] = tau
-    path.write_text(yaml.safe_dump(config))
-    proc = run("evaluate", check=False)
-    assert proc.returncode == 2
-    assert "motives.tau of motive must be a number in (0, 1]" in proc.stderr
-    assert "Traceback" not in proc.stderr
-    assert not (run.state / "split").exists()
-
-
-@pytest.mark.parametrize("tau", [1, 1.0, 0.01, 0.9])
-def test_tau_in_zero_to_one_passes_the_check(tau):
-    """The check accepts every number above 0 up to and including 1."""
-    driver._check_tau({"motive": {"motives": {"tau": tau, "copy": 0.95}}, "moment": {}})
-
-
-@pytest.mark.parametrize("copy", [0, 1.5, -0.2, "x", None, True, [0.9]])
-def test_copy_outside_zero_to_one_stops_the_run(library, tmp_path, copy):
-    """A motives.copy that is no number in (0, 1] exits 2 before any split."""
-    run = _setup(tmp_path, library, variants=["motive"])
-    path = run.src / "params" / "motive.yaml"
-    config = yaml.safe_load(path.read_text())
-    config["motives"]["copy"] = copy
-    path.write_text(yaml.safe_dump(config))
-    proc = run("evaluate", check=False)
-    assert proc.returncode == 2
-    assert "motives.copy of motive must be a number in (0, 1]" in proc.stderr
-    assert "Traceback" not in proc.stderr
-    assert not (run.state / "split").exists()
-
-
-@pytest.mark.parametrize("copy", [1, 1.0, 0.01, 0.95])
-def test_copy_in_zero_to_one_passes_the_check(copy):
-    """The check accepts every number above 0 up to and including 1."""
-    motives = {"tau": 0.9, "copy": copy}
-    driver._check_tau({"motive": {"motives": motives}, "moment": {}})
-
-
-@pytest.mark.parametrize(
-    ("key", "value", "message"),
-    [
-        ("scene_gap_s", 0, "select.scene_gap_s of motive must be a positive number"),
-        ("scene_gap_s", -5, "select.scene_gap_s of motive must be a positive number"),
-        ("scene_gap_s", "x", "select.scene_gap_s of motive must be a positive number"),
-        ("scene_gap_s", None, "select.scene_gap_s of motive must be a positive number"),
-        ("scene_gap_s", True, "select.scene_gap_s of motive must be a positive number"),
-        ("per_scene", 0, "select.per_scene of motive must be a positive integer"),
-        ("per_scene", 1.5, "select.per_scene of motive must be a positive integer"),
-        ("per_scene", -1, "select.per_scene of motive must be a positive integer"),
-        ("per_scene", "2", "select.per_scene of motive must be a positive integer"),
-        ("per_scene", None, "select.per_scene of motive must be a positive integer"),
-        ("per_scene", True, "select.per_scene of motive must be a positive integer"),
-    ],
-)
-def test_bad_scene_keys_stop_the_run(library, tmp_path, key, value, message):
-    """A scene key that is no positive number or integer exits 2 before any split."""
-    run = _setup(tmp_path, library, variants=["motive"])
-    path = run.src / "params" / "motive.yaml"
-    config = yaml.safe_load(path.read_text())
-    config["select"][key] = value
-    path.write_text(yaml.safe_dump(config))
-    proc = run("evaluate", check=False)
-    assert proc.returncode == 2
-    assert message in proc.stderr
-    assert "Traceback" not in proc.stderr
-    assert not (run.state / "split").exists()
-
-
-@pytest.mark.parametrize("other", ["scene_gap_s", "per_scene"])
-def test_one_scene_key_alone_stops_the_run(other):
-    """The cap needs both keys: a missing one fails the check."""
-    values = {"scene_gap_s": 600, "per_scene": 2}
-    select = {k: v for k, v in values.items() if k != other}
-    with pytest.raises(ValueError, match=f"select.{other} of motive"):
-        driver._check_scene({"motive": {"select": select}})
-
-
-@pytest.mark.parametrize(("gap", "cap"), [(1, 1), (0.5, 3), (600, 2), (86400.0, 10)])
-def test_scene_keys_pass_the_check(gap, cap):
-    """The check accepts a positive number and a positive integer; no keys pass too."""
-    select = {"scene_gap_s": gap, "per_scene": cap}
-    driver._check_scene({"motive": {"select": select}, "moment": {"select": {}}})

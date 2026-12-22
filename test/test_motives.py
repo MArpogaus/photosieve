@@ -135,7 +135,7 @@ class TestMotives:
     def test_labels_equal_sklearn_on_the_library(self, years, library):
         """Every grid tau gives the partition of sklearn's complete linkage."""
         _, truth = library
-        rule = TripRule.from_config(variant("motive"))
+        rule = TripRule.from_config(variant("moment"))
         for tau in [0.95, 0.9, 0.8, 0.6]:
             for name in truth["years"]:
                 y = years[name]
@@ -162,16 +162,3 @@ def _reference(y, event, tau):
             mine = rows[label == c]
             out[mine] = y.fileid[mine].min()
     return out
-
-
-class TestVariant:
-    """The motive variant on the synthetic library."""
-
-    def test_differs_from_event_by_the_motives_block(self):
-        """Motive is the event variant plus a motives block and surprise."""
-        motive, event = variant("motive"), variant("event")
-        assert "motives" in motive
-        extra = {"surprise": 0.2, "scene_gap_s": 600, "per_scene": 2}
-        assert motive["select"] == {**event["select"], **extra}
-        drop = {"motives": None, "select": None}
-        assert {**motive, **drop} == {**event, **drop}

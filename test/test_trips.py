@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from photosieve import data, simulations, trips
-from photosieve.models import Ranker, choose, select, select_events
+from photosieve.models import select_events
 
 HOME = (50.0, 10.0)
 AWAY = (41.15, -8.6)
@@ -217,23 +217,7 @@ class TestEvents:
 
 
 class TestQuotas:
-    """Exponent fit and quotas."""
-
-    @pytest.mark.parametrize("b", [0.3, 0.7, 1.0])
-    def test_fit_recovers_planted_exponent(self, b):
-        """Favorites drawn with share n^b give back b within one step."""
-        rng = np.random.default_rng(0)
-        sizes, favorites = [], []
-        for _ in range(4):
-            n = rng.integers(1, 400, size=150)
-            p = n**b / (n**b).sum()
-            sizes.append(n)
-            favorites.append(rng.multinomial(400, p))
-        assert trips.fit_exponent(sizes, favorites) == pytest.approx(b, abs=0.051)
-
-    def test_flat_likelihood_gives_the_smallest_exponent(self):
-        """Without favorites every exponent fits alike; the smallest wins."""
-        assert trips.fit_exponent([np.array([1, 5, 20])], [np.zeros(3)]) == 0.0
+    """Quotas."""
 
     def test_quotas_round_the_share_up(self):
         """Uncapped quotas are the shares rounded up; they cover every slot."""
@@ -293,33 +277,3 @@ class TestSelectEvents:
         event = np.array([0, 0, 0, 0, 1, 1, 1, 1])
         got = select_events(fileid, score, moment, event, 4, 0.0, keep=[0])
         np.testing.assert_array_equal(got, [0, 1, 4, 5])
-
-
-class TestWiring:
-    """The variant switch."""
-
-    def _year(self):
-        days = [("2024-01-01", HOME, 3), ("2024-01-02", HOME, 3)]
-        days += [(f"2024-06-{d:02d}", AWAY, 4) for d in range(1, 6)]
-        meta = _meta(days)
-        score = np.where(meta["lat"] == AWAY[0], 10.0, 1.0) + meta["fileid"] / 1000
-        moment = np.arange(len(meta))
-        return meta, score.to_numpy(), moment
-
-    def test_exponent_switches_to_event_limits(self):
-        """With b = 0 each of 3 events may take 2 of 6; without b the trip takes 6."""
-        meta, score, moment = self._year()
-        config = {"select": {"per_moment": True}, "trips": {"home": list(HOME)}}
-        plain = Ranker(rule=None, pipeline=None, years=[])
-        limited = Ranker(rule=None, pipeline=None, years=[], exponent=0.0)
-        ids = meta["fileid"].to_numpy()
-        on_trip = set(ids[meta["lat"] == AWAY[0]])
-        event = trips.events(
-            meta, trips.detect(meta, trips.TripRule.from_config(config))
-        )
-        got_plain = choose(plain, meta, score, moment, event, 6, config)
-        got_limited = choose(limited, meta, score, moment, event, 6, config)
-        np.testing.assert_array_equal(got_plain, select(ids, score, moment, 6, True))
-        assert set(got_plain) <= on_trip
-        assert len(set(got_limited) & on_trip) == 2
-        assert len(got_limited) == 6

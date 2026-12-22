@@ -18,8 +18,8 @@ favorites only. The spread ``days`` gives each day an equal share of the
 size. ``best`` holds the top photo of each motive among the top photos of its
 bursts. ``delete`` holds the
 own photos of each burst except its top own photo, worst first, without
-favorites and without photos that have more pixels than that top photo.
-Each of them names that top own photo as its keeper. A photo that
+favorites and without photos that have more pixels than that top photo or
+an unknown size. Each of them names that top own photo as its keeper. A photo that
 another user shares is never a delete candidate and never keeps an own
 photo out of the view. A burst is the part of a moment inside one
 motive. A favorite is the top photo of its motive or burst. Else the
@@ -269,7 +269,8 @@ def _verdicts(
     keeper = np.full(len(target.fileid), -1, np.int64)
     keeper[rest] = pd.Series(tops, index=burst[tops]).loc[burst[rest]].to_numpy()
     pixels = meta["w"].to_numpy(np.int64) * meta["h"].to_numpy(np.int64)
-    keeper[rest[pixels[rest] > pixels[keeper[rest]]]] = -1
+    stays = (pixels[rest] == 0) | (pixels[rest] > pixels[keeper[rest]])
+    keeper[rest[stays]] = -1
     small = np.flatnonzero(copy_of >= 0)
     larger = copy_of[small]
     keeper[small] = np.where(keeper[larger] >= 0, keeper[larger], larger)

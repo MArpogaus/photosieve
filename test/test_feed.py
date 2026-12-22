@@ -708,6 +708,30 @@ class TestStructure:
         assert target.fileid[equal] in after["delete"]
         assert len(after["delete"]) == len(found["delete"]) - 1
 
+    @pytest.mark.parametrize("sides", [["w"], ["h"], ["w", "h"]])
+    def test_a_photo_with_an_unknown_size_is_no_candidate(self, years, sides):
+        """A width or height of 0 means that the photo may be the larger one."""
+        s, _, order = self._burst_without_favorites(years, 3)
+        assert (s.keeper[order[1:]] == order[0]).all()
+        meta = s.target.meta.copy()
+        meta.loc[order[1], sides] = 0
+        after = _structure(replace(s.target, meta=meta))
+        assert after.keeper[order[1]] == -1
+        assert (after.keeper[order[2:]] == order[0]).all()
+
+    def test_a_photo_with_an_unknown_size_is_no_keeper(self, years):
+        """It keeps no other shot of its burst and no strict copy."""
+        s, members, order = self._burst_without_favorites(years, 2)
+        top = order[0]
+        copy = top + 1 if top + 1 in members else top - 1
+        meta, emb = s.target.meta.copy(), s.target.emb.copy()
+        meta.loc[copy, "epoch"] = meta["epoch"].iloc[top]
+        meta.loc[copy, ["w", "h"]] = [2000, 1500]
+        meta.loc[top, ["w", "h"]] = 0
+        emb[copy] = emb[top]
+        s = _structure(replace(s.target, meta=meta, emb=emb))
+        assert (s.keeper[members] == -1).all()
+
     def test_a_second_favorite_of_a_burst_is_no_delete_candidate(self, years):
         """Two favorites of one burst both stay out of the view delete."""
         target = years[max(years)]

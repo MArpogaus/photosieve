@@ -153,8 +153,7 @@ One timer already starts the index and then the feed at 03:30.
 
 - All units run in the systemd manager of the service user. No root
   units, no `/etc/rueckschau.env`, no `--machine=` hops.
-- The 36 h run limit and the 37 h stale rule go away: a run has a budget
-  of 1 h.
+- A run has a budget of 1 h, a limit of 3 h, and is stale after 4 h.
 
 ### 4. occ as the one interface (rueckschau)
 
@@ -434,11 +433,14 @@ of `params/feed.yaml`.
   the margin drops below half of the required margin.
 - **PHP tests in CI.** The CI of rueckschau runs no test of the PHP code.
   Set up PHPUnit with a server and PostgreSQL before step 4.
-- **Small points of the app.** The journal file grows without a limit and
-  has no reader. The two feed files change in two moves, not in one step.
-  After a database error, the list of favorites is empty instead of
+- **Small points of the app.** The two feed files change in two moves,
+  not in one step. After a database error, the list of favorites is empty instead of
   unreadable. The settings do not say that the files of group folders and
   external storages stay out.
+- **A signing key of its own.** All images of the author share one key,
+  so a leak in one repository signs an image for each of them. Give
+  photosieve its own key, and let the host accept that key only for this
+  image.
 - **Junk in the trash review.** Screenshots, receipts and pocket shots
   as delete candidates. It needs the SigLIP 2 text tower or labels of
   the user.

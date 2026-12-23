@@ -3,8 +3,9 @@
 import numpy as np
 import pandas as pd
 import pytest
+import simulations
 
-from photosieve import data, simulations, trips
+from photosieve import data, trips
 from photosieve.models import select_events
 
 HOME = (50.0, 10.0)

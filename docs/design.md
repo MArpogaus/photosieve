@@ -139,8 +139,7 @@ Python package `photosieve` with a small driver. Layout:
   `models.py` (moments, training, scoring, selection), `motives.py`
   (motives), `copies.py` (strict copies) and `trips.py` (home, trips and
   events). Then `feed.py` (the scopes and their results), `metrics.py`
-  (recall, baselines, report table), `run.py` (the driver) and
-  `simulations.py` (synthetic data with known truth).
+  (recall, baseline, report table), and `run.py` (the driver).
 - `params.yaml` (template of the host values), `scopes.yaml` (template
   of the scopes), `params/features.yaml` (image values),
   `params/feed.yaml` (burst rule, motives and taste check of the feed) and
@@ -411,9 +410,7 @@ of the scopes or the delete of photos.
   stay as they are.
 - K = |favorites of the test year| and 2 × |favorites of the test
   year|, favorites without a preview included. Metrics: recall@K and moment recall@K.
-- Baselines: random; uniform in time with at most 1 per moment; the
-  quality score of the feed with moment dedupe. Only the quality score
-  decides. The other 2 baselines give context.
+- Baseline: the quality score of the feed with moment dedupe.
 - Decision: the variant `moment` beats the quality score at
   recall@2×|fav| by at least 0.10 in the mean over test years. Only a
   variant with one photo per moment can pass.
@@ -443,7 +440,7 @@ of the scopes or the delete of photos.
   `summary`, `coverage`, `decision` and `burst` (with `p`). Too few book years or
   a failed fit give a verdict with a `reason` that does not pass.
   `feed/taste.txt` is the report for a person: one table of the
-  variant and the baselines, the margin and the burst measure, each
+  variant and the baseline, the margin and the burst measure, each
   with "pass" or "fail".
 - Only aggregates leave the host, and only when the user shares them.
 
@@ -487,9 +484,9 @@ of the scopes or the delete of photos.
 
 ## 5. Tests
 
-- `simulations.py` writes a seeded manifest, tiny previews and
+- `test/simulations.py` writes a seeded manifest, tiny previews and
   `truth.json` with a planted taste rule. Tests: recall on the planted
-  truth beats the baselines. Permuted labels of the test year do not
+  truth beats the baseline. Permuted labels of the test year do not
   change the selection. Without positives the fit fails. The results hold
   only photos of the manifest. Reordered manifest rows index nothing
   again (S5).
@@ -538,9 +535,11 @@ slower (estimate):
 - Engine: no network, no capabilities, read-only root, no secrets;
   previews read-only, own state `:Z`.
 - Supply chain: packages from `uv.lock` (only wheels, see 3.2),
-  pinned models, `.containerignore` keeps photos and fixtures out. CI:
-  `MArpogaus/image-builder-action` builds, verifies and pins every base
-  image and attaches SLSA provenance. It signs in the environment
+  pinned models, `.containerignore` keeps photos and fixtures out. The
+  `Containerfile` pins each base image by digest. No check of a
+  signature runs on the base images. CI:
+  `MArpogaus/image-builder-action` builds the image and attaches SLSA
+  provenance. It signs in the environment
   `release` with its secret `SIGNING_SECRET`, the key of `cosign.pub`,
   which other images of the author share. The environment admits only
   `main`, `dev` and `v*` tags. The step 1 commands pin the image by digest. Only the provenance
@@ -549,6 +548,10 @@ slower (estimate):
   certificate identity. Its `watch-jobs` value matches no job of the run,
   so the attester waits for no other job. A tag on the provenance
   referrer keeps the registry from removing it.
+- CI tools: a commit pins each other action and each hook. `setup-uv`
+  takes only a uv archive with a known checksum. `zizmor` checks the
+  workflows. Dependabot offers an update only after 7 days. Pip installs
+  the Python hooks without hashes, but their job holds no secret.
 
 ## 9. Build order and spikes
 

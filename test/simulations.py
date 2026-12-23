@@ -209,6 +209,17 @@ def _write_manifest(path: Path, rows: list[list]) -> None:
 
 
 # %% Public functions
+def _planned_moments(rng, trip_rng, years, per_year, taste, trips):
+    trips_per_year, moments_per_year = per_year
+    for year in years:
+        plan = _plan_trips(trip_rng, year, trips_per_year) if trips_per_year else []
+        trips.extend(_trip_record(trip) for trip in plan)
+        for is_liked, shots in _year_moments(
+            rng, trip_rng, year, plan, moments_per_year, taste
+        ):
+            yield plan, is_liked, shots
+
+
 def warm_taste(
     outdir: Path,
     seed: int = 0,
@@ -260,25 +271,18 @@ def warm_taste(
     taste = (hue_center, hue_halfwidth, p_like_warm, p_like_other)
     previews = outdir / "previews"
     rows, moment_of, liked, trips = [], {}, [], []
-    moment_id = 0
-    for year in years:
-        plan = _plan_trips(trip_rng, year, trips_per_year) if trips_per_year else []
-        trips.extend(_trip_record(trip) for trip in plan)
-        for is_liked, shots in _year_moments(
-            rng, trip_rng, year, plan, moments_per_year, taste
-        ):
-            if is_liked:
-                liked.append(moment_id)
-            for shot in shots:
-                fileid = FIRST_FILEID + len(rows)
-                position = _position(
-                    plan, trip_rng, int(shot[0]) + UTC_OFFSET_S, gps_share
-                )
-                rows.append(
-                    _photo_row(seed, fileid, shot, previews, missing_share, position)
-                )
-                moment_of[fileid] = moment_id
-            moment_id += 1
+    per_year = (trips_per_year, moments_per_year)
+    moments = _planned_moments(rng, trip_rng, years, per_year, taste, trips)
+    for moment_id, (plan, is_liked, shots) in enumerate(moments):
+        if is_liked:
+            liked.append(moment_id)
+        for shot in shots:
+            fileid = FIRST_FILEID + len(rows)
+            position = _position(plan, trip_rng, int(shot[0]) + UTC_OFFSET_S, gps_share)
+            rows.append(
+                _photo_row(seed, fileid, shot, previews, missing_share, position)
+            )
+            moment_of[fileid] = moment_id
     outdir.mkdir(parents=True, exist_ok=True)
     _write_manifest(outdir / "manifest.tsv", rows)
     truth = {

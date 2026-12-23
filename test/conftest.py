@@ -3,9 +3,10 @@
 from pathlib import Path
 
 import pytest
+import simulations
 import yaml
 
-from photosieve import data, features, index, run, simulations
+from photosieve import data, features, index, run
 
 REPO = Path(__file__).resolve().parents[1]
 SEED = 0

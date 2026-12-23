@@ -40,35 +40,15 @@ class TestRecall:
         assert got == 0.5
 
 
-class TestBaselines:
-    """The three baselines."""
+class TestBaseline:
+    """The baseline, the quality score of the feed."""
 
-    fileid = np.arange(100, 110)
-    moment = np.array([0, 0, 0, 1, 2, 2, 3, 4, 4, 4])
-
-    def test_time_one_per_moment(self):
-        """Time baseline spreads over moments, one photo each."""
-        got = metrics.baseline_time(self.fileid, self.moment, 3)
-        picked = self.moment[np.isin(self.fileid, got)]
-        assert len(got) == 3
-        assert len(set(picked)) == 3
-        assert picked[0] == 0
-        assert picked[-1] == 4
-
-    def test_time_caps_at_moments(self):
-        """Time baseline never picks more photos than moments."""
-        assert len(metrics.baseline_time(self.fileid, self.moment, 50)) == 5
-
-    def test_random_size_and_seed(self):
-        """Random baseline draws K distinct photos, fixed by the seed."""
-        a = metrics.baseline_random(self.fileid, 4, seed=1)
-        assert len(set(a)) == 4
-        np.testing.assert_array_equal(a, metrics.baseline_random(self.fileid, 4, 1))
+    fileid = np.arange(100, 103)
 
     def test_quality_prefers_sharp(self):
         """Quality baseline picks the sharpest photo of a moment."""
         meta = pd.DataFrame({
-            "fileid": self.fileid[:3], "sharpness": [1.0, 3.0, 2.0],
+            "fileid": self.fileid, "sharpness": [1.0, 3.0, 2.0],
             "dark": [0.0] * 3, "bright": [0.0] * 3, "faces": [0] * 3,
         })  # fmt: skip
         got = metrics.baseline_quality(meta, np.zeros(3, int), 2)
@@ -77,12 +57,12 @@ class TestBaselines:
     def test_quality_is_the_score_of_the_feed(self):
         """The baseline orders the photos by the quality score of the feed."""
         meta = pd.DataFrame({
-            "fileid": self.fileid[:3], "sharpness": [2.0, 2.0, 1.0],
+            "fileid": self.fileid, "sharpness": [2.0, 2.0, 1.0],
             "dark": [0.5, 0.0, 0.0], "bright": [0.0] * 3, "faces": [0, 0, 1],
         })  # fmt: skip
         got = metrics.baseline_quality(meta, np.arange(3), 3)
         order = np.argsort(-feed.quality_score(meta), kind="stable")
-        np.testing.assert_array_equal(got, self.fileid[:3][order])
+        np.testing.assert_array_equal(got, self.fileid[order])
 
 
 class TestTrainingYears:
@@ -263,7 +243,7 @@ class TestTasteCheck:
         assert result["decision"]["pass"]
         assert result["summary"]["model"]["recall@2fav"] >= 0.6
         assert result["book_years"] == truth["years"]
-        assert set(result["summary"]) == {"model", "quality", "random", "time"}
+        assert set(result["summary"]) == {"model", "quality"}
         assert 0 < result["burst"]["bursts"] < metrics.BURST_MIN
         assert not result["burst"]["pass"]
 
@@ -308,13 +288,12 @@ class TestTasteCheck:
         assert photos == len(kept) + sum(len(d.missing) for d in marked.values())
 
     def test_the_quality_score_decides(self, years, monkeypatch):
-        """The margin is over the quality score; random and time only inform."""
+        """The margin is over the quality score."""
         empty = np.zeros(0, np.int64)
         monkeypatch.setattr(metrics, "baseline_quality", lambda meta, m, k: empty)
         result = _check(years)
         summary = result["summary"]
         assert summary["quality"]["recall@2fav"] == 0
-        assert summary["time"]["recall@2fav"] > 0
         assert result["decision"]["margin"] == pytest.approx(
             summary["model"]["recall@2fav"], abs=1e-4
         )

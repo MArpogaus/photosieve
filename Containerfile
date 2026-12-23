@@ -1,6 +1,6 @@
 FROM ghcr.io/astral-sh/uv:0.11.32 AS uv
 
-FROM docker.io/library/python:3.13-slim-trixie AS build
+FROM docker.io/library/python:3.15-slim-trixie AS build
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
 	UV_LINK_MODE=copy \
@@ -24,7 +24,7 @@ ARG VERSION=0.0.0
 RUN SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION#v} uv build --wheel --no-build-isolation --python /opt/build-venv/bin/python --out-dir /tmp/dist \
 	&& uv pip install --python /opt/photosieve/venv/bin/python --no-deps /tmp/dist/*.whl
 
-FROM docker.io/library/python:3.13-slim-trixie
+FROM docker.io/library/python:3.15-slim-trixie
 LABEL org.opencontainers.image.source="https://github.com/MArpogaus/photosieve" \
 	org.opencontainers.image.title="photosieve" \
 	org.opencontainers.image.description="photosieve: photo suggestions for Nextcloud" \

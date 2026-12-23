@@ -6,7 +6,7 @@ Install the package in editable mode with its development dependencies,
 then install the pre-commit hooks for all three stages:
 
 ```
-uv sync --extra develop
+uv sync --extra develop --group hooks
 pre-commit install --install-hooks -t pre-commit -t commit-msg -t pre-push
 ```
 

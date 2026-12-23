@@ -1,361 +1,57 @@
-"""Tests of photosieve.run: the per-photo cache, the checkpoint and the split window."""
+"""Tests of photosieve.run: the checks, the split window and the stop of the index."""
 
-import numpy as np
-import pandas as pd
+import os
+import re
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import textwrap
+import time
+from contextlib import closing
+from types import SimpleNamespace
+
 import pytest
 import yaml
-from conftest import variant
+from conftest import FEATURES, MODEL, REPO, variant
 
-from photosieve import data, features, models, run
+from photosieve import data, features, index, models, run
+from photosieve.collection import Collection
 
-FEATURES = {"model_sha256": "", "features_version": 1}
+WAIT = 60
 
 
-class Counting(features.ThumbEmbedder):
-    """Thumb embedder that counts the images it embeds and can fail."""
+class Clocked(features.ThumbEmbedder):
+    """Thumb embedder that moves a fake clock by ten seconds per batch."""
 
-    def __init__(self, fail_after: int | None = None):
-        self.seen = 0
-        self.fail_after = fail_after
+    def __init__(self, now: list[float]):
+        self.now = now
 
     def __call__(self, images):
-        """Embed images; raise once more than ``fail_after`` images were seen."""
-        if self.fail_after is not None and self.seen >= self.fail_after:
-            raise KeyboardInterrupt
-        self.seen += len(images)
+        """Embed the images and move the clock."""
+        self.now[0] += 10
         return super().__call__(images)
 
 
 @pytest.fixture
 def stage(library, tmp_path):
-    """Return a state with the split of one year, its year and its preview root."""
+    """Return a state, the manifest, one year and the features of its previews."""
     lib, truth = library
     year = truth["years"][1]
     manifest = data.read_manifest(lib / "manifest.tsv")
-    data.split_year(manifest, year, tmp_path / "split")
-    features_ = {**FEATURES, "previews": lib / "previews"}
-    return tmp_path, year, features_
+    feats = {**FEATURES, "weights": "", "previews": str(lib / "previews")}
+    return tmp_path, manifest, year, feats
 
 
-def _list(state, year):
-    return data.read_list(state / "split" / f"{year}.list.tsv")
+def _rows(state):
+    with closing(sqlite3.connect(state / index.FILE)) as con:
+        return con.execute("SELECT COUNT(*) FROM photo").fetchone()[0]
 
 
-def _rewrite(state, year, files):
-    files.to_csv(state / "split" / f"{year}.list.tsv", sep="\t", index=False)
-
-
-def _embed(stage_, embedder, keep=None, **kwargs):
-    state, year, feats = stage_
-    keep = _list(state, year) if keep is None else keep
-    run.embed_year(year, state, feats, lambda: embedder, keep, **kwargs)
-    with np.load(state / "embed" / f"{year}.npz") as npz:
-        return {k: npz[k] for k in npz.files}
-
-
-def _quality(stage_, keep=None, **changes):
-    state, year, feats = stage_
-    keep = _list(state, year) if keep is None else keep
-    run.quality_year(year, state, {**feats, **changes}, keep)
-
-
-def _break_preview(state, year):
-    files = _list(state, year)
-    row = files.index[files["preview"] != ""][0]
-    files.loc[row, "preview"] = files.loc[row, "preview"].replace(".jpg", ".png")
-    _rewrite(state, year, files)
-
-
-def _corrupt(path, keep):
-    raw = path.read_bytes()
-    path.write_bytes(
-        b"not a cache file" if keep is None else raw[: int(len(raw) * keep)]
-    )
-
-
-def _window_list(state, year, n):
-    """Cut the list to its first ``n`` photos; return the full list."""
-    full = _list(state, year)
-    _rewrite(state, year, full.iloc[:n])
-    return full
-
-
-def _n_previews(files):
-    return int((files["preview"] != "").sum())
-
-
-class TestEmbedCache:
-    """The embeddings are reused for each photo."""
-
-    def test_second_run_computes_nothing(self, stage, capsys):
-        """Unchanged photos are reused and the file keeps its bytes."""
-        year = stage[1]
-        first = _embed(stage, Counting())
-        capsys.readouterr()
-        again = Counting()
-        second = _embed(stage, again)
-        assert again.seen == 0
-        assert f"embed {year}: {len(first['fileid'])} reused, 0 to embed" in (
-            capsys.readouterr().out
-        )
-        for key in first:
-            np.testing.assert_array_equal(first[key], second[key])
-
-    def test_changed_etag_is_recomputed(self, stage):
-        """A photo with a new etag is embedded again, the others are not."""
-        state, year, _ = stage
-        _embed(stage, Counting())
-        files = _list(state, year)
-        row = files.index[files["preview"] != ""][0]
-        files.loc[row, "etag"] = "changed"
-        _rewrite(state, year, files)
-        again = Counting()
-        out = _embed(stage, again)
-        assert again.seen == 1
-        assert len(out["fileid"]) == _n_previews(_list(state, year))
-
-    def test_removed_photo_is_dropped(self, stage):
-        """A photo that left the list leaves the file; the others keep their vectors."""
-        state, year, _ = stage
-        first = _embed(stage, Counting())
-        files = _list(state, year)
-        gone = files[files["preview"] != ""].iloc[0]
-        _rewrite(state, year, files.drop(index=gone.name).iloc[::-1])
-        again = Counting()
-        out = _embed(stage, again)
-        assert again.seen == 0
-        assert gone["fileid"] not in out["fileid"]
-        before = dict(zip(first["fileid"], first["emb"], strict=True))
-        for fileid, vector in zip(out["fileid"], out["emb"], strict=True):
-            np.testing.assert_array_equal(vector, before[fileid])
-
-    @pytest.mark.parametrize(
-        ("key", "old", "new"),
-        [
-            ("features_version", 1, 2),
-            ("features_version", 2, 1),
-            ("model_sha256", "", "x"),
-            ("model_sha256", "x", ""),
-        ],
-    )
-    def test_other_version_is_recomputed_in_full(self, stage, key, old, new):
-        """An older or newer version or another model hash discards the file."""
-        state, year, feats = stage
-        _embed((state, year, {**feats, key: old}), Counting())
-        again = Counting()
-        out = _embed((state, year, {**feats, key: new}), again)
-        assert again.seen == _n_previews(_list(state, year))
-        assert out[key] == new
-
-    def test_file_without_keys_is_recomputed(self, stage):
-        """A file without the cache keys is recomputed in full."""
-        state, year, _ = stage
-        (state / "embed").mkdir()
-        np.savez(
-            (state / "embed" / f"{year}.npz"), fileid=np.arange(3), emb=np.zeros((3, 2))
-        )
-        again = Counting()
-        _embed(stage, again)
-        assert again.seen == _n_previews(_list(state, year))
-
-    @pytest.mark.parametrize("keep", [0.5, 0.0, None])
-    def test_unreadable_file_is_recomputed_with_a_warning(self, stage, capsys, keep):
-        """A cut off, empty or foreign file is recomputed in full, not fatal."""
-        state, year, _ = stage
-        _embed(stage, Counting())
-        _corrupt(state / "embed" / f"{year}.npz", keep)
-        capsys.readouterr()
-        again = Counting()
-        _embed(stage, again)
-        assert again.seen == _n_previews(_list(state, year))
-        assert "cannot read" in capsys.readouterr().err
-
-    @pytest.mark.parametrize("kind", ["pickled", "zlib", "short"])
-    def test_other_damaged_files_are_recomputed(self, stage, capsys, kind):
-        """A pickled object, a damaged member or short rows are recomputed."""
-        state, year, _ = stage
-        out = _embed(stage, Counting())
-        path = state / "embed" / f"{year}.npz"
-        if kind == "pickled":
-            np.savez(path, **{**out, "emb": np.array([object()] * len(out["fileid"]))})
-        elif kind == "zlib":
-            np.savez_compressed(path, **out)
-            raw = bytearray(path.read_bytes())
-            raw[len(raw) // 2 : len(raw) // 2 + 64] = bytes(64)
-            path.write_bytes(raw)
-        else:
-            np.savez(path, **{**out, "emb": out["emb"][:-1]})
-        capsys.readouterr()
-        again = Counting()
-        _embed(stage, again)
-        assert again.seen == _n_previews(_list(state, year))
-        assert "cannot read" in capsys.readouterr().err
-
-    def test_partial_file_is_reused(self, stage, monkeypatch):
-        """A run that dies keeps its progress; the next run computes the rest."""
-        state, year, _ = stage
-        monkeypatch.setattr(features, "BATCH_SIZE", 4)
-        ticks = iter(range(0, 1000, 5))
-        with pytest.raises(KeyboardInterrupt):
-            _embed(stage, Counting(fail_after=8), every=1, clock=lambda: next(ticks))
-        assert not list((state / "embed").glob("*.tmp"))
-        again = Counting()
-        out = _embed(stage, again)
-        total = _n_previews(_list(state, year))
-        assert 0 < total - again.seen < total
-        assert len(out["fileid"]) == total
-
-    def test_one_broken_preview_does_not_fail_reruns(self, stage):
-        """A broken preview is never cached; the share is judged on the year."""
-        state, year, _ = stage
-        _break_preview(state, year)
-        for _ in range(2):
-            again = Counting()
-            out = _embed(stage, again)
-        assert again.seen == 0
-        assert len(out["fileid"]) == _n_previews(_list(state, year)) - 1
-
-    def test_changed_preview_path_is_recomputed(self, stage):
-        """A photo whose only change is its preview path is embedded again."""
-        state, year, _ = stage
-        _embed(stage, Counting())
-        files = _list(state, year)
-        first, second = files.index[files["preview"] != ""][:2]
-        files.loc[first, "preview"] = files.loc[second, "preview"]
-        _rewrite(state, year, files)
-        again = Counting()
-        _embed(stage, again)
-        assert again.seen == 1
-
-    def test_window_does_not_drop_the_cache(self, stage):
-        """Rows outside a window stay in the file; the next full run reuses them."""
-        state, year, _ = stage
-        full = _list(state, year)
-        _embed(stage, Counting(), keep=full)
-        _window_list(state, year, 6)
-        windowed = Counting()
-        _embed(stage, windowed, keep=full)
-        assert windowed.seen == 0
-        _rewrite(state, year, full)
-        again = Counting()
-        out = _embed(stage, again, keep=full)
-        assert again.seen == 0
-        assert len(out["fileid"]) == _n_previews(_list(state, year))
-
-    def test_full_run_after_a_window_embeds_the_rest(self, stage):
-        """A run with a window and then without embeds only the other photos."""
-        state, year, _ = stage
-        full = _window_list(state, year, 6)
-        inside = _n_previews(_list(state, year))
-        _embed(stage, Counting(), keep=full)
-        _rewrite(state, year, full)
-        again = Counting()
-        _embed(stage, again, keep=full)
-        assert again.seen == _n_previews(_list(state, year)) - inside
-
-    def test_year_without_previews_keeps_the_width(self, stage):
-        """No embedding at all still has the width of the embedder."""
-        state, year, _ = stage
-        files = _list(state, year)
-        _rewrite(state, year, files.assign(preview=""))
-        out = _embed(stage, Counting())
-        assert out["emb"].shape == (0, features.ThumbEmbedder.dim)
-
-    def test_windowed_photos_alone_decide_the_preview_check(self, stage):
-        """Cached rows outside the window do not hide a wrong preview root."""
-        state, year, feats = stage
-        full = _list(state, year)
-        _rewrite(state, year, full.iloc[6:])
-        _embed(stage, Counting(), keep=full)
-        _rewrite(state, year, full.iloc[:6])
-        assert 0 < _n_previews(full.iloc[:6]) < _n_previews(full.iloc[6:])
-        feats = {**feats, "previews": state / "nowhere"}
-        with pytest.raises(RuntimeError, match="mounted"):
-            _embed((state, year, feats), Counting(), keep=full)
-
-    def test_wrong_preview_root_fails(self, stage):
-        """No readable preview of a year fails the run."""
-        state, year, feats = stage
-        feats = {**feats, "previews": state / "nowhere"}
-        with pytest.raises(RuntimeError, match="mounted"):
-            _embed((state, year, feats), Counting())
-
-
-class TestSelectSeesTheWindow:
-    """The cache holds more rows than the window; select uses only the window."""
-
-    def test_load_year_returns_the_windowed_rows(self, stage, library):
-        """After a full run, a windowed run loads only the photos of the window."""
-        state, year, _ = stage
-        manifest = data.read_manifest(library[0] / "manifest.tsv")
-        full = _list(state, year)
-        _embed(stage, Counting(), keep=full)
-        _quality(stage, full)
-        days = manifest.loc[manifest["year"] == year, "datetaken"]
-        first, last = sorted(days.dt.strftime("%Y-%m-%d").unique())[1:3]
-        data.split_year(manifest, year, state / "split", (first, last))
-        windowed = _list(state, year)
-        _embed(stage, Counting(), keep=full)
-        _quality(stage, full)
-        loaded = data.load_year(state, year)
-        assert 0 < len(windowed) < len(full)
-        assert set(loaded.fileid) == set(
-            windowed.loc[windowed["preview"] != "", "fileid"]
-        )
-        with np.load(state / "embed" / f"{year}.npz") as npz:
-            assert len(npz["fileid"]) == _n_previews(full)
-
-
-class TestWrites:
-    """Files are replaced whole and checkpoints keep their interval."""
-
-    def test_failed_write_keeps_the_old_file(self, tmp_path):
-        """A writer that dies halfway leaves the old file as it was."""
-        path = tmp_path / "sub" / "out.txt"
-        run._replace(path, lambda tmp: tmp.write_text("old"))
-
-        def broken(tmp):
-            tmp.write_text("new")
-            raise OSError("disk full")
-
-        with pytest.raises(OSError, match="disk full"):
-            run._replace(path, broken)
-        assert path.read_text() == "old"
-
-    def test_checkpoint_waits_for_the_interval(self):
-        """A clock that does not advance writes once, not on every call."""
-        now = [0.0]
-        saved = []
-        checkpoint = run._throttled(
-            lambda ids, chunks: saved.append(ids), 10, lambda: now[0]
-        )
-        checkpoint([1], [])
-        assert saved == []
-        now[0] = 10.0
-        checkpoint([1, 2], [])
-        checkpoint([1, 2, 3], [])
-        assert saved == [[1, 2]]
-        now[0] = 20.0
-        checkpoint([1, 2, 3, 4], [])
-        assert saved == [[1, 2], [1, 2, 3, 4]]
-
-
-class TestCheckpointWiring:
-    """embed_year writes the checkpoint file through the throttle."""
-
-    def test_frozen_clock_writes_once_at_the_end(self, stage, monkeypatch):
-        """Over several batches, a clock that never advances saves only at the end."""
-        monkeypatch.setattr(features, "BATCH_SIZE", 2)
-        saves = []
-        real = run._save_embed
-
-        def counted(*args):
-            saves.append(1)
-            real(*args)
-
-        monkeypatch.setattr(run, "_save_embed", counted)
-        _embed(stage, Counting(), every=10, clock=lambda: 0.0)
-        assert saves == [1]
+def _previews(manifest, year):
+    rows = manifest[manifest["year"] == year]
+    return int((rows["preview"] != "").sum())
 
 
 class TestChecks:
@@ -367,33 +63,42 @@ class TestChecks:
         lib, truth = library
         years = truth["years"]
         manifest = data.read_manifest(lib / "manifest.tsv")
-        params = {
-            "years": years,
-            "books": {"book_years": years[:-1]},
-            "window": {},
-            "k": 0,
-        }
+        params = {"years": years, "books": {"book_years": years[:-1]}, "window": {}}
         return manifest, params, variant("moment"), years[-1]
-
-    def test_favorites_of_the_year_are_limited(self, checked, monkeypatch):
-        """More favorites than K_MAX stop the run; exactly K_MAX does not."""
-        manifest, params, config, year = checked
-        n = run._favorites(manifest, params, year)
-        assert n > 1
-        monkeypatch.setattr(models, "K_MAX", n)
-        run._check_year(manifest, params, year, config)
-        monkeypatch.setattr(models, "K_MAX", n - 1)
-        with pytest.raises(ValueError, match=f"{n} favorites in {year}, more than"):
-            run._check_year(manifest, params, year, config)
 
     def test_favorites_count_inside_the_window(self, checked):
         """Favorites outside the window of a training year do not count."""
         manifest, params, config, year = checked
-        run._check_year(manifest, params, year, config)
+        run._check_training(manifest, params, year, config)
         empty = ["2000-01-01", "2000-01-01"]
         params["window"] = dict.fromkeys(params["books"]["book_years"], empty)
         with pytest.raises(ValueError, match="need 2 years with favorites"):
-            run._check_year(manifest, params, year, config)
+            run._check_training(manifest, params, year, config)
+
+    def test_year_outside_years_fails(self, checked):
+        """The year of a collection must be in years."""
+        manifest, params, config, _ = checked
+        with pytest.raises(ValueError, match=r"\[1999\] must be in years"):
+            run._check_training(manifest, params, 1999, config)
+
+
+class TestYears:
+    """years must be a list of unique 4-digit years."""
+
+    @pytest.mark.parametrize(
+        "params",
+        [{}, {"years": []}, {"years": 2024}, {"years": "2024"}, {"years": [2024, 2024]},
+         {"years": ["2024"]}, {"years": [True]}, {"years": [20245]}, {"years": None}],
+    )  # fmt: skip
+    def test_bad_years_fail(self, params):
+        """Each value that is no list of unique 4-digit years fails the check."""
+        with pytest.raises(ValueError, match="years must be a list of unique 4-digit"):
+            run._check_years(params)
+
+    @pytest.mark.parametrize("years", [[2024], [2026, 2022, 2023]])
+    def test_good_years_pass(self, years):
+        """A list of unique 4-digit years in any order passes."""
+        run._check_years({"years": years})
 
 
 class TestPreflight:
@@ -447,110 +152,6 @@ class TestPreflight:
             evaluate({"a": two})
 
 
-class TestQualityCache:
-    """The quality features are reused for each photo."""
-
-    def test_second_run_computes_nothing(self, stage, monkeypatch, capsys):
-        """Unchanged photos are reused and the file stays the same."""
-        state, year, _ = stage
-        _quality(stage)
-        first = pd.read_feather(state / "quality" / f"{year}.feather")
-        monkeypatch.setattr(features, "quality", pytest.fail)
-        capsys.readouterr()
-        _quality(stage)
-        second = pd.read_feather(state / "quality" / f"{year}.feather")
-        pd.testing.assert_frame_equal(first, second)
-        assert f"quality {year}: {len(first)} reused, 0 to compute" in (
-            capsys.readouterr().out
-        )
-        assert {"etag", "preview", "features_version"} <= set(first.columns)
-
-    def test_changed_etag_and_removed_photo(self, stage):
-        """A new etag recomputes one photo; a removed photo leaves the file."""
-        state, year, _ = stage
-        _quality(stage)
-        files = _list(state, year)
-        with_preview = files.index[files["preview"] != ""]
-        files.loc[with_preview[0], "etag"] = "changed"
-        _rewrite(state, year, files.drop(index=with_preview[1]))
-        _quality(stage)
-        out = pd.read_feather(state / "quality" / f"{year}.feather")
-        assert files.loc[with_preview[1], "fileid"] not in set(out["fileid"])
-        assert "changed" in set(out["etag"])
-        assert len(out) == len(with_preview) - 1
-
-    def test_one_broken_preview_does_not_fail_reruns(self, stage):
-        """A broken preview gives no row and does not fail the reruns."""
-        state, year, _ = stage
-        _break_preview(state, year)
-        for _ in range(2):
-            _quality(stage)
-        out = pd.read_feather(state / "quality" / f"{year}.feather")
-        assert len(out) == _n_previews(_list(state, year)) - 1
-
-    @pytest.mark.parametrize("keep", [0.5, 0.0, None])
-    def test_unreadable_file_is_recomputed_with_a_warning(self, stage, capsys, keep):
-        """A cut off, empty or foreign file is recomputed in full, not fatal."""
-        state, year, _ = stage
-        _quality(stage)
-        _corrupt(state / "quality" / f"{year}.feather", keep)
-        capsys.readouterr()
-        _quality(stage)
-        captured = capsys.readouterr()
-        assert f"0 reused, {_n_previews(_list(state, year))} to compute" in captured.out
-        assert "cannot read" in captured.err
-
-    def test_check_unreadable_fails_a_wrong_preview_root(self, stage):
-        """No readable preview of a year fails the run."""
-        state, _year, _feats = stage
-        with pytest.raises(RuntimeError, match="mounted"):
-            _quality(stage, previews=state / "nowhere")
-
-    def test_windowed_photos_alone_decide_the_preview_check(self, stage):
-        """Cached rows outside the window do not hide a wrong preview root."""
-        state, year, _ = stage
-        full = _list(state, year)
-        _rewrite(state, year, full.iloc[6:])
-        _quality(stage, full)
-        _rewrite(state, year, full.iloc[:6])
-        with pytest.raises(RuntimeError, match="mounted"):
-            _quality(stage, full, previews=state / "nowhere")
-
-    def test_window_does_not_drop_the_cache(self, stage, monkeypatch):
-        """Rows outside a window stay in the file and are reused by the next run."""
-        state, year, _ = stage
-        full = _list(state, year)
-        _quality(stage, full)
-        _window_list(state, year, 6)
-        monkeypatch.setattr(features, "quality", pytest.fail)
-        _quality(stage, full)
-        _rewrite(state, year, full)
-        _quality(stage, full)
-        out = pd.read_feather(state / "quality" / f"{year}.feather")
-        assert len(out) == _n_previews(_list(state, year))
-
-    def test_file_without_columns_is_recomputed(self, stage, capsys):
-        """A file that lacks a feature column is recomputed in full."""
-        state, year, _ = stage
-        _quality(stage)
-        path = state / "quality" / f"{year}.feather"
-        pd.read_feather(path).drop(columns=["dhash"]).to_feather(path)
-        capsys.readouterr()
-        _quality(stage)
-        captured = capsys.readouterr()
-        assert f"0 reused, {_n_previews(_list(state, year))} to compute" in captured.out
-        assert "cannot read" in captured.err
-
-    @pytest.mark.parametrize(("old", "new"), [(1, 2), (2, 1)])
-    def test_other_version_is_recomputed(self, stage, old, new):
-        """A file of an older or newer features version is recomputed in full."""
-        state, year, _ = stage
-        _quality(stage, features_version=old)
-        _quality(stage, features_version=new)
-        out = pd.read_feather(state / "quality" / f"{year}.feather")
-        assert set(out["features_version"]) == {new}
-
-
 class TestSplit:
     """The split step with the window of the params file."""
 
@@ -574,4 +175,238 @@ class TestSplit:
             capsys.readouterr().out
             == f"split {year}: {n} photos from {first} to {last}\n"
         )
-        assert len(_list(tmp_path, year)) == n
+        assert len(data.read_list(tmp_path / "split" / f"{year}.list.tsv")) == n
+
+
+class TestUnindexed:
+    """Year targets name the photos that the index lacks."""
+
+    def test_message_counts_each_year(self, stage):
+        """Before the index run each year counts its previews; after it none."""
+        state, manifest, year, feats = stage
+        run.split(manifest, year, state, None)
+        n = _previews(manifest, year)
+        assert run._unindexed(state, [year], MODEL) == (
+            f"{n} photos have no index row ({year}: {n}); run the target index first"
+        )
+        run.index_photos(manifest, {"years": [year]}, feats, state)
+        assert run._unindexed(state, [year], MODEL) == ""
+        without = {k: v for k, v in feats.items() if k != "weights"}
+        assert run.index_photos(manifest, {"years": [year]}, without, state) == 0
+
+
+class TestSelectCollection:
+    """The collection target writes select/<year>-<name>.*."""
+
+    @pytest.mark.parametrize(("filter_", "copies"), [("year", True), ("trips", False)])
+    def test_files_carry_the_year_and_the_name(
+        self, state, library, capsys, filter_, copies
+    ):
+        """Both filters write the same files; only the year writes the copies."""
+        years = library[1]["years"]
+        params = {
+            "books": {"book_years": years[:-1]},
+            "variant": "moment",
+            "copies": {"cos": 0.98},
+        }
+        collection = Collection(filter_, filter_, 10, "days")
+        code = run.select_collection(
+            collection, years[-1], state, params, variant("moment"), MODEL
+        )
+        assert code == 0
+        out = state / "select"
+        name = f"{years[-1]}-{filter_}"
+        for suffix in ("txt", "json", "photos.tsv", "shown.tsv", "trips.txt"):
+            assert (out / f"{name}.{suffix}").is_file()
+        assert (out / f"{name}.copies.tsv").exists() == copies
+        line = capsys.readouterr().out.strip()
+        assert re.fullmatch(
+            rf"collection {filter_} {years[-1]}: \d+ of \d+ photos, "
+            r"\d+ of \d+ favorites kept, \d+ without preview, \d+ trips",
+            line,
+        )
+
+
+class TestContract:
+    """The target contract prints the contract number."""
+
+    def test_contract_prints_the_number(self, tmp_path, monkeypatch, capsys):
+        """It needs no params, no manifest and no index."""
+        monkeypatch.chdir(tmp_path)
+        assert run.main(["contract"]) == 0
+        assert capsys.readouterr().out == f"{run.CONTRACT}\n"
+
+    def test_golden_contract_is_the_engine_contract(self):
+        """golden/contract.txt holds the contract that rueckschau checks."""
+        golden = REPO / "test" / "golden" / "contract.txt"
+        assert golden.read_text() == f"{run.CONTRACT}\n"
+
+    def test_largest_size_is_part_of_the_contract(self):
+        """The adapter caps the year picks at the largest size of contract 1."""
+        assert (run.CONTRACT, models.K_MAX) == (1, 500)
+
+
+class TestIndexWindow:
+    """The window of a year limits the photos that the index run takes."""
+
+    def test_window_run_then_full_run(self, stage):
+        """A windowed run indexes the window only; a full run adds the rest."""
+        state, manifest, year, feats = stage
+        rows = data.year_rows(manifest, year)
+        first, last = sorted(rows["datetaken"].dt.strftime("%Y-%m-%d").unique())[1:3]
+        inside = data.year_rows(manifest, year, (first, last))
+        n_in = int((inside["preview"] != "").sum())
+        windowed = {"years": [year], "window": {year: [first, last]}}
+        run.index_photos(manifest, windowed, feats, state)
+        assert 0 < _rows(state) == n_in < _previews(manifest, year)
+        run.index_photos(manifest, {"years": [year]}, feats, state)
+        assert _rows(state) == _previews(manifest, year)
+
+
+class TestStopper:
+    """The stop rule of the index run: a deadline or SIGTERM."""
+
+    def test_term_sets_the_stop_and_the_old_handler_returns(self):
+        """SIGTERM inside the block sets the stop; after it the old handler acts."""
+        seen = []
+        old = signal.signal(signal.SIGTERM, lambda *_: seen.append(True))
+        try:
+            with run._stopper(None) as stop:
+                assert not stop()
+                os.kill(os.getpid(), signal.SIGTERM)
+                assert stop()
+            assert seen == []
+            os.kill(os.getpid(), signal.SIGTERM)
+            assert seen == [True]
+        finally:
+            signal.signal(signal.SIGTERM, old)
+
+    def test_deadline_sets_the_stop(self, monkeypatch):
+        """The stop holds from the deadline on, counted from the first question."""
+        now = [100.0]
+        monkeypatch.setattr(run, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        with run._stopper(5.0) as stop:
+            now[0] = 200.0
+            assert not stop()
+            now[0] = 204.9
+            assert not stop()
+            now[0] = 205.0
+            assert stop()
+
+    @pytest.mark.parametrize("value", ["0", "-1", "x", "inf", "nan", ""])
+    def test_bad_deadline_is_a_usage_error(self, value, capsys):
+        """A deadline that is no positive number of seconds exits 2."""
+        with pytest.raises(SystemExit) as stopped:
+            run.main(["index", "--deadline", value])
+        assert stopped.value.code == 2
+        assert f"not a positive number of seconds: {value}" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(("value", "seconds"), [("1", 1.0), ("0.5", 0.5)])
+    def test_good_deadline_is_read(self, value, seconds):
+        """A positive number of seconds passes as a float."""
+        assert run._seconds(value) == seconds
+
+
+class TestDeadline:
+    """A deadline ends the index run after the current batch."""
+
+    def test_deadline_keeps_whole_batches(self, stage, monkeypatch, capsys):
+        """The run stops after the batch that passes the deadline; the next one ends."""
+        state, manifest, year, feats = stage
+        monkeypatch.setattr(index, "BATCH_SIZE", 4)
+        now = [0.0]
+        monkeypatch.setattr(run, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        params = {"years": [year]}
+        code = run.index_photos(
+            manifest, params, feats, state, 15, lambda: Clocked(now)
+        )
+        assert code == 0
+        assert _rows(state) == 8
+        n = _previews(manifest, year)
+        assert f"index: stopped after 20 s; {n - 8} photos left" in (
+            capsys.readouterr().out
+        )
+        run.index_photos(manifest, params, feats, state, None, lambda: Clocked(now))
+        assert _rows(state) == n
+        assert "index: done in" in capsys.readouterr().out
+
+    def test_slow_model_load_keeps_the_first_batches(self, stage, monkeypatch):
+        """A model load longer than the deadline still leaves time for batches."""
+        state, manifest, year, feats = stage
+        monkeypatch.setattr(index, "BATCH_SIZE", 4)
+        now = [0.0]
+        monkeypatch.setattr(run, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def load():
+            now[0] += 100
+            return Clocked(now)
+
+        run.index_photos(manifest, {"years": [year]}, feats, state, 15, load)
+        assert _rows(state) == 8
+
+
+SLOW = """
+import sys
+import time
+from pathlib import Path
+
+from photosieve import features, index, run
+
+index.BATCH_SIZE = 4
+started, go = Path(sys.argv[1]), Path(sys.argv[2])
+
+
+class Slow(features.ThumbEmbedder):
+    def __call__(self, images):
+        started.touch()
+        end = time.monotonic() + {wait}
+        while not go.exists() and time.monotonic() < end:
+            time.sleep(0.01)
+        return super().__call__(images)
+
+
+run.make_embedder = lambda *args: Slow()
+sys.exit(run.main(["index"]))
+"""
+
+
+class TestTerm:
+    """SIGTERM ends a real index process after the current batch with code 0."""
+
+    def test_term_finishes_the_batch_and_exits_0(self, stage, library):
+        """The process commits its batch and exits 0; the next run does the rest."""
+        state, manifest, year, feats = stage
+        src = state / "src"
+        (src / "params").mkdir(parents=True)
+        (src / "params" / "features.yaml").write_text(
+            yaml.safe_dump({"features": feats})
+        )
+        home = state / "state"
+        (home / "export").mkdir(parents=True)
+        shutil.copy(library[0] / "manifest.tsv", home / "export" / "manifest.tsv")
+        (home / "params.yaml").write_text(yaml.safe_dump({"years": [year]}))
+        script = state / "slow.py"
+        script.write_text(textwrap.dedent(SLOW).format(wait=WAIT))
+        started, go = state / "started", state / "go"
+        env = {**os.environ, "PHOTOSIEVE_SRC": str(src)}
+        proc = subprocess.Popen(
+            [sys.executable, str(script), str(started), str(go)],
+            cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True,
+        )  # fmt: skip
+        try:
+            end = time.monotonic() + WAIT
+            while not started.exists() and time.monotonic() < end:
+                time.sleep(0.01)
+            assert started.exists()
+            proc.send_signal(signal.SIGTERM)
+            go.touch()
+            out, err = proc.communicate(timeout=WAIT)
+        finally:
+            proc.kill()
+        assert proc.returncode == 0, err
+        n = _previews(manifest, year)
+        assert re.search(rf"index: stopped after \d+ s; {n - 4} photos left", out)
+        assert _rows(home) == 4
+        run.index_photos(manifest, {"years": [year]}, feats, home)
+        assert _rows(home) == n

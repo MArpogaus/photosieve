@@ -28,7 +28,7 @@ dependencies = [
   "torch>=2.4",
   "torchvision>=0.19"
 ]
-description = "Photo book suggestions for a Nextcloud photo library, learned from earlier favorites"
+description = "Album suggestions for a Nextcloud photo library, learned from the favorites"
 dynamic = ["version"]
 license = { text = "MIT" }
 name = "photosieve"

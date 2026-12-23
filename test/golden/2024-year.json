@@ -1,8 +1,12 @@
 {
  "variant": "moment",
+ "collection": "year",
+ "filter": "year",
  "year": 2024,
- "k": 200,
+ "spread": "variant",
+ "size": 200,
  "selected": 16,
+ "favorites": 5,
  "kept_favorites": 5,
  "ranked": 44,
  "missing": [],

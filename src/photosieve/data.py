@@ -1,5 +1,5 @@
 # %% Description
-"""Manifest, per-year split, preview loading and per-year feature tables.
+"""Manifest, per-year split, preview loading and the data of a ranked year.
 
 The manifest is the TSV that the adapter's export query (rueckschau)
 writes: one row per photo of one Nextcloud user, without a header,
@@ -282,41 +282,3 @@ class YearData:
     def fileid(self) -> np.ndarray:
         """Fileids in row order."""
         return self.meta["fileid"].to_numpy()
-
-
-def load_year(state: Path, year: int) -> YearData:
-    """Join split, embedding and quality files of one year.
-
-    Parameters
-    ----------
-    state : Path
-        State directory with ``split/``, ``embed/`` and ``quality/``.
-    year : int
-        Calendar year.
-
-    Returns
-    -------
-    YearData
-        The photos that have an embedding and quality features.
-    """
-    meta = pd.read_feather(state / "split" / f"{year}.meta.feather")
-    labels = pd.read_csv(state / "split" / f"{year}.labels.tsv", sep="\t")
-    quality = pd.read_feather(state / "quality" / f"{year}.feather")
-    quality = quality.drop(columns=["etag", "preview", "features_version"])
-    with np.load(state / "embed" / f"{year}.npz") as npz:
-        emb_ids, emb = npz["fileid"], npz["emb"]
-    emb_rows = pd.DataFrame({"fileid": emb_ids, "_row": np.arange(len(emb_ids))})
-    df = meta.merge(labels, on="fileid", validate="1:1")
-    df = df.merge(quality, on="fileid", validate="1:1")
-    df = df.merge(emb_rows, on="fileid", validate="1:1")
-    df = df.sort_values(["epoch", "fileid"], kind="stable").reset_index(drop=True)
-    missing = np.setdiff1d(meta["fileid"].to_numpy(), df["fileid"].to_numpy())
-    favorites = labels.loc[labels["favorite"].astype(bool), "fileid"].to_numpy()
-    return YearData(
-        year=year,
-        meta=df.drop(columns=["favorite", "_row"]),
-        emb=emb[df["_row"].to_numpy()].astype(np.float32),
-        favorite=df["favorite"].to_numpy().astype(bool),
-        missing=missing,
-        missing_favorites=np.intersect1d(missing, favorites),
-    )

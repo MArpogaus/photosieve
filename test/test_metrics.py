@@ -5,7 +5,7 @@ import dataclasses
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import merging_motive, true_inputs, variant
+from conftest import merging_motive, plan, true_inputs, variant
 
 from photosieve import metrics, models
 from photosieve.models import choose
@@ -203,11 +203,7 @@ class TestBacktest:
         assert "fail" in metrics.report("topk", result)
 
     def test_k_counts_favorites_without_preview(self, years, library, monkeypatch):
-        """K is the book size, favorites without a preview included.
-
-        Symptom of the fixed regression: K counted only the favorites with a
-        preview, so a year with missing previews got a smaller K than its book.
-        """
+        """K is the favorite count of the test year, with or without a preview."""
         _, truth = library
         year = truth["years"][-1]
         target = dataclasses.replace(
@@ -437,6 +433,6 @@ def test_trips_block_reaches_every_trip_search(
     if entry == "backtest":
         metrics.backtest(trip_years, books, [], far)
     else:
-        models.plan(trip_years, books[-1], books[:-1], far, 40)
+        plan(trip_years, books[-1], books[:-1], far, 40)
     assert rules
     assert set(rules) == {1e6}

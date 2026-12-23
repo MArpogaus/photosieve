@@ -6,12 +6,13 @@ import shutil
 import pandas as pd
 import pytest
 import yaml
-from conftest import REPO, _build_state, variant
+from conftest import MODEL, REPO, _build_state, variant
 
-from photosieve import data, run, simulations
+from photosieve import collection, data, run, simulations
 
 GOLDEN = REPO / "test" / "golden"
 YEAR = 2024
+OUT = f"{YEAR}-year"
 
 
 @pytest.fixture(scope="module")
@@ -27,8 +28,9 @@ def regenerated(tmp_path_factory):
     params = yaml.safe_load((REPO / "params.yaml").read_text())
     params["books"]["book_years"] = [2021, 2022, 2023]
     config = run.with_overrides(variant("moment"), params)
-    run.select_year(YEAR, state, params, config)
-    run.evaluate_variants(state, params, {"moment": config}, [2021, 2022, 2023])
+    year = collection.Collection("year", "year", 200, "variant")
+    run.select_collection(year, YEAR, state, params, config, MODEL)
+    run.evaluate_variants(state, params, {"moment": config}, [2021, 2022, 2023], MODEL)
     out = root / "new"
     shutil.copytree(state / "select", out)
     shutil.copy(state / "evaluate" / "moment.txt", out / "report-moment.txt")
@@ -38,7 +40,7 @@ def regenerated(tmp_path_factory):
 
 def _write_picked_manifest(source, out):
     manifest = data.read_manifest(source)
-    picked = {int(i) for i in (out / f"{YEAR}.txt").read_text().split()}
+    picked = {int(i) for i in (out / f"{OUT}.txt").read_text().split()}
     picked.add(int(manifest.loc[manifest["favorite"], "fileid"].iloc[0]))
     lines = source.read_text().splitlines(keepends=True)
     keep = [ln for ln in lines if int(ln.split("\t", 1)[0]) in picked]
@@ -56,10 +58,10 @@ def _hint(new):
 @pytest.mark.parametrize(
     "name",
     [
-        f"{YEAR}.txt",
-        f"{YEAR}.trips.txt",
-        f"{YEAR}.photos.tsv",
-        f"{YEAR}.copies.tsv",
+        f"{OUT}.txt",
+        f"{OUT}.trips.txt",
+        f"{OUT}.photos.tsv",
+        f"{OUT}.copies.tsv",
         "report-moment.txt",
         "manifest.tsv",
     ],
@@ -72,14 +74,14 @@ def test_text_files_match_byte_for_byte(regenerated, name):
 
 def test_summary_matches_up_to_six_decimals(regenerated):
     """The summary is equal after rounding floats; the fit varies in the last digits."""
-    name = f"{YEAR}.json"
+    name = f"{OUT}.json"
     new = _round((regenerated / name).read_text())
     assert new == _round((GOLDEN / name).read_text()), _hint(regenerated)
 
 
 def test_shown_table_matches_without_its_date(regenerated):
     """shown.tsv is equal cell by cell; first_date is a clock and stays out."""
-    name = f"{YEAR}.shown.tsv"
+    name = f"{OUT}.shown.tsv"
     new, old = (
         pd.read_csv(d / name, sep="\t").drop(columns="first_date")
         for d in (regenerated, GOLDEN)
@@ -89,7 +91,7 @@ def test_shown_table_matches_without_its_date(regenerated):
 
 def test_golden_manifest_holds_every_selected_id():
     """Every selected id is in the manifest, as the apply script checks."""
-    ids = (GOLDEN / f"{YEAR}.txt").read_text().split()
+    ids = (GOLDEN / f"{OUT}.txt").read_text().split()
     known = {
         ln.split("\t", 1)[0]
         for ln in (GOLDEN / "manifest.tsv").read_text().splitlines()

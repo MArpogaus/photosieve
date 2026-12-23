@@ -7,6 +7,10 @@ holds the data of each photo. Collections read that index in different
 ways. Examples are the best shots of a year or of a trip. Others are a
 person or a place over the years, or a topic. The user's favorites teach the ranking.
 
+A favorite is a photo that the user likes, not a book photo. The user
+makes each book from an album of their own. Rückschau suggests albums
+of a year and of its trips as a start for these albums (2026-12-15).
+
 State 2026-12-14: on `dev` the engine writes the picks, the trips and
 the strict copies of a year. The app rueckschau sets the tag, the
 albums and the copies review. Both run end to end on the test VM. The
@@ -19,20 +23,20 @@ production host still runs the old `photobook` names.
 | L0 index | per photo: embedding, quality, time, position, place, faces, favorite | a nightly timer, only new or changed photos |
 | L1 structure | moments, motives, scenes, trips, copies, people, places | each run, from the index |
 | L2 taste | a model trained on the favorites | each run |
-| L3 collection | a filter, a ranking, a size and an output | each run, one per collection |
+| L3 collection | a filter, a ranking, a size and a spread | each year run, one per collection |
 
 A collection is a view of the same data. It never embeds again.
 
 | Collection | Filter | Ranking | Output |
 |---|---|---|---|
-| Yearly book | one year | taste, one per motive | tag and album |
-| Trip | one trip | taste, spread over the days | album |
+| Year | one year | taste, one per motive | tag and album |
+| Trips | each trip of the year | taste, spread over the days | one album per trip |
 | Person over time | one Recognize cluster | taste, a few per year | album (later) |
 | Place over time | one place | taste, a few per visit | album (later) |
 | Topic | a text query to the SigLIP 2 text tower | taste | album (later) |
 
-Only the yearly book has a ground truth, the printed books. Only it has
-a backtest. The user reviews the other collections in the app.
+Only the favorites give a ground truth. The backtest measures how well
+the model finds them in a year. The user reviews the albums in Memories.
 
 An album of a collection updates with each run until the user freezes
 it. A frozen album never changes.
@@ -44,31 +48,20 @@ once, through the Ansible role of step 4.
 
 ### 1. Index (photosieve)
 
-- One SQLite database `index.sqlite` in the state directory. One row
-  per photo, keyed by fileid: etag, preview path, model hash, features
-  version, embedding (float32 blob), quality features.
-- A changed etag or preview replaces the row. A photo whose date moves
-  to another year keeps its row.
-- A new target `index` embeds and scores the new or changed photos of
-  all years in `years`. It commits after each batch. A deadline in
-  seconds stops it cleanly; the next run goes on.
-- On SIGTERM the engine finishes the batch, commits and exits 0.
-- A year and `evaluate` only read the index. A photo without a row
-  fails the run with exit 2 and names the count. The run does not
-  embed.
-- A one-off command `import-npz` moves the rows of `embed/<year>.npz`
-  and `quality/<year>.feather` into the database. The npz code and
-  `CHECKPOINT_SECONDS` go away. The `embed` parameter goes away.
+Done 2026-12-14, in the pull request `cloud/index-collections` to `dev`.
+`docs/design.md` 3.2 and the section "Index" of `docs/operations.md`
+describe it.
 
 ### 2. Collections (photosieve)
 
-- The target `collection <name>` replaces the year target. The
-  collections are entries of `params.yaml`: name, filter, size, spread
-  rule, output name.
-- First two collections: the yearly book (the current selection) and
-  the trip. The output files keep their columns.
+Done 2026-12-15, in the same pull request. `docs/design.md` 3.1 and 3.3
+and the section "Collections" of `docs/operations.md` describe it.
 
 ### 3. Units (rueckschau)
+
+A first part is in the pull request `cloud/collection-targets` of
+rueckschau: its run script uses the targets of steps 1 and 2. The units
+and the targets of the app stay.
 
 - All units run in the systemd manager of the service user. No root
   units, no `/etc/rueckschau.env`, no `--machine=` hops.
@@ -142,6 +135,13 @@ is for development only.
   - Tests: the generator scrambles the dates of a share of photos, with
     its own random stream and unchanged output by default. Copies land in
     their true moment. Wrong placements stay under the calibrated share.
+- **Trips over New Year.** Trip detection runs per year, so such a trip
+  splits into two trips. Detect over the neighbouring year when a
+  trip touches the year edge.
+- **Albums of days out.** A filter `events` for the days outside trips
+  with many photos, such as a party or a day out, with one album each.
+- **Prune the index.** Delete the rows of photos that left the manifest.
+  They cost disk space only.
 - **Eyes check.** Face Landmarker blink scores on Recognize face boxes.
   It needs 3 to 5 more examples from the user and a read-only measure
   on the host before it changes picks.
@@ -184,4 +184,5 @@ AppAPI and Talk. Where no app gives a pattern, the defensive default:
 - `image-builder-action` resolves each `FROM` tag itself and refuses a
   `tag@digest` reference.
 - A window holds no home photos, so the trips table of a window needs
-  `trips.home`. The selection does not use the trips.
+  `trips.home`. The collection `trips` and the variant `event` use the
+  trips.

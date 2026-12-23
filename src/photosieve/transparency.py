@@ -1,9 +1,10 @@
 # %% Description
 """The files that show why a photo is a suggestion or not.
 
-``select/<year>.photos.tsv`` lists every photo of the year with its slot
-and the numbers behind it. ``select/<year>.shown.tsv`` only grows: it
-holds the first date on which a photo was a suggestion.
+``select/<year>-<name>.photos.tsv`` lists every photo of the collection's parts,
+the year or its trips, with its slot and the numbers behind it.
+``select/<year>-<name>.shown.tsv`` only grows: it holds the first date on which a
+photo was a suggestion.
 """
 
 # %% Imports
@@ -197,7 +198,7 @@ def write_shown(path: Path, ids: np.ndarray, slots: np.ndarray, today: str) -> N
     Parameters
     ----------
     path : Path
-        ``select/<year>.shown.tsv``; a run creates it with a header line.
+        ``select/<year>-<name>.shown.tsv``; a run creates it with a header line.
     ids : np.ndarray
         Picked fileids.
     slots : np.ndarray

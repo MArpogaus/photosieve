@@ -7,6 +7,8 @@ from PIL import Image, ImageFilter
 
 from photosieve import data, features
 
+_MISSING = "0/0/0/0/0/0/0/9/1024-768.jpg"
+
 
 def _texture(seed: int = 0) -> Image.Image:
     rng = np.random.default_rng(seed)
@@ -50,16 +52,15 @@ class TestQuality:
         assert q["bright"] == 0.0
         assert q["colorfulness"] == 0.0
 
-    def test_unreadable_previews_fail(self, library):
+    @pytest.mark.parametrize(("tried", "ok"), [(0, 0), (10, 10), (10, 5)])
+    def test_half_unreadable_passes(self, tried, ok):
+        """Up to half of the tried previews may be unreadable."""
+        features.check_unreadable(tried, ok)
+
+    def test_unreadable_previews_fail(self):
         """A wrong preview mount must fail, not give an empty year."""
-        lib, _ = library
-        files = pd.read_csv(
-            lib / "manifest.tsv", sep="\t", header=None, keep_default_na=False
-        ).rename(columns={0: "fileid", 10: "preview"})[["fileid", "preview"]]
-        features.check_unreadable(files, len(files))
-        features.check_unreadable(files, len(files) // 2 + 1)
-        with pytest.raises(RuntimeError, match="mounted"):
-            features.check_unreadable(files, 0)
+        with pytest.raises(RuntimeError, match="4 of 10 previews readable; is the"):
+            features.check_unreadable(10, 4)
 
 
 class TestEmbedders:
@@ -72,11 +73,12 @@ class TestEmbedders:
         assert emb.dtype == np.float32
         np.testing.assert_allclose(np.linalg.norm(emb, axis=1), 1, rtol=1e-6)
 
-    def test_year_without_previews(self, tmp_path):
-        """A list without previews gives zero rows of the embedder's length."""
-        files = pd.DataFrame({"fileid": [1, 2], "etag": ["a", "b"], "preview": ""})
-        fileid, emb = features.embed_table(files, tmp_path, features.ThumbEmbedder())
-        assert fileid.shape == (0,)
+    def test_batch_without_previews(self, tmp_path):
+        """A batch without readable previews gives no rows of the embedder's width."""
+        files = pd.DataFrame({"fileid": [1, 2], "preview": ["", _MISSING]})
+        table, emb = features.compute(files, tmp_path, features.ThumbEmbedder())
+        assert table.empty
+        assert list(table.columns) == ["fileid", "dhash", *features.QUALITY_COLUMNS]
         assert emb.shape == (0, 192)
 
     def test_siglip_checks_sha256(self, tmp_path):
@@ -107,33 +109,53 @@ class TestEmbedders:
         np.testing.assert_allclose(np.linalg.norm(emb, axis=1), 1, rtol=1e-5)
 
 
-def test_embed_table_reports_progress(library, tmp_path):
-    """Progress rises per forward pass and ends at the embedded count."""
-    lib, truth = library
-    year = truth["years"][0]
-    data.split_year(data.read_manifest(lib / "manifest.tsv"), year, tmp_path)
-    files = data.read_list(tmp_path / f"{year}.list.tsv")
-    files.loc[files.index[0], "preview"] = ""
-    calls = []
-    fileid, _ = features.embed_table(
-        files, lib / "previews", features.ThumbEmbedder(),
-        lambda done, total: calls.append((done, total)),
-    )  # fmt: skip
-    assert len(calls) == -(-len(fileid) // features.BATCH_SIZE)
-    assert calls[-1] == (len(fileid), len(files) - 1)
-    assert [d for d, _ in calls] == sorted(d for d, _ in calls)
+def test_compute_skips_unreadable_previews(library):
+    """Each readable preview gets its quality and embedding, in list order."""
+    lib, _ = library
+    manifest = data.read_manifest(lib / "manifest.tsv")
+    files = manifest[manifest["preview"] != ""].head(5)[["fileid", "preview"]]
+    files = files.reset_index(drop=True)
+    files.loc[1, "preview"] = _MISSING
+    root, embedder = lib / "previews", features.ThumbEmbedder()
+    table, emb = features.compute(files, root, embedder)
+    readable = files.drop(index=1)
+    assert table["fileid"].tolist() == readable["fileid"].tolist()
+    for row, rel in enumerate(readable["preview"]):
+        small = data.load_preview(root, rel, embedder.decode_size)
+        large = data.load_preview(root, rel, features.QUALITY_SIZE)
+        np.testing.assert_array_equal(emb[row], embedder([small])[0])
+        want = features.quality(large)
+        assert {c: table[c].iloc[row] for c in want} == want
+
+
+def test_compute_needs_both_sizes(library, monkeypatch):
+    """A preview that reads for the embedding but not for quality has no row."""
+    lib, _ = library
+    manifest = data.read_manifest(lib / "manifest.tsv")
+    files = manifest[manifest["preview"] != ""].head(3)[["fileid", "preview"]]
+    broken, real = files["preview"].iloc[0], features.load_preview
+
+    def load(root, rel, size):
+        if rel == broken and size == features.QUALITY_SIZE:
+            raise OSError("cut off")
+        return real(root, rel, size)
+
+    monkeypatch.setattr(features, "load_preview", load)
+    table, emb = features.compute(files, lib / "previews", features.ThumbEmbedder())
+    assert table["fileid"].tolist() == files["fileid"].iloc[1:].tolist()
+    assert len(emb) == 2
 
 
 def test_progress_printer_throttles_and_estimates(capsys):
     """Lines come every 30 s and at the end, with rate and minutes left."""
     times = iter([0, 10, 30, 50, 55])
-    report = features.progress_printer("y.tsv", clock=lambda: next(times))
+    report = features.progress_printer("index", clock=lambda: next(times))
     report(100, 7800)
     report(600, 7800)
     report(700, 7800)
     report(7800, 7800)
     lines = capsys.readouterr().out.splitlines()
     assert lines == [
-        "embed y.tsv: 600/7800 photos, 20.0/s, about 6 min left",
-        "embed y.tsv: 7800/7800 photos, 141.8/s, about 0 min left",
+        "index: 600/7800 photos, 20.0/s, about 6 min left",
+        "index: 7800/7800 photos, 141.8/s, about 0 min left",
     ]

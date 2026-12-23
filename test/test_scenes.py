@@ -3,9 +3,9 @@
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import variant
+from conftest import plan, variant
 
-from photosieve import metrics, models, transparency
+from photosieve import metrics, transparency
 from photosieve.models import Ranker, choose_slots, select, select_events
 from photosieve.scenes import scene_ids
 from photosieve.surprise import surprise
@@ -211,7 +211,7 @@ class TestWiring:
         config = variant("motive")
         config["motives"].update(tau=1.0, copy=1.0)
         config["select"].update(scene_gap_s=10**9, per_scene=25)
-        ids, info, table = models.plan(years, year, books, config, 40)
+        ids, info, table = plan(years, year, books, config, 40)
         assert info["scene_gap_s"] == 10**9
         assert info["per_scene"] == 25
         assert len(ids) == 25
@@ -222,7 +222,7 @@ class TestWiring:
         """Without the keys, the summary has none and the scene column is empty."""
         _, truth = library
         year, books = truth["years"][-1], truth["years"][:-1]
-        _, info, table = models.plan(years, year, books, variant("event"), 40)
+        _, info, table = plan(years, year, books, variant("event"), 40)
         assert "per_scene" not in info
         assert "scene_gap_s" not in info
         assert (table["scene"] == "").all()

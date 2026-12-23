@@ -1,46 +1,37 @@
 # %% Description
-"""Driver: split, embed and quality of every year, then select or evaluate.
+"""Driver: the index, the collections and the backtest.
 
-``python -m photosieve.run <year>|evaluate`` runs in the state directory.
-The embeddings and the quality features are cached for each photo, so a
-rerun computes only new or changed photos.
+``python -m photosieve.run <target>`` runs in the state directory. The
+target ``index`` embeds and scores the new or changed photos of the years
+in ``years``. ``collection <name> <year>`` and ``evaluate`` only read the
+index. ``import-npz`` moves the rows of the old cache files into the index.
+``contract`` prints the contract number.
 """
 
 # %% Imports
 import argparse
+import contextlib
 import functools
 import json
 import os
 import re
+import signal
 import sys
 import time
-import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
 import yaml
 
+from photosieve import index
+from photosieve.collection import NAME, Collection, find, pick
 from photosieve.copies import copies
-from photosieve.data import (
-    load_year,
-    read_list,
-    read_manifest,
-    split_year,
-    year_rows,
-)
-from photosieve.features import (
-    QUALITY_COLUMNS,
-    Embedder,
-    check_unreadable,
-    embed_table,
-    make_embedder,
-    progress_printer,
-    quality_table,
-)
+from photosieve.data import read_manifest, split_year, year_rows
+from photosieve.features import make_embedder
 from photosieve.metrics import (
     backtest,
     backtest_training,
@@ -48,122 +39,15 @@ from photosieve.metrics import (
     check_backtest,
     report,
 )
-from photosieve.models import check_target, check_training, plan, training_years
+from photosieve.models import check_training, training_years
 from photosieve.transparency import write_shown
 from photosieve.trips import table, with_overrides
 
 # %% Globals
-KEYS = ["fileid", "etag", "preview"]
-CHECKPOINT_SECONDS = 600
-QUALITY_FILE = [*KEYS, "dhash", *QUALITY_COLUMNS, "features_version"]
-TARGET = re.compile(r"evaluate|[0-9]{4}")
-VARIANT = re.compile(r"[a-z0-9_-]+")
-UNREADABLE = (OSError, EOFError, KeyError, ValueError, zipfile.BadZipFile)
+CONTRACT = 1
 
 
 # %% Private helpers
-def _isin(rows: pd.DataFrame, other: pd.DataFrame) -> np.ndarray:
-    return pd.MultiIndex.from_frame(rows[KEYS]).isin(
-        pd.MultiIndex.from_frame(other[KEYS])
-    )
-
-
-def _todo(files: pd.DataFrame, kept: pd.DataFrame) -> pd.DataFrame:
-    todo = files[~_isin(files, kept) & (files["preview"] != "")]
-    return todo.reset_index(drop=True)
-
-
-def _replace(path: Path, write: Callable[[Path], None]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    write(tmp)
-    tmp.replace(path)
-
-
-def _keys_of(files: pd.DataFrame, ids: list[int]) -> pd.DataFrame:
-    return files.set_index("fileid").loc[ids].reset_index()[KEYS]
-
-
-def _read_cache(path: Path, read: Callable[[Path], Any], empty: Any) -> Any:
-    if not path.exists():
-        return empty
-    try:
-        return read(path)
-    except UNREADABLE as err:
-        print(
-            f"photosieve: cannot read {path}: {err!r}; computing in full",
-            file=sys.stderr,
-        )
-        return empty
-
-
-def _load_embed(
-    path: Path, sha256: str, version: int
-) -> tuple[pd.DataFrame, np.ndarray]:
-    empty = pd.DataFrame({k: [] for k in KEYS}), np.zeros((0, 0), np.float32)
-
-    def read(path: Path) -> tuple[pd.DataFrame, np.ndarray]:
-        with np.load(path) as npz:
-            if (
-                str(npz["model_sha256"]) != sha256
-                or int(npz["features_version"]) != version
-            ):
-                return empty
-            keys, emb = pd.DataFrame({k: npz[k] for k in KEYS}), npz["emb"]
-        if len(keys) != len(emb):
-            raise ValueError(f"{len(keys)} keys but {len(emb)} embeddings")
-        return keys, emb
-
-    return _read_cache(path, read, empty)
-
-
-def _save_embed(
-    path: Path, sha256: str, version: int, keys: pd.DataFrame, emb: np.ndarray
-) -> None:
-    def write(tmp: Path) -> None:
-        with tmp.open("wb") as fh:
-            np.savez(
-                fh,
-                fileid=keys["fileid"].to_numpy(np.int64),
-                etag=keys["etag"].to_numpy(str),
-                preview=keys["preview"].to_numpy(str),
-                emb=emb,
-                model_sha256=np.str_(sha256),
-                features_version=np.int64(version),
-            )
-
-    _replace(path, write)
-
-
-def _throttled(
-    save: Callable[[list[int], list[np.ndarray]], None],
-    every: float,
-    clock: Callable[[], float],
-) -> Callable[[list[int], list[np.ndarray]], None]:
-    last = clock()
-
-    def checkpoint(ids: list[int], chunks: list[np.ndarray]) -> None:
-        nonlocal last
-        if clock() - last >= every:
-            last = clock()
-            save(ids, chunks)
-
-    return checkpoint
-
-
-def _load_quality(path: Path, version: int) -> pd.DataFrame:
-    empty = pd.DataFrame({c: [] for c in QUALITY_FILE})
-
-    def read(path: Path) -> pd.DataFrame:
-        cached = pd.read_feather(path)
-        missing = [c for c in QUALITY_FILE if c not in cached.columns]
-        if missing:
-            raise ValueError(f"lacks the columns {missing}")
-        return cached if (cached["features_version"] == version).all() else empty
-
-    return _read_cache(path, read, empty)
-
-
 def _names(params: dict, year: int, config: dict, target: str = "") -> list[int]:
     books = params["books"]["book_years"]
     n_years = int(config["train"]["n_years"])
@@ -179,14 +63,6 @@ def _window(windows: dict, year: int) -> tuple[str, str] | None:
     return None if window is None else (str(window[0]), str(window[1]))
 
 
-def _targets(params: dict, target: str) -> list[int]:
-    if target == "evaluate":
-        return backtest_years(
-            params["books"]["book_years"], params["assisted"]["assisted_years"]
-        )
-    return [int(target)]
-
-
 def _used(params: dict, targets: list[int], configs: dict) -> list[int]:
     names = (_names(params, t, c) for t in targets for c in configs.values())
     return sorted({*targets, *(n for group in names for n in group)})
@@ -197,19 +73,20 @@ def _favorites(manifest: pd.DataFrame, params: dict, year: int) -> int:
     return int((rows["favorite"] & (rows["preview"] != "")).sum())
 
 
-def _embed_years(manifest: pd.DataFrame, params: dict) -> list[int]:
-    listed = params.get("embed")
-    if listed is None:
-        listed = []
-    if not isinstance(listed, list) or not all(
-        re.fullmatch(r"[0-9]{4}", str(y)) for y in listed
+def _fail(err: Exception) -> int:
+    print(f"photosieve: {err}", file=sys.stderr)
+    return 2
+
+
+def _check_years(params: dict) -> None:
+    years = params.get("years")
+    if (
+        not isinstance(years, list)
+        or not years
+        or any(type(y) is not int or not 1000 <= y <= 9999 for y in years)
+        or len(set(years)) != len(years)
     ):
-        raise ValueError(f"embed must be a list of 4-digit years, not {listed!r}")
-    years = list(dict.fromkeys(int(y) for y in listed))
-    empty = [y for y in years if not (manifest["year"] == y).any()]
-    if empty:
-        raise ValueError(f"embed years {empty} have no rows in the manifest")
-    return years
+        raise ValueError("years must be a list of unique 4-digit years")
 
 
 def _check_number(
@@ -272,7 +149,7 @@ def _check_copies(params: dict) -> None:
 
 
 def _check_names(names: list) -> None:
-    bad = [n for n in names if not VARIANT.fullmatch(str(n))]
+    bad = [n for n in names if not NAME.fullmatch(str(n))]
     if bad:
         raise ValueError(f"bad variant name {bad[0]!r}")
 
@@ -288,11 +165,6 @@ def _check_training(
     check_training(names, labeled)
 
 
-def _check_year(manifest: pd.DataFrame, params: dict, year: int, config: dict) -> None:
-    _check_training(manifest, params, year, config)
-    check_target(year, int(params["k"]), _favorites(manifest, params, year))
-
-
 def _check_evaluate(manifest: pd.DataFrame, params: dict, configs: dict) -> None:
     books = params["books"]["book_years"]
     tests = check_backtest(books, params["assisted"]["assisted_years"])
@@ -301,29 +173,57 @@ def _check_evaluate(manifest: pd.DataFrame, params: dict, configs: dict) -> None
             _check_training(manifest, params, year, config, "evaluate")
 
 
-def _write_select(
-    state: Path,
-    year: int,
+def _write(
+    out: Path,
+    name: str,
     ids: np.ndarray,
     summary: dict,
     photos: pd.DataFrame,
-    same: pd.DataFrame,
 ) -> None:
-    outdir = state / "select"
-    outdir.mkdir(parents=True, exist_ok=True)
-    (outdir / f"{year}.txt").write_text("".join(f"{i}\n" for i in ids))
-    (outdir / f"{year}.json").write_text(json.dumps(summary, indent=1))
-    trips = table(year, summary["trips"], summary["outside_trips"])
-    (outdir / f"{year}.trips.txt").write_text(trips + "\n")
-    photos.to_csv(outdir / f"{year}.photos.tsv", sep="\t", index=False)
-    same.to_csv(outdir / f"{year}.copies.tsv", sep="\t", index=False)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{name}.txt").write_text("".join(f"{i}\n" for i in ids))
+    (out / f"{name}.json").write_text(json.dumps(summary, indent=1))
+    photos.to_csv(out / f"{name}.photos.tsv", sep="\t", index=False)
     slot = photos.set_index("fileid")["slot"]
     write_shown(
-        outdir / f"{year}.shown.tsv",
+        out / f"{name}.shown.tsv",
         ids,
         slot.loc[ids].to_numpy(),
         datetime.now(UTC).date().isoformat(),
     )
+
+
+@contextlib.contextmanager
+def _stopper(deadline: float | None) -> Iterator[Callable[[], bool]]:
+    term: list[bool] = []
+    start: list[float] = []
+
+    def stop() -> bool:
+        now = time.monotonic()
+        start.append(now)
+        return bool(term) or (deadline is not None and now - start[0] >= deadline)
+
+    previous = signal.signal(signal.SIGTERM, lambda *_: term.append(True))
+    try:
+        yield stop
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _year(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{4}", value):
+        raise argparse.ArgumentTypeError(f"not a 4-digit year: {value}")
+    return int(value)
+
+
+def _seconds(value: str) -> float:
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = 0.0
+    if not 0 < seconds < float("inf"):
+        raise argparse.ArgumentTypeError(f"not a positive number of seconds: {value}")
+    return seconds
 
 
 # %% Public functions
@@ -348,170 +248,152 @@ def split(
     print(f"split {year}: {n} photos{extent}")
 
 
-def embed_year(
+def index_photos(
+    manifest: pd.DataFrame,
+    params: dict,
+    features: dict,
+    state: Path,
+    deadline: float | None = None,
+    get_embedder: Callable[[], index.Embedder] | None = None,
+) -> int:
+    """Index the new or changed photos of every year in ``years``.
+
+    A year with a ``window`` gives only the photos of its window. The run
+    commits after each batch. A deadline or SIGTERM ends it after
+    the current batch; the next run goes on from there. The deadline
+    counts from the first batch, so each run indexes at least one batch.
+
+    Parameters
+    ----------
+    manifest : pd.DataFrame
+        Output of :func:`photosieve.data.read_manifest`.
+    params : dict
+        Content of ``params.yaml``: ``years`` and the optional ``window``.
+    features : dict
+        ``params/features.yaml``: ``embedder``, ``weights``, ``previews``,
+        ``model_sha256`` and ``features_version``.
+    state : Path
+        State directory; the index is ``index.sqlite`` there.
+    deadline : float | None, optional
+        Seconds after the start of the first batch at which the run stops
+        after the current batch. By default the run has no deadline.
+    get_embedder : Callable[[], Embedder] | None, optional
+        Builds the embedder; by default :func:`photosieve.features.make_embedder`
+        with the values of ``features``.
+
+    Returns
+    -------
+    int
+        0, also after a stop.
+    """
+    if get_embedder is None:
+        get_embedder = functools.cache(
+            lambda: make_embedder(
+                features["embedder"],
+                Path(features["weights"]),
+                features["model_sha256"],
+            )
+        )
+    windows = params.get("window") or {}
+    rows = pd.concat(
+        [manifest.iloc[:0]]
+        + [year_rows(manifest, y, _window(windows, y)) for y in params["years"]]
+    )
+    files = rows[index.KEYS].sort_values("fileid").reset_index(drop=True)
+    start = time.monotonic()
+    with _stopper(deadline) as stop, closing(index.connect(state, write=True)) as con:
+        left = index.update(
+            con, files, Path(features["previews"]), index.Model.of(features),
+            get_embedder, stop,
+        )  # fmt: skip
+    took = time.monotonic() - start
+    if left:
+        print(f"index: stopped after {took:.0f} s; {left} photos left for the next run")
+    else:
+        print(f"index: done in {took:.0f} s")
+    return 0
+
+
+def select_collection(
+    collection: Collection,
     year: int,
     state: Path,
-    features: dict,
-    get_embedder: Callable[[], Embedder],
-    keep: pd.DataFrame,
-    every: float = CHECKPOINT_SECONDS,
-    clock: Callable[[], float] = time.monotonic,
-) -> None:
-    """Embed the photos of one year that the cache does not hold.
+    params: dict,
+    config: dict,
+    model: index.Model,
+) -> int:
+    """Pick the photos of one collection in one year and write its files.
 
-    The cache is ``embed/<year>.npz``. A row is reused when its fileid,
-    etag and preview path match and the file holds the same model hash and
-    features version. A file that cannot be read is recomputed in full with
-    a warning on stderr. Examples are a file that lacks a key or is cut off.
-    The file is written again at most every ``every`` seconds while the
-    embedding runs, and at the end. After that write, the run fails when more
-    than half of the previews of the list have no embedding. The file keeps the
-    rows that were reused, then the new rows.
+    The files are ``select/<year>-<name>.txt``, ``.json``, ``.photos.tsv``,
+    ``.shown.tsv`` (see :mod:`photosieve.transparency`) and ``.trips.txt``.
+    The filter ``year`` also writes ``.copies.tsv`` (see
+    :mod:`photosieve.copies`).
 
     Parameters
     ----------
+    collection : Collection
+        The collection.
     year : int
-        Calendar year.
+        Year of the photos.
     state : Path
-        State directory with ``split/<year>.list.tsv``.
-    features : dict
-        ``previews``, ``model_sha256`` and ``features_version``.
-    get_embedder : Callable[[], Embedder]
-        Builds the embedder. It is called once, only when a photo needs an
-        embedding or when no photo has one, for the width of the result.
-    keep : pd.DataFrame
-        Keys of all photos of the year in the manifest. The file keeps their
-        rows, also when a window has cut them from the list.
-    every : float, optional
-        Seconds between two checkpoints. By default ``CHECKPOINT_SECONDS``.
-    clock : Callable[[], float], optional
-        Source of the time in seconds. By default ``time.monotonic``.
-    """
-    files = read_list(state / "split" / f"{year}.list.tsv")
-    out = state / "embed" / f"{year}.npz"
-    sha256, version = features["model_sha256"], int(features["features_version"])
-    cached, cached_emb = _load_embed(out, sha256, version)
-    hit = _isin(cached, keep)
-    kept, kept_emb = cached[hit].reset_index(drop=True), cached_emb[hit]
-    todo = _todo(files, kept)
-    print(f"embed {year}: {len(kept)} reused, {len(todo)} to embed", flush=True)
-
-    def save(ids: list[int], chunks: list[np.ndarray]) -> None:
-        keys = pd.concat([kept, _keys_of(todo, ids)], ignore_index=True)
-        parts = [e for e in (kept_emb, *chunks) if len(e)]
-        emb = (
-            np.concatenate(parts)
-            if parts
-            else np.zeros((0, get_embedder().dim), np.float32)
-        )
-        _save_embed(out, sha256, version, keys, emb)
-
-    if not len(todo):
-        save([], [])
-        return
-    start = clock()
-    embedder = get_embedder()
-    ids, emb = embed_table(
-        todo,
-        Path(features["previews"]),
-        embedder,
-        progress_printer(str(year)),
-        _throttled(save, every, clock),
-    )
-    save(ids.tolist(), [emb])
-    print(f"embed {year}: {len(ids)} photos in {clock() - start:.0f} s")
-    check_unreadable(files, int(_isin(kept, files).sum()) + len(ids))
-
-
-def quality_year(year: int, state: Path, features: dict, keep: pd.DataFrame) -> None:
-    """Compute the quality features of the photos that the cache does not hold.
-
-    The cache is ``quality/<year>.feather``. It follows :func:`embed_year`, with
-    ``features_version`` as its only version. The run fails when more than half
-    of the previews have no features.
-
-    Parameters
-    ----------
-    year : int
-        Calendar year.
-    state : Path
-        State directory with ``split/<year>.list.tsv``.
-    features : dict
-        ``previews`` and ``features_version``.
-    keep : pd.DataFrame
-        Keys of all photos of the year in the manifest.
-    """
-    files = read_list(state / "split" / f"{year}.list.tsv")
-    out = state / "quality" / f"{year}.feather"
-    version = int(features["features_version"])
-    cached = _load_quality(out, version)
-    kept = cached[_isin(cached, keep)]
-    todo = _todo(files, kept)
-    print(f"quality {year}: {len(kept)} reused, {len(todo)} to compute", flush=True)
-    computed = quality_table(todo, Path(features["previews"]))
-    computed = computed.merge(todo[KEYS], on="fileid").assign(features_version=version)
-    parts = [p for p in (kept, computed) if len(p)]
-    result = pd.concat(parts or [computed], ignore_index=True)
-    _replace(out, lambda tmp: result[QUALITY_FILE].to_feather(tmp))
-    check_unreadable(files, int(_isin(result, files).sum()))
-
-
-def select_year(year: int, state: Path, params: dict, config: dict) -> None:
-    """Rank one year and write ``select/<year>.*``.
-
-    The files are ``txt``, ``json``, ``trips.txt``, ``photos.tsv``,
-    ``shown.tsv`` (see :mod:`photosieve.transparency`) and ``copies.tsv``
-    (see :mod:`photosieve.copies`).
-
-    Parameters
-    ----------
-    year : int
-        Year to rank.
-    state : Path
-        State directory with the split, embed and quality files.
+        State directory with the split files and the index.
     params : dict
-        Content of ``params.yaml``: ``books``, ``variant``, ``k`` and
-        ``copies.cos``.
+        Content of ``params.yaml``: ``books``, ``variant`` and ``copies.cos``.
     config : dict
         Variant config with the trip overrides.
+    model : index.Model
+        The current version of the features.
+
+    Returns
+    -------
+    int
+        0.
     """
-    books = params["books"]["book_years"]
     names = _names(params, year, config)
-    years = {y: load_year(state, y) for y in {year, *names}}
-    ids, summary, photos = plan(years, year, books, config, int(params["k"]))
+    years = {y: index.load_year(state, y, model) for y in {year, *names}}
+    books = params["books"]["book_years"]
+    ids, summary, photos = pick(years, year, collection, books, config)
     summary = {"variant": params["variant"], **summary}
-    target = years[year]
-    cos = params["copies"]["cos"]
-    _write_select(
-        state, year, ids, summary, photos, copies(target.meta, target.emb, cos)
-    )
+    trips = table(year, summary["trips"], summary["outside_trips"])
+    same = None
+    if collection.filter == "year":
+        target = years[year]
+        same = copies(target.meta, target.emb, params["copies"]["cos"])
+    out, name = state / "select", f"{year}-{collection.name}"
+    _write(out, name, ids, summary, photos)
+    (out / f"{name}.trips.txt").write_text(trips + "\n")
+    if same is not None:
+        same.to_csv(out / f"{name}.copies.tsv", sep="\t", index=False)
     print(
-        f"select {year}: {summary['selected']} of {summary['ranked']} photos, "
-        f"{summary['kept_favorites']} favorites kept, "
-        f"{len(summary['missing'])} without preview, "
-        f"{len(summary['trips'])} trips"
+        f"collection {collection.name} {year}: {summary['selected']} of "
+        f"{summary['ranked']} photos, {summary['kept_favorites']} of "
+        f"{summary['favorites']} favorites kept, {len(summary['missing'])} "
+        f"without preview, {len(summary['trips'])} trips"
     )
+    return 0
 
 
 def evaluate_variants(
-    state: Path, params: dict, configs: dict, used: list[int]
+    state: Path, params: dict, configs: dict, used: list[int], model: index.Model
 ) -> None:
     """Run the backtest of each variant and write ``evaluate/<variant>.{json,txt}``.
 
     Parameters
     ----------
     state : Path
-        State directory with the split, embed and quality files.
+        State directory with the split files and the index.
     params : dict
         Content of ``params.yaml``: ``books`` and ``assisted``.
     configs : dict
         Variant name to variant config with the trip overrides.
     used : list[int]
         Years to load: the test years and their training years.
+    model : index.Model
+        The current version of the features.
     """
     books = params["books"]["book_years"]
     assisted = params["assisted"]["assisted_years"]
-    years = {y: load_year(state, y) for y in used}
+    years = {y: index.load_year(state, y, model) for y in used}
     outdir = state / "evaluate"
     outdir.mkdir(parents=True, exist_ok=True)
     for name, config in configs.items():
@@ -523,16 +405,50 @@ def evaluate_variants(
         print(text)
 
 
-def run(target: str, src: Path, state: Path) -> int:
-    """Run the pipeline for one target.
+def _configs(
+    args: argparse.Namespace, params: dict, src: Path, manifest: pd.DataFrame
+) -> tuple[dict, Collection | None]:
+    evaluate = args.target == "evaluate"
+    names = params["variants"] if evaluate else [params["variant"]]
+    _check_names(names)
+    configs = {
+        n: with_overrides(
+            yaml.safe_load((src / "params" / f"{n}.yaml").read_text()), params
+        )
+        for n in names
+    }
+    _check_copies(params)
+    _check_surprise(configs)
+    _check_tau(configs)
+    _check_scene(configs)
+    if evaluate:
+        _check_evaluate(manifest, params, configs)
+        return configs, None
+    collection = find(params, args.name)
+    _check_training(manifest, params, args.year, configs[params["variant"]])
+    return configs, collection
 
-    After the target, the years of the optional ``embed`` list that the
-    target did not use get split, embed and quality.
+
+def _unindexed(state: Path, used: list[int], model: index.Model) -> str:
+    counts = {y: index.unindexed(state, y, model) for y in used}
+    counts = {y: n for y, n in counts.items() if n}
+    if not counts:
+        return ""
+    each = ", ".join(f"{y}: {n}" for y, n in counts.items())
+    return (
+        f"{sum(counts.values())} photos have no index row ({each}); "
+        "run the target index first"
+    )
+
+
+def run(args: argparse.Namespace, src: Path, state: Path) -> int:
+    """Run one target.
 
     Parameters
     ----------
-    target : str
-        A year or ``evaluate``.
+    args : argparse.Namespace
+        ``target`` (``index``, ``import-npz``, ``collection`` or ``evaluate``),
+        ``deadline`` for ``index``, ``name`` and ``year`` for ``collection``.
     src : Path
         Image directory with ``params/``.
     state : Path
@@ -541,58 +457,50 @@ def run(target: str, src: Path, state: Path) -> int:
     Returns
     -------
     int
-        0 on success, 2 when a variant name or the config does not fit the target.
+        0 on success, 2 when the config does not fit the target or a photo
+        that the target needs has no index row.
     """
     params = yaml.safe_load((state / "params.yaml").read_text())
     params["window"] = params.get("window") or {}
     features = yaml.safe_load((src / "params" / "features.yaml").read_text())[
         "features"
     ]
-    names = params["variants"] if target == "evaluate" else [params["variant"]]
+    model = index.Model.of(features)
     manifest = read_manifest(state / "export" / "manifest.tsv")
     try:
-        _check_names(names)
-        embed = _embed_years(manifest, params)
-        configs = {
-            n: with_overrides(
-                yaml.safe_load((src / "params" / f"{n}.yaml").read_text()), params
-            )
-            for n in names
-        }
-        _check_copies(params)
-        _check_surprise(configs)
-        _check_tau(configs)
-        _check_scene(configs)
-        if target == "evaluate":
-            _check_evaluate(manifest, params, configs)
-        else:
-            _check_year(manifest, params, int(target), configs[params["variant"]])
+        _check_years(params)
     except ValueError as err:
-        print(f"photosieve: {err}", file=sys.stderr)
-        return 2
-    get_embedder = functools.cache(
-        lambda: make_embedder(
-            features["embedder"], Path(features["weights"]), features["model_sha256"]
+        return _fail(err)
+    if args.target == "index":
+        return index_photos(manifest, params, features, state, args.deadline)
+    if args.target == "import-npz":
+        with closing(index.connect(state, write=True)) as con:
+            moved = index.import_npz(con, state, manifest, model)
+        print(f"import-npz: {moved} rows")
+        return 0
+    try:
+        configs, collection = _configs(args, params, src, manifest)
+    except ValueError as err:
+        return _fail(err)
+    targets = (
+        backtest_years(
+            params["books"]["book_years"], params["assisted"]["assisted_years"]
         )
+        if collection is None
+        else [args.year]
     )
-    used = _used(params, _targets(params, target), configs)
-
-    def prepare(year: int) -> None:
-        split(manifest, year, state, _window(params["window"], year))
-        keep = year_rows(manifest, year)[KEYS]
-        embed_year(year, state, features, get_embedder, keep=keep)
-        quality_year(year, state, features, keep)
-
+    used = _used(params, targets, configs)
     for year in used:
-        prepare(year)
-    if target == "evaluate":
-        evaluate_variants(state, params, configs, used)
-    else:
-        select_year(int(target), state, params, configs[params["variant"]])
-    for year in embed:
-        if year not in used:
-            prepare(year)
-    return 0
+        split(manifest, year, state, _window(params["window"], year))
+    message = _unindexed(state, used, model)
+    if message:
+        return _fail(ValueError(message))
+    if collection is None:
+        evaluate_variants(state, params, configs, used, model)
+        return 0
+    return select_collection(
+        collection, args.year, state, params, configs[params["variant"]], model
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -609,12 +517,23 @@ def main(argv: list[str] | None = None) -> int:
         Exit code.
     """
     parser = argparse.ArgumentParser(prog="photosieve.run", description=__doc__)
-    parser.add_argument("target", help="<year> or evaluate")
-    target = parser.parse_args(argv).target
-    if not TARGET.fullmatch(target):
-        parser.error("target must be <year> or evaluate")
+    targets = parser.add_subparsers(dest="target", required=True)
+    indexing = targets.add_parser("index", help="index new or changed photos")
+    indexing.add_argument(
+        "--deadline", type=_seconds, help="stop after the batch that passes it"
+    )
+    targets.add_parser("import-npz", help="move the old cache files into the index")
+    chosen = targets.add_parser("collection", help="pick the photos of a collection")
+    chosen.add_argument("name", help="name of an entry of collections")
+    chosen.add_argument("year", type=_year, help="year of the photos")
+    targets.add_parser("evaluate", help="run the backtest")
+    targets.add_parser("contract", help="print the contract number")
+    args = parser.parse_args(argv)
+    if args.target == "contract":
+        print(CONTRACT)
+        return 0
     src = Path(os.environ.get("PHOTOSIEVE_SRC", "/opt/photosieve"))
-    return run(target, src, Path.cwd())
+    return run(args, src, Path.cwd())
 
 
 if __name__ == "__main__":

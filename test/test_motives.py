@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from conftest import variant
+from conftest import plan, variant
 from sklearn.cluster import AgglomerativeClustering
 
 from photosieve import metrics, models, motives
@@ -181,7 +181,7 @@ class TestVariant:
         """The config tau is stored and the picks hold one photo per motive."""
         _, truth = library
         year, books = truth["years"][-1], truth["years"][:-1]
-        ids, info, _ = models.plan(years, year, books, variant("motive"), 40)
+        ids, info, _ = plan(years, year, books, variant("motive"), 40)
         target = years[year]
         assert info["tau"] == variant("motive")["motives"]["tau"] == 0.9
         assert info["copy"] == variant("motive")["motives"]["copy"] == 0.95
@@ -200,7 +200,7 @@ class TestVariant:
         for tau in (1.0, 0.01):
             config = variant("motive")
             config["motives"].update(tau=tau, copy=1.0)
-            _, info, _ = models.plan(years, year, books, config, 40)
+            _, info, _ = plan(years, year, books, config, 40)
             ranker, _, _ = metrics.blind_rank(years, year, books, [], config)
             assert info["tau"] == ranker.tau == tau
             counts[tau] = info["motives"]
@@ -215,7 +215,7 @@ def test_plan_and_backtest_read_the_config_copy(years, library):
     for copy in (1.0, 0.01):
         config = variant("motive")
         config["motives"]["copy"] = copy
-        _, info, _ = models.plan(years, year, books, config, 40)
+        _, info, _ = plan(years, year, books, config, 40)
         ranker, _, _ = metrics.blind_rank(years, year, books, [], config)
         assert info["copy"] == ranker.copy == copy
         counts[copy] = info["motives"]
@@ -237,6 +237,6 @@ def test_other_variants_have_no_tau(years, library, name):
     """Variants without a motives block report no tau."""
     _, truth = library
     year, books = truth["years"][-1], truth["years"][:-1]
-    _, info, _ = models.plan(years, year, books, variant(name), 40)
+    _, info, _ = plan(years, year, books, variant(name), 40)
     assert "tau" not in info
     assert "copy" not in info

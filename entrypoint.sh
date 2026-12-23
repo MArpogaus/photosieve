@@ -2,6 +2,9 @@
 set -eu
 src=${PHOTOSIEVE_SRC:-/opt/photosieve}
 state=${PHOTOSIEVE_STATE:-/state}
+if [ "${1:-}" = contract ]; then
+	exec python -P -m photosieve.run contract
+fi
 cd "$state"
 if [ ! -f params.yaml ]; then
 	echo "photosieve: $state/params.yaml is missing; template: $src/params.yaml" >&2

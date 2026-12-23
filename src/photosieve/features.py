@@ -53,34 +53,28 @@ def _images(
             yield int(fileid), None
 
 
-def _with_preview(files: pd.DataFrame) -> int:
-    return int((files["preview"] != "").sum())
-
-
 # %% Public functions
-def check_unreadable(files: pd.DataFrame, n_ok: int) -> None:
-    """Fail when too many previews of a list cannot be read.
+def check_unreadable(n_tried: int, n_ok: int) -> None:
+    """Fail when too many previews cannot be read.
 
-    Call it with the whole list of a year and ``n_ok``. Count the reused and
-    the new photos, so that a few broken previews do not fail every rerun.
+    Count all photos that the index tried, earlier runs included, so that a
+    few broken previews do not fail every run.
 
     Parameters
     ----------
-    files : pd.DataFrame
-        Output of :func:`photosieve.data.read_list`.
+    n_tried : int
+        Photos with a preview that the index tried to read.
     n_ok : int
-        Number of previews of ``files`` that have features, reused or new.
+        Photos among them with features.
 
     Raises
     ------
     RuntimeError
         If more than half of the previews cannot be read.
     """
-    with_preview = _with_preview(files)
-    if with_preview and (with_preview - n_ok) / with_preview > MAX_UNREADABLE:
+    if n_tried and (n_tried - n_ok) / n_tried > MAX_UNREADABLE:
         raise RuntimeError(
-            f"only {n_ok} of {with_preview} previews readable; "
-            "is the preview root mounted?"
+            f"only {n_ok} of {n_tried} previews readable; is the preview root mounted?"
         )
 
 
@@ -178,32 +172,6 @@ def quality(img: Image.Image) -> dict[str, float]:
         "bright": float((lum > 0.97).mean()),
         "colorfulness": float(colorfulness),
     }
-
-
-def quality_table(files: pd.DataFrame, root: Path) -> pd.DataFrame:
-    """Compute :func:`quality` for every readable preview of a list.
-
-    Parameters
-    ----------
-    files : pd.DataFrame
-        Output of :func:`photosieve.data.read_list`.
-    root : Path
-        Preview root.
-
-    Returns
-    -------
-    pd.DataFrame
-        ``fileid``, ``dhash`` and the ``QUALITY_COLUMNS``, sorted by fileid.
-    """
-    rows = [
-        {"fileid": fid, **quality(img)}
-        for fid, img in _images(files, root, QUALITY_SIZE)
-        if img is not None
-    ]
-    columns = ["fileid", "dhash", *QUALITY_COLUMNS]
-    df = pd.DataFrame(rows, columns=columns)
-    df = df.astype({"fileid": "int64", "dhash": "uint64"})
-    return df.sort_values("fileid").reset_index(drop=True)
 
 
 class ThumbEmbedder:
@@ -339,80 +307,55 @@ def make_embedder(name: str, weights: Path | None, sha256: str) -> Embedder:
     raise ValueError(f"unknown embedder {name!r}")
 
 
-def embed_table(
-    files: pd.DataFrame,
-    root: Path,
-    embedder: Embedder,
-    progress: Callable[[int, int], None] | None = None,
-    checkpoint: Callable[[list[int], list[np.ndarray]], None] | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Embed every readable preview of a list.
+def compute(
+    files: pd.DataFrame, root: Path, embedder: Embedder
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """Compute the quality features and the embeddings of one batch of photos.
+
+    The embedder runs one forward pass over the batch, so pass at most
+    ``BATCH_SIZE`` photos.
 
     Parameters
     ----------
     files : pd.DataFrame
-        Output of :func:`photosieve.data.read_list`.
+        ``fileid`` and ``preview`` of the photos.
     root : Path
         Preview root.
     embedder : Embedder
-        From :func:`make_embedder`. It embeds ``BATCH_SIZE`` images per
-        forward pass.
-    progress : Callable[[int, int], None] | None
-        Called after each forward pass with the number of embedded photos
-        and the number of photos with a preview.
-    checkpoint : Callable[[list[int], list[np.ndarray]], None] | None
-        Called after each forward pass with the fileids so far and the
-        embedding chunks so far.
+        From :func:`make_embedder`.
 
     Returns
     -------
-    tuple[np.ndarray, np.ndarray]
-        Fileids (int64) and embeddings (float32), in list order.
+    tuple[pd.DataFrame, np.ndarray]
+        ``fileid``, ``dhash`` and the ``QUALITY_COLUMNS`` of each readable
+        preview, in list order, and its embedding in the same order. A preview
+        that cannot be read at both sizes has no row.
     """
-    size = embedder.decode_size
-    total = _with_preview(files)
-    ids: list[int] = []
-    chunks: list[np.ndarray] = []
-
-    def run_batch(batch_ids: list[int], batch: list[Image.Image]) -> None:
-        chunks.append(embedder(batch))
-        ids.extend(batch_ids)
-        if progress:
-            progress(len(ids), total)
-        if checkpoint:
-            checkpoint(ids, chunks)
-
-    batch_ids: list[int] = []
-    batch: list[Image.Image] = []
-    for fid, img in _images(files, root, size):
-        if img is None:
-            continue
-        batch_ids.append(fid)
-        batch.append(img)
-        if len(batch) == BATCH_SIZE:
-            run_batch(batch_ids, batch)
-            batch_ids, batch = [], []
-    if batch:
-        run_batch(batch_ids, batch)
-    emb = np.concatenate(chunks) if chunks else np.zeros((0, embedder.dim), np.float32)
-    return np.asarray(ids, dtype=np.int64), emb
+    small = dict(_images(files, root, embedder.decode_size))
+    large = dict(_images(files, root, QUALITY_SIZE))
+    ids = [f for f, img in small.items() if img is not None and large[f] is not None]
+    table = pd.DataFrame(
+        [{"fileid": f, **quality(large[f])} for f in ids],
+        columns=["fileid", "dhash", *QUALITY_COLUMNS],
+    ).astype({"fileid": "int64", "dhash": "uint64"})
+    if not ids:
+        return table, np.zeros((0, embedder.dim), np.float32)
+    return table, embedder([small[f] for f in ids])
 
 
 def progress_printer(
     name: str, every: float = 30, clock: Callable[[], float] = time.monotonic
 ) -> Callable[[int, int], None]:
-    """Return a progress callback for :func:`embed_table` that prints a line.
+    """Return a progress callback that prints a line.
 
     The rate counts from the creation of the callback, so create it after
     the model is loaded. It prints at most once per ``every`` seconds, and
-    always when the count reaches the total. Unreadable previews keep the
-    count below the total. The summary line of the embed step then gives
-    the last count.
+    always when the count reaches the total.
 
     Parameters
     ----------
     name : str
-        Name of the list, the first word of each line.
+        First word of each line.
     every : float
         Seconds between two lines.
     clock : Callable[[], float]
@@ -421,7 +364,7 @@ def progress_printer(
     Returns
     -------
     Callable[[int, int], None]
-        Takes the number of embedded photos and the total.
+        Takes the number of photos done and the total.
     """
     start = last = clock()
 
@@ -434,8 +377,7 @@ def progress_printer(
         rate = done / max(now - start, 1e-9)
         left = (total - done) / rate / 60
         print(
-            f"embed {name}: {done}/{total} photos, {rate:.1f}/s, "
-            f"about {left:.0f} min left",
+            f"{name}: {done}/{total} photos, {rate:.1f}/s, about {left:.0f} min left",
             flush=True,
         )
 

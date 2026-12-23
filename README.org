@@ -10,17 +10,19 @@
 
 ** About The Project
 
-Once a year a photo book: 200 to 500 suggestions from the 6,000 to 12,000
-photos of a year. The suggestions learn from the favorites of earlier
-books. They appear in Memories as the restricted tag =rueckschau-<year>=.
-The final choice stays a favorite.
+Once a year the engine reads the 6,000 to 12,000 photos of a year. It
+suggests up to 500 photos for the year and a set for each trip.
+The suggestions are a start for albums of the year and of its trips.
+They learn from the favorites, the photos that the user likes. They
+appear in Memories as the restricted tag =rueckschau-<year>= and as
+albums in the Photos app. The engine never changes a favorite.
 
 - The engine (=src/photosieve=) runs in a
   container without network or capabilities. It embeds the 1024 previews
   with the SigLIP 2 vision tower and groups bursts into moments. Then it
   trains a logistic regression on earlier favorites and picks at most one
   photo per moment. It also finds the trips of the year from the GPS
-  positions and counts the suggestions per trip. The variant =event=
+  positions and picks photos per trip for the trip albums. The variant =event=
   keeps one trip from taking more than its share.
 
 The Nextcloud side is in the repository
@@ -45,7 +47,7 @@ development setup is in
 *** Usage
 
 First run the backtest on the host. It shows whether the suggestions
-beat simple baselines on your earlier books. After a pass, step 2
+beat simple baselines on your favorites. After a pass, step 2
 installs the unit. Then start the yearly run with "Suggest photos" in
 the app of rueckschau, or on the host:
 
@@ -53,7 +55,8 @@ the app of rueckschau, or on the host:
 run0 systemctl start --no-block rueckschau@2026.service
 #+end_src
 
-Then review Memories, Tags, =rueckschau-2026=. The setup, the backtest
+Then review the tag =rueckschau-2026= in Memories or the albums in the
+Photos app. The setup, the backtest
 and the logs are in
 [[https://github.com/MArpogaus/photosieve/blob/main/docs/operations.md][docs/operations.md]].
 

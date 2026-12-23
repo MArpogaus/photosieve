@@ -218,7 +218,7 @@ def backtest_years(book_years: list[int], assisted_years: list[int]) -> list[int
     Parameters
     ----------
     book_years : list[int]
-        Years with a finished book.
+        Years with complete favorites.
     assisted_years : list[int]
         Years whose favorites were picked from this tool's suggestions.
 
@@ -243,7 +243,7 @@ def backtest_training(
     year : int
         Test year.
     book_years : list[int]
-        Years with a finished book.
+        Years with complete favorites.
     assisted_years : list[int]
         Years whose favorites were picked from this tool's suggestions.
     n_years : int
@@ -266,7 +266,7 @@ def check_backtest(book_years: list[int], assisted_years: list[int]) -> list[int
     Parameters
     ----------
     book_years : list[int]
-        Years with a finished book.
+        Years with complete favorites.
     assisted_years : list[int]
         Years whose favorites were picked from this tool's suggestions.
 
@@ -307,11 +307,11 @@ def blind_rank(
     year : int
         Year to rank.
     book_years : list[int]
-        Years with a finished book.
+        Years with complete favorites.
     assisted_years : list[int]
         Years whose favorites were picked from this tool's suggestions.
     config : dict
-        Variant config (see :func:`photosieve.models.plan`).
+        Variant config, the content of ``params/<variant>.yaml``.
 
     Returns
     -------
@@ -344,11 +344,11 @@ def backtest(
     years : dict[int, YearData]
         All book years.
     book_years : list[int]
-        Years with a finished book.
+        Years with complete favorites.
     assisted_years : list[int]
         Years that are never tested and train only later test years.
     config : dict
-        Variant config (see :func:`photosieve.models.plan`).
+        Variant config, the content of ``params/<variant>.yaml``.
 
     Returns
     -------

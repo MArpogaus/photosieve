@@ -4,9 +4,9 @@ import dataclasses
 
 import numpy as np
 import pytest
-from conftest import variant
+from conftest import plan, variant
 
-from photosieve import models, transparency
+from photosieve import transparency
 
 LOST = 10**9
 
@@ -18,7 +18,7 @@ def _plan(years, library, name):
     config = variant(name)
     if "motives" in config:
         config["motives"]["copy"] = 1.0
-    return target, models.plan({**years, year: target}, year, books, config, 40)
+    return target, plan({**years, year: target}, year, books, config, 40)
 
 
 def test_photos_table_covers_every_photo(years, library):

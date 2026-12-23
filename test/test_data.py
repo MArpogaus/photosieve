@@ -133,8 +133,8 @@ class TestLoadPreview:
             data.load_preview(tmp_path, "../x.jpg", 64)
 
 
-class TestLoadYear:
-    """Joining split, embedding and quality files."""
+class TestYearData:
+    """The years of the synthetic library."""
 
     def test_rows_sorted_by_time(self, years):
         """Rows are in time order and all arrays align."""

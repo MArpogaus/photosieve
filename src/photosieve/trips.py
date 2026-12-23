@@ -260,6 +260,22 @@ def trip_of(meta: pd.DataFrame, trips: pd.DataFrame) -> np.ndarray:
     return label
 
 
+def day_of(meta: pd.DataFrame) -> np.ndarray:
+    """Local date of each photo.
+
+    Parameters
+    ----------
+    meta : pd.DataFrame
+        Photos with ``datetaken``.
+
+    Returns
+    -------
+    np.ndarray
+        ``YYYY-MM-DD`` per row.
+    """
+    return _dates(meta).dt.strftime("%Y-%m-%d").to_numpy()
+
+
 def events(meta: pd.DataFrame, trips: pd.DataFrame) -> np.ndarray:
     """Event label per photo: its trip, else its local date.
 

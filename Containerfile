@@ -27,7 +27,7 @@ RUN SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION#v} uv build --wheel --no-build-isol
 FROM docker.io/library/python:3.13-slim-trixie
 LABEL org.opencontainers.image.source="https://github.com/MArpogaus/photosieve" \
 	org.opencontainers.image.title="photosieve" \
-	org.opencontainers.image.description="photosieve: photo book suggestions for Nextcloud" \
+	org.opencontainers.image.description="photosieve: album suggestions for Nextcloud" \
 	org.opencontainers.image.licenses="MIT"
 ENV PATH=/opt/photosieve/venv/bin:$PATH \
 	PYTHONDONTWRITEBYTECODE=1 \

@@ -1,0 +1,13 @@
+id
+scope
+by
+year
+key
+start
+end
+photos
+favorites
+score
+views
+place
+open

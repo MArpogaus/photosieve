@@ -1,18 +1,17 @@
 # %% Description
 """The index: the features of each photo in one SQLite file.
 
-``index.sqlite`` in the state directory holds one row per photo, keyed by
-fileid: etag, preview path, model hash, features version, embedding and
-quality features. A row is current when its etag, preview path, model hash
-and features version match the photo. A current row without an embedding
-marks a preview that the index could not read. The target ``index`` tries
-such a photo again in each run.
+``index.sqlite`` in the state directory, or in ``PHOTOSIEVE_INDEX_DIR``,
+holds one row per photo, keyed by fileid: etag, preview path, model hash,
+features version, embedding and quality features. A row is current when
+its etag, preview path, model hash and features version match the photo. A
+current row without an embedding marks a preview that the index could not
+read. The target ``index`` tries such a photo again in each run.
 """
 
 # %% Imports
+import os
 import sqlite3
-import sys
-import zipfile
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -37,7 +36,6 @@ KEYS = ["fileid", "etag", "preview"]
 QUALITY = ["dhash", *QUALITY_COLUMNS]
 ABSENT, UNREADABLE, READY = 0, 1, 2
 CHUNK = 500
-BAD_FILE = (OSError, EOFError, KeyError, ValueError, zipfile.BadZipFile)
 COLUMNS = (
     "fileid INTEGER PRIMARY KEY",
     "etag TEXT NOT NULL",
@@ -116,33 +114,12 @@ def _width(con: sqlite3.Connection, model: Model) -> int:
     return 0 if row is None else row[0] // 4
 
 
-def _absent(files: pd.DataFrame, have: np.ndarray) -> int:
-    return int(((have == ABSENT) & (files["preview"] != "")).to_numpy().sum())
-
-
-def _read_npz(path: Path, model: Model) -> tuple[pd.DataFrame, np.ndarray]:
-    with np.load(path) as npz:
-        if Model(str(npz["model_sha256"]), int(npz["features_version"])) != model:
-            raise ValueError("other model hash or features version")
-        keys, emb = pd.DataFrame({k: npz[k] for k in KEYS}), npz["emb"]
-    if len(keys) != len(emb):
-        raise ValueError(f"{len(keys)} keys but {len(emb)} embeddings")
-    return keys.astype({"fileid": "int64", "etag": str, "preview": str}), emb
-
-
-def _read_feather(path: Path, model: Model) -> pd.DataFrame:
-    table = pd.read_feather(path)
-    missing = [c for c in [*KEYS, *QUALITY, "features_version"] if c not in table]
-    if missing:
-        raise ValueError(f"lacks the columns {missing}")
-    if not (table["features_version"] == model.version).all():
-        raise ValueError("other features version")
-    return table.astype({"fileid": "int64", "etag": str, "preview": str})
-
-
 # %% Public functions
 def connect(state: Path, write: bool = False) -> sqlite3.Connection:
     """Open the index of a state directory.
+
+    The environment variable ``PHOTOSIEVE_INDEX_DIR`` names another
+    directory for the index, so that the states of several users share one.
 
     Parameters
     ----------
@@ -158,7 +135,7 @@ def connect(state: Path, write: bool = False) -> sqlite3.Connection:
     sqlite3.Connection
         The connection; close it after use.
     """
-    path = state / FILE
+    path = Path(os.environ.get("PHOTOSIEVE_INDEX_DIR") or state) / FILE
     if write:
         con = sqlite3.connect(path)
         con.execute("PRAGMA journal_mode=WAL")
@@ -324,7 +301,8 @@ def unindexed(state: Path, year: int, model: Model) -> int:
     """
     files = read_list(state / "split" / f"{year}.list.tsv")
     with closing(connect(state)) as con:
-        return _absent(files, status(con, files, model))
+        have = status(con, files, model)
+    return int(((have == ABSENT) & (files["preview"] != "")).to_numpy().sum())
 
 
 def load_year(state: Path, year: int, model: Model) -> YearData:
@@ -343,21 +321,14 @@ def load_year(state: Path, year: int, model: Model) -> YearData:
     -------
     YearData
         The photos that have features. ``missing`` holds the photos without a
-        preview and those whose preview the index could not read. A year
-        without features keeps the embedding width of the index.
-
-    Raises
-    ------
-    ValueError
-        If a photo with a preview has no current row.
+        preview, without a current row, and those whose preview the index
+        could not read. A year without features keeps the embedding width of
+        the index.
     """
     split = state / "split"
     files = read_list(split / f"{year}.list.tsv")
     with closing(connect(state)) as con:
         have = status(con, files, model)
-        absent = _absent(files, have)
-        if absent:
-            raise ValueError(f"{absent} photos of {year} have no index row")
         table, emb = _features(con, files.loc[have == READY, "fileid"])
         if not len(emb):
             emb = np.zeros((0, _width(con, model)), np.float32)
@@ -367,57 +338,14 @@ def load_year(state: Path, year: int, model: Model) -> YearData:
     df = df.merge(table.assign(_row=np.arange(len(table))), on="fileid", validate="1:1")
     df = df.sort_values(["epoch", "fileid"], kind="stable").reset_index(drop=True)
     missing = np.setdiff1d(meta["fileid"].to_numpy(), df["fileid"].to_numpy())
-    favorites = labels.loc[labels["favorite"].astype(bool), "fileid"].to_numpy()
+    liked = labels["favorite"].astype(bool) & ~labels["feed_favorite"].astype(bool)
+    favorites = labels.loc[liked, "fileid"].to_numpy()
     return YearData(
         year=year,
-        meta=df.drop(columns=["favorite", "_row"]),
+        meta=df.drop(columns=["favorite", "feed_favorite", "_row"]),
         emb=emb[df["_row"].to_numpy()].astype(np.float32),
         favorite=df["favorite"].to_numpy().astype(bool),
+        feed_favorite=df["feed_favorite"].to_numpy().astype(bool),
         missing=missing,
         missing_favorites=np.intersect1d(missing, favorites),
     )
-
-
-def import_npz(
-    con: sqlite3.Connection, state: Path, manifest: pd.DataFrame, model: Model
-) -> int:
-    """Move the rows of the old per-year cache files into the index.
-
-    The files are ``embed/<year>.npz`` and ``quality/<year>.feather``. A row
-    moves when both files hold it, the manifest lists its fileid, etag and
-    preview path, and the index holds no current row with features for it.
-    A pair of files with another model hash or features version, or that
-    cannot be read, is skipped with a line on stderr. The files stay.
-
-    Parameters
-    ----------
-    con : sqlite3.Connection
-        From :func:`connect` with ``write``.
-    state : Path
-        State directory with ``embed/`` and ``quality/``.
-    manifest : pd.DataFrame
-        Output of :func:`photosieve.data.read_manifest`.
-    model : Model
-        The current version of the features.
-
-    Returns
-    -------
-    int
-        Rows written.
-    """
-    total = 0
-    for path in sorted((state / "embed").glob("*.npz")):
-        try:
-            keys, emb = _read_npz(path, model)
-            table = _read_feather(state / "quality" / f"{path.stem}.feather", model)
-        except BAD_FILE as err:
-            print(f"photosieve: skip {path.stem}: {err!r}", file=sys.stderr)
-            continue
-        rows = keys.assign(_row=np.arange(len(keys)))
-        rows = rows.merge(table, on=KEYS).merge(manifest[KEYS], on=KEYS)
-        rows = rows.drop_duplicates("fileid").reset_index(drop=True)
-        rows = rows[status(con, rows, model) != READY].reset_index(drop=True)
-        store(con, rows, model, rows, emb[rows["_row"].to_numpy()])
-        print(f"import-npz {path.stem}: {len(rows)} of {len(keys)} rows")
-        total += len(rows)
-    return total

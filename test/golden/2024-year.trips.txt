@@ -1,4 +1,0 @@
-Trips of 2024: 1.
-start       end         days  photos  suggested     km  place
-2024-06-01  2024-06-08     8      37         13   1488  Trip town 2024-0
-Outside trips: 7 photos, 3 suggested.

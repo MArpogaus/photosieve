@@ -1,5 +1,6 @@
-"""Tests of photosieve.run: the checks, the split window and the stop of the index."""
+"""Tests of photosieve.run: the checks, the taste verdict and the index stop."""
 
+import json
 import os
 import re
 import shutil
@@ -10,14 +11,17 @@ import sys
 import textwrap
 import time
 from contextlib import closing
+from dataclasses import asdict
+from datetime import date
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 import yaml
-from conftest import FEATURES, MODEL, REPO, variant
+from conftest import FEATURES, MODEL, REPO
 
 from photosieve import data, features, index, models, run
-from photosieve.collection import Collection
+from photosieve.trips import TripRule
 
 WAIT = 60
 
@@ -54,45 +58,21 @@ def _previews(manifest, year):
     return int((rows["preview"] != "").sum())
 
 
-class TestChecks:
-    """The checks of the driver before any work."""
-
-    @pytest.fixture
-    def checked(self, library):
-        """Return manifest, params, variant config and the year to rank."""
-        lib, truth = library
-        years = truth["years"]
-        manifest = data.read_manifest(lib / "manifest.tsv")
-        params = {"years": years, "books": {"book_years": years[:-1]}, "window": {}}
-        return manifest, params, variant("moment"), years[-1]
-
-    def test_favorites_count_inside_the_window(self, checked):
-        """Favorites outside the window of a training year do not count."""
-        manifest, params, config, year = checked
-        run._check_training(manifest, params, year, config)
-        empty = ["2000-01-01", "2000-01-01"]
-        params["window"] = dict.fromkeys(params["books"]["book_years"], empty)
-        with pytest.raises(ValueError, match="need 2 years with favorites"):
-            run._check_training(manifest, params, year, config)
-
-    def test_year_outside_years_fails(self, checked):
-        """The year of a collection must be in years."""
-        manifest, params, config, _ = checked
-        with pytest.raises(ValueError, match=r"\[1999\] must be in years"):
-            run._check_training(manifest, params, 1999, config)
-
-
 class TestYears:
     """years must be a list of unique 4-digit years."""
 
     @pytest.mark.parametrize(
         "params",
         [{}, {"years": []}, {"years": 2024}, {"years": "2024"}, {"years": [2024, 2024]},
-         {"years": ["2024"]}, {"years": [True]}, {"years": [20245]}, {"years": None}],
+         {"years": ["2024"]}, {"years": [True]}, {"years": [20245]}, {"years": None},
+         {"years": list(range(2000, 2101))}],
     )  # fmt: skip
     def test_bad_years_fail(self, params):
-        """Each value that is no list of unique 4-digit years fails the check."""
-        with pytest.raises(ValueError, match="years must be a list of unique 4-digit"):
+        """A value that is no list of 1 to 100 unique 4-digit years fails."""
+        rule = (
+            "^years must (be a list of at most 100 unique 4-digit years|not be empty)$"
+        )
+        with pytest.raises(ValueError, match=rule):
             run._check_years(params)
 
     @pytest.mark.parametrize("years", [[2024], [2026, 2022, 2023]])
@@ -101,55 +81,220 @@ class TestYears:
         run._check_years({"years": years})
 
 
-class TestPreflight:
-    """The check before the evaluate run covers every variant and test year."""
+class TestBookYears:
+    """A book year has enough favorites that the user did not make in the feed."""
+
+    MANIFEST = pd.DataFrame(
+        [(2022, True, True, "p"), (2022, True, False, "p"), (2022, True, False, ""),
+         (2023, True, False, ""), (2023, True, False, ""), (2023, True, False, "p"),
+         (2024, True, False, "p"), (2024, True, False, "p"), (2024, False, False, "p"),
+         (2024, False, False, "p"), (2025, False, False, "p")],
+        columns=["year", "favorite", "feed_favorite", "preview"],
+    )  # fmt: skip
+
+    @pytest.mark.parametrize(
+        ("minimum", "books"),
+        [(1, [2022, 2023, 2024]), (2, [2022, 2023, 2024]), (3, [2023]), (4, [])],
+    )
+    def test_the_threshold_counts_favorites_without_the_feed(self, minimum, books):
+        """A feed favorite does not count; a photo without a preview does."""
+        assert run.book_years(self.MANIFEST, minimum) == books
+
+    @pytest.mark.parametrize(
+        ("minimum", "years"), [(1, [2022, 2023, 2024]), (3, [2022, 2023]), (4, [])]
+    )
+    def test_the_training_years_count_each_favorite(self, minimum, years):
+        """With feed set, a favorite that the user made in the feed counts too."""
+        assert run.book_years(self.MANIFEST, minimum, feed=True) == years
+
+    def test_the_years_are_plain_integers(self):
+        """The book years go into taste.json, so they are plain sorted integers."""
+        found = run.book_years(self.MANIFEST.iloc[::-1], 1)
+        assert found == [2022, 2023, 2024]
+        assert all(type(y) is int for y in found)
+
+
+BOOKS = [2022, 2023, 2024]
+TODAY = date(2026, 12, 22)
+TASTE = {"taste": {"min_favorites": 50, "recheck_days": 7}}
+RULE = TripRule(home=(50.0, 10.0))
+
+
+def _store(state, **changes):
+    verdict = {
+        "date": "2026-12-20",
+        "model": asdict(MODEL),
+        "book_years": BOOKS,
+        "decision": {"pass": True},
+        **changes,
+    }
+    (state / "feed").mkdir(exist_ok=True)
+    (state / "feed" / "taste.json").write_text(json.dumps(verdict))
+    return verdict
+
+
+def _taste(state, check, books=BOOKS, days=7, missing=None):
+    """Run taste; the index lacks ``missing`` of the 100 photos of each year."""
+    feed = {"taste": {**TASTE["taste"], "recheck_days": days}}
+    missing = missing or {}
+    years = {y: run.YearState(100, missing.get(y, 0), RULE) for y in [2021, *BOOKS]}
+    return run.taste(state, "moment", {}, feed, years, books, MODEL, TODAY, check)
+
+
+class TestTaste:
+    """The feed runs the taste check only when it is due and --check is given."""
 
     @pytest.fixture
-    def evaluate(self, library):
-        """Return a function that checks an evaluate run of the library."""
-        lib, truth = library
-        manifest = data.read_manifest(lib / "manifest.tsv")
-        years = truth["years"]
-        params = {
-            "years": years,
-            "books": {"book_years": years[:-1]},
-            "assisted": {"assisted_years": []},
-            "window": {},
+    def checks(self, monkeypatch):
+        """Record the years of each taste check; the check passes."""
+        calls = []
+
+        def check(years, config, feed, rules):
+            assert rules == dict.fromkeys(years, RULE)
+            calls.append(sorted(years))
+            return {"book_years": sorted(years), "decision": {"pass": True}}
+
+        monkeypatch.setattr(run, "taste_check", check)
+        monkeypatch.setattr(run, "report", lambda name, result: f"report {name}")
+        monkeypatch.setattr(index, "load_year", lambda state, y, model: y)
+        return calls
+
+    def test_a_check_without_a_file_writes_both_files(self, tmp_path, checks, capsys):
+        """A due check with --check replaces taste.json and taste.txt."""
+        verdict = _taste(tmp_path, True)
+        assert checks == [BOOKS]
+        assert verdict == {
+            "date": "2026-12-22",
+            "model": {"sha256": MODEL.sha256, "version": MODEL.version},
+            "book_years": BOOKS,
+            "decision": {"pass": True},
         }
-        config = variant("moment")
+        out = tmp_path / "feed"
+        assert json.loads((out / "taste.json").read_text()) == verdict
+        assert (out / "taste.txt").read_text() == "report moment\n"
+        assert capsys.readouterr().out == "report moment\n"
 
-        def check(configs, window=None):
-            params["window"] = window or {}
-            run._check_evaluate(manifest, params, configs)
+    def test_without_the_flag_the_check_waits(self, tmp_path, checks, capsys):
+        """A due check without --check does not run; no verdict means quality."""
+        assert _taste(tmp_path, False) is None
+        assert checks == []
+        assert capsys.readouterr().out == (
+            "feed: the taste check is due and waits for --check\n"
+        )
+        assert not (tmp_path / "feed").exists()
 
-        check.config, check.years, check.params = config, years, params
-        return check
+    def test_without_the_flag_the_stored_verdict_stays(self, tmp_path, checks, capsys):
+        """A due check without --check keeps the stored verdict as it is."""
+        stored = _store(tmp_path, book_years=[2023, 2024, 2025])
+        text = (tmp_path / "feed" / "taste.json").read_text()
+        assert _taste(tmp_path, False) == stored
+        assert checks == []
+        assert "waits for --check" in capsys.readouterr().out
+        assert (tmp_path / "feed" / "taste.json").read_text() == text
 
-    def test_second_variant_is_checked(self, evaluate):
-        """A variant after the first that cannot train exits 2."""
-        config = evaluate.config
-        short = {**config, "train": {**config["train"], "n_years": 1}}
-        evaluate({"a": config})
-        with pytest.raises(ValueError, match="need 2 book years"):
-            evaluate({"a": config, "b": short})
+    @pytest.mark.parametrize(
+        ("missing", "waits"),
+        [({2023: 6}, True), ({2023: 5}, False), ({2021: 100}, False)],
+    )
+    def test_the_check_waits_for_the_index_of_its_book_years(
+        self, tmp_path, checks, capsys, missing, waits
+    ):
+        """With more than 5 % of a book year missing, a due check stores nothing."""
+        stored = _store(tmp_path, date="2026-12-01")
+        text = (tmp_path / "feed" / "taste.json").read_text()
+        verdict = _taste(tmp_path, True, missing=missing)
+        assert checks == ([] if waits else [BOOKS])
+        assert (verdict == stored) is waits
+        assert ((tmp_path / "feed" / "taste.json").read_text() == text) is waits
+        assert (tmp_path / "feed" / "taste.txt").exists() is not waits
+        if waits:
+            assert capsys.readouterr().out == (
+                "feed: the taste check is due and waits for the index\n"
+            )
 
-    def test_second_test_year_is_checked(self, evaluate):
-        """A test year after the first with too few favorites exits 2."""
-        config = evaluate.config
-        two = {**config, "train": {**config["train"], "n_years": 2}}
-        evaluate({"a": two})
-        blank = {evaluate.years[2]: ["2000-01-01", "2000-01-01"]}
-        with pytest.raises(ValueError, match="need 2 years with favorites"):
-            evaluate({"a": two}, blank)
+    @pytest.mark.parametrize(
+        "model",
+        [
+            {"sha256": "x", "version": MODEL.version},
+            {"sha256": MODEL.sha256, "version": MODEL.version + 1},
+            None,
+        ],
+    )
+    @pytest.mark.parametrize("check", [False, True])
+    def test_a_verdict_of_another_model_counts_as_none(
+        self, tmp_path, checks, model, check
+    ):
+        """While the check waits, a verdict of other features gives no taste."""
+        _store(tmp_path, model=model)
+        assert _taste(tmp_path, check, missing={2023: 100}) is None
+        assert checks == []
 
-    def test_later_assisted_years_leave_too_few_training_years(self, evaluate):
-        """Assisted years after a test year do not train it, so the run exits 2."""
-        config = evaluate.config
-        two = {**config, "train": {**config["train"], "n_years": 2}}
-        books = evaluate.params["books"]["book_years"]
-        evaluate.params["assisted"]["assisted_years"] = books[2:]
-        with pytest.raises(ValueError, match="need 2 book years"):
-            evaluate({"a": two})
+    @pytest.mark.parametrize(
+        ("changes", "due"),
+        [
+            ({}, False),
+            ({"date": "2026-12-16"}, False),
+            ({"date": "2026-12-15"}, True),
+            ({"date": "2025-12-22"}, True),
+            ({"book_years": [2023, 2024]}, True),
+            ({"book_years": [2021, *BOOKS]}, True),
+            ({"model": {"sha256": "x", "version": MODEL.version}}, True),
+            ({"model": {"sha256": MODEL.sha256, "version": MODEL.version + 1}}, True),
+            ({"date": "soon"}, True),
+            ({"date": None}, True),
+        ],
+    )
+    def test_the_check_is_due_for_other_years_another_model_or_age(
+        self, tmp_path, checks, capsys, changes, due
+    ):
+        """It is due for other book years, another model or 7 days of age."""
+        stored = _store(tmp_path, **changes)
+        verdict = _taste(tmp_path, True)
+        assert checks == ([BOOKS] if due else [])
+        assert (verdict["date"] == "2026-12-22") is due
+        if not due:
+            assert verdict == stored
+            assert capsys.readouterr().out == ""
+
+    @pytest.mark.parametrize(("days", "due"), [(2, True), (3, False)])
+    def test_the_age_comes_from_the_feed_params(self, tmp_path, checks, days, due):
+        """taste.recheck_days of params/feed.yaml sets the age of a due check."""
+        _store(tmp_path)
+        _taste(tmp_path, True, days=days)
+        assert checks == ([BOOKS] if due else [])
+
+    @pytest.mark.parametrize("content", ["{", "[]", '"text"', '{"book_years": []}'])
+    def test_a_broken_file_makes_the_check_due(self, tmp_path, checks, content):
+        """A taste.json that holds no verdict counts as none."""
+        (tmp_path / "feed").mkdir()
+        (tmp_path / "feed" / "taste.json").write_text(content)
+        assert _taste(tmp_path, True, [])["book_years"] == []
+        assert checks == [[]]
+
+    def test_too_few_book_years_give_a_reason(self, tmp_path, monkeypatch):
+        """Fewer than 3 book years fail the check with the reason in both files."""
+        monkeypatch.setattr(index, "load_year", lambda state, y, model: y)
+        verdict = _taste(tmp_path, True, BOOKS[1:])
+        reason = "need at least 3 book years, have [2023, 2024]"
+        assert verdict["reason"] == reason
+        assert "decision" not in verdict
+        out = tmp_path / "feed"
+        assert json.loads((out / "taste.json").read_text()) == verdict
+        assert (out / "taste.txt").read_text() == (
+            f"book years [2023, 2024]: no taste check: {reason}\n"
+        )
+
+    def test_a_failed_fit_gives_a_reason(self, tmp_path, checks, monkeypatch):
+        """A fit that fails is a verdict that does not pass."""
+
+        def fail(years, config, feed, rules):
+            raise ValueError("need 2 years with favorites, have []")
+
+        monkeypatch.setattr(run, "taste_check", fail)
+        verdict = _taste(tmp_path, True)
+        assert verdict["reason"] == "need 2 years with favorites, have []"
+        assert verdict["book_years"] == BOOKS
+        assert not run._passes(verdict, "decision")
 
 
 class TestSplit:
@@ -178,53 +323,25 @@ class TestSplit:
         assert len(data.read_list(tmp_path / "split" / f"{year}.list.tsv")) == n
 
 
-class TestUnindexed:
-    """Year targets name the photos that the index lacks."""
+class TestIndexOrder:
+    """The index run takes the newest year first, so its feed comes first."""
 
-    def test_message_counts_each_year(self, stage):
-        """Before the index run each year counts its previews; after it none."""
-        state, manifest, year, feats = stage
-        run.split(manifest, year, state, None)
-        n = _previews(manifest, year)
-        assert run._unindexed(state, [year], MODEL) == (
-            f"{n} photos have no index row ({year}: {n}); run the target index first"
-        )
-        run.index_photos(manifest, {"years": [year]}, feats, state)
-        assert run._unindexed(state, [year], MODEL) == ""
-        without = {k: v for k, v in feats.items() if k != "weights"}
-        assert run.index_photos(manifest, {"years": [year]}, without, state) == 0
+    def test_newest_year_first_then_fileid(self, stage, monkeypatch):
+        """The files reach the index by year, newest first, then by fileid."""
+        state, manifest, _, feats = stage
+        seen = []
 
+        def update(con, files, *args):
+            seen.append(files["fileid"].tolist())
+            return 0
 
-class TestSelectCollection:
-    """The collection target writes select/<year>-<name>.*."""
-
-    @pytest.mark.parametrize(("filter_", "copies"), [("year", True), ("trips", False)])
-    def test_files_carry_the_year_and_the_name(
-        self, state, library, capsys, filter_, copies
-    ):
-        """Both filters write the same files; only the year writes the copies."""
-        years = library[1]["years"]
-        params = {
-            "books": {"book_years": years[:-1]},
-            "variant": "moment",
-            "copies": {"cos": 0.98},
-        }
-        collection = Collection(filter_, filter_, 10, "days")
-        code = run.select_collection(
-            collection, years[-1], state, params, variant("moment"), MODEL
-        )
-        assert code == 0
-        out = state / "select"
-        name = f"{years[-1]}-{filter_}"
-        for suffix in ("txt", "json", "photos.tsv", "shown.tsv", "trips.txt"):
-            assert (out / f"{name}.{suffix}").is_file()
-        assert (out / f"{name}.copies.tsv").exists() == copies
-        line = capsys.readouterr().out.strip()
-        assert re.fullmatch(
-            rf"collection {filter_} {years[-1]}: \d+ of \d+ photos, "
-            r"\d+ of \d+ favorites kept, \d+ without preview, \d+ trips",
-            line,
-        )
+        monkeypatch.setattr(index, "update", update)
+        years = sorted(manifest["year"].unique().tolist())
+        run.index_photos(manifest, {"years": years}, feats, state)
+        year = manifest.set_index("fileid")["year"]
+        order = [(-int(year[f]), f) for f in seen[0]]
+        assert order == sorted(order)
+        assert len({int(year[f]) for f in seen[0]}) == len(years)
 
 
 class TestContract:
@@ -242,8 +359,29 @@ class TestContract:
         assert golden.read_text() == f"{run.CONTRACT}\n"
 
     def test_largest_size_is_part_of_the_contract(self):
-        """The adapter caps the year picks at the largest size of contract 1."""
-        assert (run.CONTRACT, models.K_MAX) == (1, 500)
+        """The largest size of a scope is part of contract 7."""
+        assert (run.CONTRACT, models.K_MAX) == (7, 500)
+
+
+class TestTargets:
+    """The targets of the driver: index, feed and contract."""
+
+    @pytest.mark.parametrize("target", ["evaluate", "collection"])
+    def test_old_target_is_a_usage_error(self, target, capsys):
+        """A target that went exits 2 before it reads the state."""
+        with pytest.raises(SystemExit) as stopped:
+            run.main([target])
+        assert stopped.value.code == 2
+        assert f"invalid choice: '{target}'" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(("argv", "check"), [([], False), (["--check"], True)])
+    def test_feed_takes_the_check_flag(self, monkeypatch, tmp_path, argv, check):
+        """Only --check lets the feed run a due taste check."""
+        seen = []
+        monkeypatch.setattr(run, "run", lambda args, src, state: seen.append(args))
+        monkeypatch.chdir(tmp_path)
+        run.main(["feed", *argv])
+        assert [(a.target, a.check) for a in seen] == [("feed", check)]
 
 
 class TestIndexWindow:

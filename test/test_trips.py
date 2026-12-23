@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from photosieve import data, simulations, trips
-from photosieve.models import Ranker, choose, select, select_events, trip_summary
+from photosieve.models import select_events
 
 HOME = (50.0, 10.0)
 AWAY = (41.15, -8.6)
@@ -48,6 +48,10 @@ class TestDistance:
     def test_same_point(self):
         """A point is 0 km from itself."""
         assert trips.distance_km(*HOME, *HOME) == 0
+
+    def test_the_180th_meridian_is_no_gap(self):
+        """Two positions on both sides of the meridian are close."""
+        assert trips.distance_km(-16.0, 179.95, -16.0, -179.95) < 11
 
 
 class TestConfig:
@@ -108,17 +112,87 @@ class TestHome:
         assert trips.distance_km(lat, lon, *truth["home"]) < 3
 
 
+def _manifest(days, own=True):
+    meta = _meta(days)
+    return meta.assign(year=meta["datetaken"].dt.year, own=own)
+
+
+def _monthly(year, pos, months=range(1, 13), day=15):
+    return [(f"{year}-{m:02d}-{day}", pos, 1) for m in months]
+
+
+class TestYearRule:
+    """The home of a year: 12 months up to its last own GPS photo."""
+
+    RULE = trips.TripRule(max_gap_days=3)
+    HOLIDAY = tuple((f"2024-01-0{d}", AWAY, 5) for d in range(1, 7))
+
+    def _home(self, manifest, year=2024):
+        rule = trips.year_rule(manifest, year, self.RULE)
+        assert rule.max_gap_days == 3
+        if rule.home is None:
+            return None
+        return min((HOME, AWAY), key=lambda p: trips.distance_km(*rule.home, *p))
+
+    def test_a_holiday_in_january_is_no_home(self):
+        """The photos of the year before outweigh a year that starts away."""
+        manifest = _manifest([*_monthly(2023, HOME), *self.HOLIDAY])
+        assert self._home(manifest[manifest["year"] == 2024]) == AWAY
+        assert self._home(manifest) == HOME
+        rule = trips.year_rule(manifest, 2024, self.RULE)
+        found = trips.detect(manifest[manifest["year"] == 2024], rule)
+        assert found["start"].tolist() == ["2024-01-01"]
+
+    def test_older_photos_do_not_count(self):
+        """12 months before the last photo the old home is over."""
+        old = _monthly(2022, AWAY) + _monthly(2023, AWAY, range(1, 7), 14)
+        new = _monthly(2023, HOME, range(7, 13)) + _monthly(2024, HOME, range(1, 7), 14)
+        assert self._home(_manifest(old + new)) == HOME
+        assert self._home(_manifest(old + new), 2023) == AWAY
+
+    @pytest.mark.parametrize(
+        ("day", "found"), [("2023-06-15", AWAY), ("2023-06-16", HOME)]
+    )
+    def test_the_time_is_exactly_12_months(self, day, found):
+        """A photo exactly 12 months before the last one does not count."""
+        days = [(day, HOME, 1), ("2024-06-01", HOME, 1), ("2024-06-15", AWAY, 1)]
+        assert self._home(_manifest(days)) == found
+
+    def test_later_years_do_not_count(self):
+        """The home of a year does not follow a later move."""
+        manifest = _manifest(_monthly(2024, HOME, (10, 11)) + _monthly(2025, AWAY))
+        assert self._home(manifest) == HOME
+        assert self._home(manifest, 2025) == AWAY
+
+    def test_shared_photos_do_not_count(self):
+        """A shared photo gives no home and does not move the 12 months."""
+        own = _manifest(_monthly(2023, HOME, range(1, 7)) + _monthly(2024, HOME, [1]))
+        shared = _manifest(_monthly(2024, AWAY), own=False)
+        assert self._home(pd.concat([own, shared])) == HOME
+        assert self._home(shared) is None
+
+    def test_a_year_without_positions_has_no_home(self):
+        """The photos of other years give no home when the year has no position."""
+        manifest = _manifest([*_monthly(2023, HOME), ("2024-02-01", None, 3)])
+        assert self._home(manifest) is None
+
+    def test_a_fixed_home_stays(self):
+        """The home of params.yaml wins over the estimate."""
+        rule = trips.TripRule(home=AWAY)
+        assert trips.year_rule(_manifest(_monthly(2024, HOME)), 2024, rule) == rule
+
+
 class TestDetect:
     """Trip detection."""
 
     def test_recovers_planted_trips(self, planted):
-        """Start, days and place of every planted trip, nothing else."""
+        """Start, end and place of every planted trip, nothing else."""
         meta, truth = planted
-        found = trips.detect(meta, trips.TripRule())
-        got = list(zip(found["start"], found["days"], found["place"], strict=True))
-        want = [(t["start"], t["days"], t["place"]) for t in truth["trips"]]
-        assert got == want
-        assert (found["km"] >= 190).all()
+        rule = trips.year_rule(meta, 2023, trips.TripRule())
+        found = trips.detect(meta, rule)
+        days = pd.to_datetime(found["end"]) - pd.to_datetime(found["start"])
+        got = list(zip(found["start"], days.dt.days + 1, found["place"], strict=True))
+        assert got == [(t["start"], t["days"], t["place"]) for t in truth["trips"]]
 
     def test_gap_without_gps_joins(self):
         """A day without GPS photos between away days stays in the trip."""
@@ -132,10 +206,9 @@ class TestDetect:
             ]
         )
         found = trips.detect(meta, trips.TripRule(home=HOME))
-        assert found[["start", "end", "days", "photos"]].values.tolist() == [
-            ["2024-03-01", "2024-03-03", 3, 11]
+        assert found.to_dict("records") == [
+            {"start": "2024-03-01", "end": "2024-03-03", "place": "Porto"}
         ]
-        assert found.loc[0, "place"] == "Porto"
 
     def test_long_gap_splits(self):
         """More than max_gap_days without photos ends the trip."""
@@ -176,13 +249,6 @@ class TestDetect:
         )
         assert trips.detect(meta, trips.TripRule(home=HOME)).empty
 
-    def test_km_is_the_median_distance(self):
-        """The trip distance ignores one far photo and the 180th meridian."""
-        east, west = (-16.0, 179.95), (-16.0, -179.95)
-        meta = _meta([("2024-03-01", east, 2), ("2024-03-02", west, 2)])
-        found = trips.detect(meta, trips.TripRule(home=(-17.7, 178.0), away_km=10))
-        assert 180 < found.loc[0, "km"] < 300
-
     def test_place_tie_goes_to_the_first_name(self):
         """Two places with the same count: the first in sort order wins."""
         meta = _meta([("2024-03-01", AWAY, 2), ("2024-03-02", AWAY, 2)])
@@ -196,7 +262,15 @@ class TestDetect:
 
     def test_no_gps_no_trips(self):
         """Without positions there are no trips."""
-        assert trips.detect(_meta([("2024-03-01", None, 4)]), trips.TripRule()).empty
+        meta = _meta([("2024-03-01", None, 4)])
+        assert trips.detect(meta, trips.TripRule(home=HOME)).empty
+
+    def test_no_home_no_trips(self):
+        """Without a home there are no trips, also with positions."""
+        meta = _meta([("2024-01-01", HOME, 3), ("2024-03-01", AWAY, 2),
+                      ("2024-03-02", AWAY, 2)])  # fmt: skip
+        assert len(trips.detect(meta, trips.TripRule(home=HOME))) == 1
+        assert trips.detect(meta, trips.TripRule()).empty
 
 
 class TestEvents:
@@ -217,23 +291,7 @@ class TestEvents:
 
 
 class TestQuotas:
-    """Exponent fit and quotas."""
-
-    @pytest.mark.parametrize("b", [0.3, 0.7, 1.0])
-    def test_fit_recovers_planted_exponent(self, b):
-        """Favorites drawn with share n^b give back b within one step."""
-        rng = np.random.default_rng(0)
-        sizes, favorites = [], []
-        for _ in range(4):
-            n = rng.integers(1, 400, size=150)
-            p = n**b / (n**b).sum()
-            sizes.append(n)
-            favorites.append(rng.multinomial(400, p))
-        assert trips.fit_exponent(sizes, favorites) == pytest.approx(b, abs=0.051)
-
-    def test_flat_likelihood_gives_the_smallest_exponent(self):
-        """Without favorites every exponent fits alike; the smallest wins."""
-        assert trips.fit_exponent([np.array([1, 5, 20])], [np.zeros(3)]) == 0.0
+    """Quotas."""
 
     def test_quotas_round_the_share_up(self):
         """Uncapped quotas are the shares rounded up; they cover every slot."""
@@ -293,48 +351,3 @@ class TestSelectEvents:
         event = np.array([0, 0, 0, 0, 1, 1, 1, 1])
         got = select_events(fileid, score, moment, event, 4, 0.0, keep=[0])
         np.testing.assert_array_equal(got, [0, 1, 4, 5])
-
-
-class TestWiring:
-    """The variant switch and the trip summary."""
-
-    def _year(self):
-        days = [("2024-01-01", HOME, 3), ("2024-01-02", HOME, 3)]
-        days += [(f"2024-06-{d:02d}", AWAY, 4) for d in range(1, 6)]
-        meta = _meta(days)
-        score = np.where(meta["lat"] == AWAY[0], 10.0, 1.0) + meta["fileid"] / 1000
-        moment = np.arange(len(meta))
-        return meta, score.to_numpy(), moment
-
-    def test_exponent_switches_to_event_limits(self):
-        """With b = 0 each of 3 events may take 2 of 6; without b the trip takes 6."""
-        meta, score, moment = self._year()
-        config = {"select": {"per_moment": True}, "trips": {"home": list(HOME)}}
-        plain = Ranker(rule=None, pipeline=None, years=[])
-        limited = Ranker(rule=None, pipeline=None, years=[], exponent=0.0)
-        ids = meta["fileid"].to_numpy()
-        on_trip = set(ids[meta["lat"] == AWAY[0]])
-        event = trips.events(
-            meta, trips.detect(meta, trips.TripRule.from_config(config))
-        )
-        got_plain = choose(plain, meta, score, moment, event, 6, config)
-        got_limited = choose(limited, meta, score, moment, event, 6, config)
-        np.testing.assert_array_equal(got_plain, select(ids, score, moment, 6, True))
-        assert set(got_plain) <= on_trip
-        assert len(set(got_limited) & on_trip) == 2
-        assert len(got_limited) == 6
-
-    def test_summary_counts_the_suggestions(self):
-        """Suggestions per trip and outside add up; the rule is reported."""
-        meta, _score, _moment = self._year()
-        config = {"trips": {"home": list(HOME)}}
-        ids = meta["fileid"].to_numpy()[[0, 1, 6, 7, 8]]
-        got = trip_summary(meta, ids, config)
-        assert [t["suggested"] for t in got["trips"]] == [3]
-        assert got["outside_trips"] == {"photos": 6, "suggested": 2}
-        assert got["trip_rule"]["home"] == HOME
-        text = trips.table(2024, got["trips"], got["outside_trips"])
-        assert text.splitlines()[2].split()[:5] == [
-            "2024-06-01", "2024-06-05", "5", "20", "3"
-        ]  # fmt: skip
-        assert text.endswith("Outside trips: 6 photos, 2 suggested.")

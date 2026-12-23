@@ -3,20 +3,19 @@
 
 A trip is a run of days away from home, found from the GPS positions of
 the photos. An event is a trip or one day outside trips. The quotas limit
-each event to a share of the suggestions that grows with its photo count
-to the power ``b``; ``b`` is fitted on the favorites of the training years.
+each event to a share of the picks that grows with its photo count to the
+power ``b``.
 """
 
 # %% Imports
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
 
 # %% Globals
 EARTH_KM = 6371.0088
-EXPONENTS = np.round(np.arange(0, 1.5001, 0.05), 2)
-TRIP_COLUMNS = ("start", "end", "days", "photos", "place", "km")
+TRIP_COLUMNS = ("start", "end", "place")
 
 
 @dataclass(frozen=True)
@@ -35,7 +34,7 @@ class TripRule:
     cell_deg : float
         Grid cell of the home estimate in degrees.
     home : tuple[float, float] | None
-        Fixed home position; ``None`` estimates it.
+        Home position; ``None`` finds no trips. :func:`year_rule` estimates it.
     """
 
     away_km: float = 50.0
@@ -99,22 +98,14 @@ def _away_runs(known: pd.Series, rule: TripRule) -> list[list[pd.Timestamp]]:
 
 
 def _trip_row(
-    meta: pd.DataFrame,
-    date: pd.Series,
-    dist: np.ndarray,
-    run: list[pd.Timestamp],
-    away_km: float,
-) -> dict:
+    meta: pd.DataFrame, date: pd.Series, run: list[pd.Timestamp]
+) -> dict[str, str]:
     start, end = run[0], run[-1]
     inside = ((date >= start) & (date <= end)).to_numpy()
-    away = inside & (dist > away_km)
     return {
         "start": start.date().isoformat(),
         "end": end.date().isoformat(),
-        "days": (end - start).days + 1,
-        "photos": int(inside.sum()),
         "place": _mode(meta["place"][inside]),
-        "km": round(float(np.median(dist[away]))),
     }
 
 
@@ -203,6 +194,38 @@ def home(meta: pd.DataFrame, cell_deg: float) -> tuple[float, float] | None:
     )
 
 
+def year_rule(manifest: pd.DataFrame, year: int, rule: TripRule) -> TripRule:
+    """Return the trip rule with the home of one year.
+
+    The estimate takes the own GPS photos of the 12 months that end at the
+    last own GPS photo of the year. So a year that starts with a holiday
+    keeps the home of the year before.
+
+    Parameters
+    ----------
+    manifest : pd.DataFrame
+        The photos of all years: ``year``, ``datetaken``, ``lat``, ``lon`` and
+        ``own``.
+    year : int
+        Calendar year.
+    rule : TripRule
+        The rule; its fixed home stays.
+
+    Returns
+    -------
+    TripRule
+        The rule with the home, or without one when the year has no own GPS
+        photo.
+    """
+    if rule.home is not None:
+        return rule
+    own = manifest[manifest["own"] & manifest["lat"].notna() & manifest["lon"].notna()]
+    last = own.loc[own["year"] == year, "datetaken"].max()
+    since = last - pd.DateOffset(months=12)
+    recent = own[(own["datetaken"] > since) & (own["datetaken"] <= last)]
+    return replace(rule, home=home(recent, rule.cell_deg))
+
+
 def detect(meta: pd.DataFrame, rule: TripRule) -> pd.DataFrame:
     """Find the trips of one year.
 
@@ -211,26 +234,24 @@ def detect(meta: pd.DataFrame, rule: TripRule) -> pd.DataFrame:
     meta : pd.DataFrame
         Photos with ``datetaken``, ``lat``, ``lon`` and ``place``.
     rule : TripRule
-        Thresholds and an optional fixed home.
+        Thresholds and the home (see :func:`year_rule`).
 
     Returns
     -------
     pd.DataFrame
         One row per trip in time order with ``TRIP_COLUMNS``: first and
-        last local date, calendar days, photos (GPS or not), the most
-        frequent place and the median distance of its away photos in km.
+        last local date and the most frequent place.
     """
     empty = pd.DataFrame({c: [] for c in TRIP_COLUMNS})
-    base = rule.home if rule.home is not None else home(meta, rule.cell_deg)
-    if base is None or meta.empty:
+    if rule.home is None or meta.empty:
         return empty
     date = _dates(meta)
     lat, lon = meta["lat"].to_numpy(), meta["lon"].to_numpy()
-    dist = distance_km(base[0], base[1], lat, lon)
+    dist = distance_km(*rule.home, lat, lon)
     known = pd.Series(dist, index=date.to_numpy()).dropna()
     known = known.groupby(level=0).median().sort_index()
     rows = [
-        _trip_row(meta, date, dist, run, rule.away_km)
+        _trip_row(meta, date, run)
         for run in _away_runs(known, rule)
         if (run[-1] - run[0]).days + 1 >= rule.min_days
     ]
@@ -301,39 +322,6 @@ def events(meta: pd.DataFrame, trips: pd.DataFrame) -> np.ndarray:
     return label
 
 
-def fit_exponent(
-    sizes: list[np.ndarray], favorites: list[np.ndarray], grid=EXPONENTS
-) -> float:
-    """Fit ``b`` of quota ∝ n^b by the multinomial likelihood.
-
-    Parameters
-    ----------
-    sizes : list[np.ndarray]
-        Photos per event, one array per training year.
-    favorites : list[np.ndarray]
-        Favorites per event, aligned with ``sizes``.
-    grid : array_like, optional
-        Candidate exponents, by default 0 to 1.5 in steps of 0.05.
-
-    Returns
-    -------
-    float
-        The candidate with the largest likelihood; the smallest on ties.
-    """
-    best, best_ll = float(grid[0]), -np.inf
-    for b in grid:
-        ll = 0.0
-        for n, f in zip(sizes, favorites, strict=True):
-            keep = n > 0
-            log_n = np.log(n[keep])
-            weight = b * log_n
-            norm = np.logaddexp.reduce(weight)
-            ll += float((f[keep] * (weight - norm)).sum())
-        if ll > best_ll + 1e-9:
-            best, best_ll = float(b), ll
-    return best
-
-
 def quotas(sizes: np.ndarray, k: int, b: float, cap: np.ndarray) -> np.ndarray:
     """Most slots per event: its share of ``k`` by ``size ** b``, rounded up.
 
@@ -360,40 +348,3 @@ def quotas(sizes: np.ndarray, k: int, b: float, cap: np.ndarray) -> np.ndarray:
     weight = np.exp(b * np.log(sizes.astype(np.float64)))
     share = np.ceil(k * weight / weight.sum() - 1e-9).astype(np.int64)
     return np.minimum(share, cap)
-
-
-def table(year: int, trips: list[dict], outside: dict) -> str:
-    """Format the trips of a year as a plain-text table.
-
-    Parameters
-    ----------
-    year : int
-        Calendar year.
-    trips : list[dict]
-        Rows of :func:`detect` plus ``suggested``.
-    outside : dict
-        ``photos`` and ``suggested`` outside trips.
-
-    Returns
-    -------
-    str
-        The table; two lines when no trip was found.
-    """
-    tail = (
-        f"Outside trips: {outside['photos']} photos, {outside['suggested']} suggested."
-    )
-    if not trips:
-        return f"Trips of {year}: none found.\n{tail}"
-    lines = [
-        f"Trips of {year}: {len(trips)}.",
-        (
-            f"{'start':<10}  {'end':<10}  {'days':>4}  {'photos':>6}  "
-            f"{'suggested':>9}  {'km':>5}  place"
-        ),
-    ]
-    lines.extend(
-        f"{t['start']:<10}  {t['end']:<10}  {t['days']:>4}  {t['photos']:>6}  "
-        f"{t['suggested']:>9}  {t['km']:>5}  {t['place']}".rstrip()
-        for t in trips
-    )
-    return "\n".join([*lines, tail])

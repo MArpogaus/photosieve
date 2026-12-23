@@ -5,11 +5,20 @@ import dataclasses
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import merging_motive, plan, true_inputs, variant
+import yaml
+from conftest import REPO, variant
 
-from photosieve import metrics, models
-from photosieve.models import choose
-from photosieve.trips import TripRule, detect, events
+from photosieve import feed, metrics, models
+from photosieve.data import YearData
+from photosieve.trips import TripRule
+
+FEED = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
+
+
+def _check(years, config=None):
+    """Run the taste check with a home of its own for each year."""
+    rules = {y: TripRule(home=(50.0, y / 100)) for y in years}
+    return metrics.taste_check(years, config or variant("moment"), FEED, rules)
 
 
 class TestRecall:
@@ -60,66 +69,147 @@ class TestBaselines:
         """Quality baseline picks the sharpest photo of a moment."""
         meta = pd.DataFrame({
             "fileid": self.fileid[:3], "sharpness": [1.0, 3.0, 2.0],
-            "contrast": [0.2] * 3, "dark": [0.0] * 3, "bright": [0.0] * 3,
+            "dark": [0.0] * 3, "bright": [0.0] * 3, "faces": [0] * 3,
         })  # fmt: skip
         got = metrics.baseline_quality(meta, np.zeros(3, int), 2)
         np.testing.assert_array_equal(got, [101])
 
+    def test_quality_is_the_score_of_the_feed(self):
+        """The baseline orders the photos by the quality score of the feed."""
+        meta = pd.DataFrame({
+            "fileid": self.fileid[:3], "sharpness": [2.0, 2.0, 1.0],
+            "dark": [0.5, 0.0, 0.0], "bright": [0.0] * 3, "faces": [0, 0, 1],
+        })  # fmt: skip
+        got = metrics.baseline_quality(meta, np.arange(3), 3)
+        order = np.argsort(-feed.quality_score(meta), kind="stable")
+        np.testing.assert_array_equal(got, self.fileid[:3][order])
 
-class TestBacktestYears:
-    """Choice of the test years and of their training years."""
 
-    def test_assisted_years_are_not_tested(self):
-        """Every book year is a test year except the assisted ones."""
-        books = [2018, 2019, 2020, 2021, 2023]
-        assert metrics.backtest_years(books, [2021]) == [2018, 2019, 2020, 2023]
+class TestTrainingYears:
+    """The training years of each test year of the taste check."""
 
     def test_two_book_years_train_on_each_other(self):
         """With 2 book years, each trains the model of the other."""
         books = [2024, 2025]
-        assert metrics.backtest_years(books, []) == [2024, 2025]
-        assert metrics.backtest_training(2024, books, [], 3) == [2025]
-        assert metrics.backtest_training(2025, books, [], 3) == [2024]
+        assert metrics.training_years(2024, books, 3) == [2025]
+        assert metrics.training_years(2025, books, 3) == [2024]
 
     def test_nearest_year_wins_and_a_tie_takes_the_earlier(self):
         """One training year is the nearest; at equal distance the earlier."""
         books = [2022, 2023, 2024]
-        assert metrics.backtest_training(2023, books, [], 1) == [2022]
-        assert metrics.backtest_training(2024, books, [], 1) == [2023]
-        assert metrics.backtest_training(2022, books, [], 1) == [2023]
-        assert metrics.backtest_training(2023, books, [], 2) == [2022, 2024]
+        assert metrics.training_years(2023, books, 1) == [2022]
+        assert metrics.training_years(2024, books, 1) == [2023]
+        assert metrics.training_years(2022, books, 1) == [2023]
+        assert metrics.training_years(2023, books, 2) == [2022, 2024]
+        assert metrics.training_years(2020, [2018, 2021, 2023], 2) == [2018, 2021]
 
-    def test_assisted_year_still_trains(self):
-        """An assisted year is no test year but trains later test years."""
-        books = [2022, 2023, 2024]
-        assert metrics.backtest_years(books, [2023]) == [2022, 2024]
-        assert metrics.backtest_training(2024, books, [2023], 1) == [2023]
-        assert metrics.backtest_training(2024, books, [], 2) == [2022, 2023]
+    @pytest.mark.parametrize("books", [[], [2024], [2023, 2024]])
+    def test_fewer_than_three_book_years_fail(self, books):
+        """Fewer than 3 book years raise the error that becomes the reason."""
+        found = dict.fromkeys(books)
+        message = (
+            rf"^need at least 3 book years, have \[{', '.join(map(str, books))}\]$"
+        )
+        with pytest.raises(ValueError, match=message):
+            _check(found)
 
-    def test_assisted_year_later_than_the_test_year_does_not_train(self):
-        """Its favorites echo a model that saw the labels of the test year."""
-        books = [2022, 2023, 2024]
-        assert metrics.backtest_training(2022, books, [2024], 2) == [2023]
-        assert metrics.backtest_training(2023, books, [2024], 2) == [2022]
+
+def _year(year, favorite, own=None, fileid=None):
+    n = len(favorite)
+    fileid = np.arange(1, n + 1) if fileid is None else np.asarray(fileid)
+    own = np.ones(n, dtype=bool) if own is None else np.asarray(own)
+    meta = pd.DataFrame({"fileid": fileid, "own": own})
+    return YearData(
+        year=year,
+        meta=meta,
+        emb=np.zeros((n, 2), np.float32),
+        favorite=np.asarray(favorite),
+        feed_favorite=np.zeros(n, dtype=bool),
+        missing=np.zeros(0, np.int64),
+        missing_favorites=np.zeros(0, np.int64),
+    )
+
+
+def _structure(target, burst, score, quality):
+    n = len(burst)
+    return feed.Structure(
+        target=target, score=np.asarray(score, float), kind="taste",
+        quality=np.asarray(quality, float), motive=np.asarray(burst),
+        burst=np.asarray(burst), trips=pd.DataFrame(), trip=np.full(n, -1),
+        day=np.full(n, "2024-01-01"), inner=np.asarray(quality, float),
+        keeper=np.full(n, -1),
+    )  # fmt: skip
+
+
+class TestBurstMeasure:
+    """How often a favorite is the top own photo of its burst."""
+
+    def test_hits_count_the_bursts_with_a_favorite_and_another_own_photo(self):
+        """Only own photos count; a tie goes to the smaller fileid.
+
+        Burst 0 tests both scores. Bursts 1 and 2 hold only favorites or
+        none. In burst 3 the photo that is no favorite is shared. In burst
+        4 a shared photo has the best scores. In burst 5 both scores tie.
+        In burst 6 only the quality score finds the favorite.
+        """
+        favorite = [1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1]
+        own = [1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1]
+        burst = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 6, 6]
+        score = [9, 1, 5, 5, 5, 5, 1, 9, 5, 4, 9, 3, 3, 9, 8]
+        quality = [1, 9, 5, 5, 5, 5, 1, 9, 4, 5, 9, 2, 2, 1, 2]
+        fileid = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16]
+        target = _year(2024, np.array(favorite, bool), np.array(own, bool), fileid)
+        s = _structure(target, burst, score, quality)
+        assert metrics.burst_hits(s) == (4, 1, 2, 1)
+        fileid[11] = 14
+        later = _year(2024, np.array(favorite, bool), np.array(own, bool), fileid)
+        s = _structure(later, burst, score, quality)
+        assert metrics.burst_hits(s) == (4, 0, 2, 1)
 
     @pytest.mark.parametrize(
-        ("books", "assisted"),
-        [([2024], []), ([2023, 2024], [2024]), ([2022, 2023, 2024], [2023, 2024])],
+        ("counts", "expected"),
+        [
+            ([(100, 40, 5, 0)], (100, 0.45, 0.4, 0.0312, True)),
+            ([(60, 25, 3, 0), (40, 15, 2, 0)], (100, 0.45, 0.4, 0.0312, True)),
+            ([(100, 40, 4, 0)], (100, 0.44, 0.4, 0.0625, False)),
+            ([(99, 40, 59, 0)], (99, 1.0, 0.404, 0.0, False)),
+            ([(200, 0, 15, 5)], (200, 0.075, 0.025, 0.0207, True)),
+            ([(200, 0, 14, 6)], (200, 0.07, 0.03, 0.0577, False)),
+            ([(200, 0, 5, 15)], (200, 0.025, 0.075, 0.9941, False)),
+            ([(200, 150, 0, 0)], (200, 0.75, 0.75, 1.0, False)),
+            ([(5000, 0, 2700, 2300)], (5000, 0.54, 0.46, 0.0, True)),
+            ([], (0, 0.0, 0.0, 1.0, False)),
+        ],
     )
-    def test_fewer_than_two_test_years_fail(self, books, assisted):
-        """Fewer than 2 test years raise the error that run turns into exit 2."""
-        with pytest.raises(ValueError, match="need at least 2 test years, have"):
-            metrics.check_backtest(books, assisted)
+    def test_the_measure_is_a_one_sided_sign_test(self, counts, expected):
+        """It passes with 100 bursts or more and p of 0.05 or less.
+
+        Only the bursts where one of the scores finds a favorite give p: 15 or
+        more heads in 20 throws of a fair coin have the chance 0.0207.
+        """
+        found = metrics.burst_measure(counts)
+        assert found == dict(
+            zip(["bursts", "taste", "quality", "p", "pass"], expected, strict=True)
+        )
+        assert (metrics.BURST_MIN, metrics.BURST_P) == (100, 0.05)
+
+
+def _mark(years, share):
+    """Mark every n-th favorite of each year as a feed favorite."""
+    marked = {}
+    for y, d in years.items():
+        liked = np.flatnonzero(d.favorite)
+        flag = np.zeros(len(d.favorite), dtype=bool)
+        flag[liked[::share]] = True
+        marked[y] = dataclasses.replace(d, feed_favorite=flag)
+    return marked
 
 
 @pytest.mark.slow
-class TestBacktest:
-    """Leave-one-year-out backtest on the synthetic library."""
+class TestTasteCheck:
+    """Leave one book year out on the synthetic library."""
 
-    @pytest.mark.parametrize("name", ["moment", "event"])
-    def test_labels_of_the_test_year_do_not_change_the_ranking(
-        self, years, library, name
-    ):
+    def test_labels_of_the_test_year_do_not_change_the_ranking(self, years, library):
         """Guard against a label leak from the test year into the ranking."""
         _, truth = library
         year, books = truth["years"][-1], truth["years"]
@@ -128,16 +218,15 @@ class TestBacktest:
         shuffled[year] = dataclasses.replace(
             years[year], favorite=rng.permutation(years[year].favorite)
         )
-        cfg = variant(name)
-        r1, m1, s1 = metrics.blind_rank(years, year, books, [], cfg)
-        r2, m2, s2 = metrics.blind_rank(shuffled, year, books, [], cfg)
+        cfg = variant("moment")
+        _, m1, s1 = metrics.blind_rank(years, year, books, cfg)
+        _, m2, s2 = metrics.blind_rank(shuffled, year, books, cfg)
         np.testing.assert_array_equal(m1, m2)
         np.testing.assert_array_equal(s1, s2)
-        meta = years[year].meta
-        event = events(meta, detect(meta, TripRule.from_config(cfg)))
+        fileid = years[year].fileid
         np.testing.assert_array_equal(
-            choose(r1, meta, s1, m1, event, 40, cfg),
-            choose(r2, meta, s2, m2, event, 40, cfg),
+            models.select(fileid, s1, m1, 40, True),
+            models.select(fileid, s2, m2, 40, True),
         )
 
     def test_the_test_year_never_trains_its_own_model(
@@ -155,52 +244,112 @@ class TestBacktest:
         fit = metrics.fit
         monkeypatch.setattr(metrics, "fit", spy)
         for year in books:
-            metrics.blind_rank(years, year, books, [], variant("moment"))
+            metrics.blind_rank(years, year, books, variant("moment"))
         assert len(seen) == len(books)
         for year, names in zip(books, seen, strict=True):
             assert year not in names
             assert set(names) <= set(books)
 
-    def test_later_assisted_year_never_trains_an_earlier_test_year(
-        self, years, library, monkeypatch
-    ):
-        """Guard the wiring: backtest passes the assisted years to blind_rank."""
-        _, truth = library
-        books = truth["years"]
-        assisted = books[-1]
-        seen = []
-
-        def spy(train, config):
-            seen.append([y.year for y in train])
-            return fit(train, config)
-
-        fit = metrics.fit
-        monkeypatch.setattr(metrics, "fit", spy)
-        cfg = variant("moment")
-        cfg["train"]["n_years"] = len(books)
-        metrics.backtest(years, books, [assisted], cfg)
-        assert len(seen) == len(books) - 1
-        assert all(assisted not in names for names in seen)
-
     def test_planted_taste_passes(self, years, library):
-        """Known truth: the planted taste beats every baseline.
+        """Known truth: the planted taste beats the quality score.
 
-        Measured on this generator: recall@2fav 0.79 and margin +0.34 for
-        variant moment. Bounds: margin >= the pass rule (0.10), recall
-        shortfall at most about 2x the measured 0.21.
+        Measured on this generator: recall@2fav 0.80 and margin +0.36 for
+        variant moment, 47 bursts. Bounds: margin >= the pass rule (0.10),
+        recall shortfall at most about 2x the measured 0.20. The bursts are
+        too few for the burst measure.
         """
         _, truth = library
-        result = metrics.backtest(years, truth["years"], [], variant("moment"))
+        result = _check(years)
         assert result["decision"]["pass"]
         assert result["summary"]["model"]["recall@2fav"] >= 0.6
-        assert result["test_years"] == truth["years"]
+        assert result["book_years"] == truth["years"]
+        assert set(result["summary"]) == {"model", "quality", "random", "time"}
+        assert 0 < result["burst"]["bursts"] < metrics.BURST_MIN
+        assert not result["burst"]["pass"]
 
-    def test_top_k_never_passes(self, years, library):
-        """Only a per-moment variant can pass."""
-        _, truth = library
-        result = metrics.backtest(years, truth["years"], [], variant("topk"))
-        assert not result["decision"]["pass"]
-        assert "fail" in metrics.report("topk", result)
+    def test_feed_favorites_leave_training_and_test(self, years, monkeypatch):
+        """No fit, pick, recall or burst sees a feed favorite; the rest stays."""
+        marked = _mark(years, 3)
+        gone = {int(f) for d in marked.values() for f in d.fileid[d.feed_favorite]}
+        kept = {int(f) for d in marked.values() for f in d.fileid[~d.feed_favorite]}
+        assert gone
+        trained, ranked, liked, built = set(), set(), set(), set()
+
+        def fit_spy(train, config):
+            trained.update(int(f) for y in train for f in y.fileid)
+            liked.update(int(f) for y in train for f in y.fileid[y.favorite])
+            return fit(train, config)
+
+        def select_spy(fileid, score, moment, k, per_moment, *rest):
+            ranked.update(fileid.tolist())
+            return select(fileid, score, moment, k, per_moment, *rest)
+
+        def recall_spy(chosen, positives):
+            liked.update(positives.tolist())
+            return recall(chosen, positives)
+
+        def structure_spy(target, score, kind, rule, feed_params):
+            assert rule.home == (50.0, target.year / 100)
+            built.update(target.fileid.tolist())
+            return structure(target, score, kind, rule, feed_params)
+
+        fit, select, recall = metrics.fit, metrics.select, metrics.recall
+        structure = metrics.structure
+        monkeypatch.setattr(metrics, "fit", fit_spy)
+        monkeypatch.setattr(metrics, "select", select_spy)
+        monkeypatch.setattr(metrics, "recall", recall_spy)
+        monkeypatch.setattr(metrics, "structure", structure_spy)
+        result = _check(marked)
+        assert not (trained | ranked | liked | built) & gone
+        assert trained == ranked == built == kept
+        favorites = sum(int(d.favorite.sum()) for d in marked.values())
+        assert len(liked) == favorites - len(gone)
+        photos = sum(c["photos"] for c in result["coverage"].values())
+        assert photos == len(kept) + sum(len(d.missing) for d in marked.values())
+
+    def test_the_quality_score_decides(self, years, monkeypatch):
+        """The margin is over the quality score; random and time only inform."""
+        empty = np.zeros(0, np.int64)
+        monkeypatch.setattr(metrics, "baseline_quality", lambda meta, m, k: empty)
+        result = _check(years)
+        summary = result["summary"]
+        assert summary["quality"]["recall@2fav"] == 0
+        assert summary["time"]["recall@2fav"] > 0
+        assert result["decision"]["margin"] == pytest.approx(
+            summary["model"]["recall@2fav"], abs=1e-4
+        )
+
+    def test_only_one_photo_per_moment_can_pass(self, years):
+        """A variant without one photo per moment fails also with the margin."""
+        config = variant("moment")
+        config = {**config, "select": {**config["select"], "per_moment": False}}
+        decision = _check(years, config)["decision"]
+        assert decision["margin"] >= metrics.PASS_MARGIN
+        assert (decision["per_moment"], decision["pass"]) == (False, False)
+
+    def test_the_bursts_use_the_test_year_and_its_score(self, years, monkeypatch):
+        """Each test year gives its bursts with the out-of-fold score."""
+        found, hits = [], []
+        ranks = metrics.blind_rank
+        burst_hits = metrics.burst_hits
+
+        def rank_spy(years_, year, books, config):
+            out = ranks(years_, year, books, config)
+            found.append((year, out[2]))
+            return out
+
+        def hits_spy(s):
+            assert s.kind == "taste"
+            assert s.target.year == found[-1][0]
+            np.testing.assert_array_equal(s.score, found[-1][1])
+            hits.append(burst_hits(s))
+            return hits[-1]
+
+        monkeypatch.setattr(metrics, "blind_rank", rank_spy)
+        monkeypatch.setattr(metrics, "burst_hits", hits_spy)
+        result = _check(years)
+        assert [y for y, _ in found] == sorted(years)
+        assert result["burst"] == metrics.burst_measure(hits)
 
     def test_k_counts_favorites_without_preview(self, years, library, monkeypatch):
         """K is the favorite count of the test year, with or without a preview."""
@@ -218,22 +367,25 @@ class TestBacktest:
 
         select = metrics.select
         monkeypatch.setattr(metrics, "select", spy)
-        metrics.backtest({**years, year: target}, truth["years"], [], variant("moment"))
+        _check({**years, year: target})
         book = int(target.favorite.sum()) + 2
         assert sorted(set(ks)) == [book, 2 * book]
 
-    def test_needs_two_test_years(self, years, library):
-        """Fewer than 2 test years fail."""
+    def test_no_positives_stop_the_fit(self, years, library):
+        """The fit checks its training years too."""
         _, truth = library
-        with pytest.raises(ValueError, match="2 test years"):
-            metrics.backtest(
-                years, truth["years"][:2], truth["years"][:1], variant("moment")
-            )
+        blank = {
+            y: dataclasses.replace(d, favorite=np.zeros_like(d.favorite))
+            for y, d in years.items()
+        }
+        with pytest.raises(ValueError, match="need 2 years with favorites"):
+            metrics.blind_rank(blank, truth["years"][-1], truth["years"][:-1],
+                               variant("moment"))  # fmt: skip
 
 
-def _result(per_moment: bool = True, passed: bool = True) -> dict:
+def _result(per_moment: bool = True, passed: bool = True, bursts: bool = False):
     return {
-        "test_years": [2023, 2024],
+        "book_years": [2022, 2023, 2024],
         "coverage": {},
         "summary": {
             "model": {"mrecall@fav": 0.1, "recall@fav": 0.2,
@@ -241,19 +393,32 @@ def _result(per_moment: bool = True, passed: bool = True) -> dict:
         },
         "decision": {"metric": "recall@2fav", "per_moment": per_moment,
                      "margin": 0.2, "required": 0.1, "pass": passed},
+        "burst": {"bursts": 125, "taste": 0.8, "quality": 0.7, "p": 0.0312,
+                  "pass": bursts},
     }  # fmt: skip
 
 
 class TestReport:
-    """The printed backtest table."""
+    """The report of the taste check for a person."""
 
     @pytest.mark.parametrize(
         ("per_moment", "passed"), [(True, True), (True, False), (False, False)]
     )
-    def test_last_line_ends_with_the_verdict(self, per_moment, passed):
-        """The adapter's run script reads a pass only from a last line ': pass'."""
-        last = metrics.report("v", _result(per_moment, passed)).splitlines()[-1]
-        assert last.endswith(": pass") == passed
+    def test_margin_line_ends_with_the_verdict(self, per_moment, passed):
+        """The margin line names the quality score and ends with the verdict."""
+        line = metrics.report("v", _result(per_moment, passed)).splitlines()[-2]
+        assert line.startswith("margin recall@2fav: +0.200 over the quality score")
+        assert line.endswith(": pass") == passed
+
+    @pytest.mark.parametrize("bursts", [True, False])
+    def test_last_line_holds_the_burst_measure(self, bursts):
+        """The last line counts the bursts and ends with their verdict."""
+        last = metrics.report("v", _result(bursts=bursts)).splitlines()[-1]
+        assert last == (
+            "bursts with an own favorite and another own photo: 125 (required 100); "
+            "favorite on top: taste 0.800, quality 0.700; "
+            "sign test p 0.0312 (required <= 0.05): " + ("pass" if bursts else "fail")
+        )
 
     def test_decision_metric_first(self):
         """Columns: recall before moment recall, 2 x favorites before favorites."""
@@ -261,178 +426,3 @@ class TestReport:
         header = next(line for line in lines if line.lstrip().startswith("recall@"))
         assert header.split() == ["recall@2fav", "recall@fav", "mrecall@2fav",
                                   "mrecall@fav"]  # fmt: skip
-
-
-class TestMeasures:
-    """Measures of the picks that do not depend on tau."""
-
-    def test_near_share_and_events(self):
-        """A pair of equal photos is near at every level; a third photo is not."""
-        emb = np.array([[1, 0], [1, 0], [0, 1], [0, 1]], dtype=np.float32)
-        event = np.array([0, 0, 1, 2])
-        got = metrics._measure(emb, event, np.array([True, True, True, False]))
-        assert got == {
-            "near@0.80": pytest.approx(2 / 3),
-            "near@0.85": pytest.approx(2 / 3),
-            "near@0.90": pytest.approx(2 / 3),
-            "events": pytest.approx(2 / 3),
-        }
-
-    def test_single_photo_has_no_near_photo(self):
-        """One photo has no partner."""
-        emb = np.eye(2, dtype=np.float32)
-        got = metrics._measure(emb, np.array([0, 1]), np.array([True, False]))
-        assert got["near@0.80"] == 0
-        assert got["events"] == 0.5
-
-    def test_motive_variant_reports_measures(self, years, library):
-        """The backtest of a motive variant adds the three sets to result and text."""
-        _, truth = library
-        cfg = variant("motive")
-        result = metrics.backtest(years, truth["years"], [], cfg)
-        assert set(result["measures"]) == {"picks", "moment", "favorites"}
-        assert set(result["measures"]["picks"]) == {
-            "near@0.80", "near@0.85", "near@0.90", "events",
-        }  # fmt: skip
-        text = metrics.report("motive", result)
-        assert "near@0.85" in text
-        assert text.splitlines()[-1].endswith(("pass", "fail"))
-
-    def test_other_variants_have_no_measures(self, years, library):
-        """Variants without a motives block keep their result."""
-        _, truth = library
-        result = metrics.backtest(years, truth["years"], [], variant("event"))
-        assert "measures" not in result
-
-    def test_recall_ignores_surprise(self, years, library):
-        """The recall of the model is the same with and without surprise."""
-        _, truth = library
-        cfg = variant("motive")
-        cfg["motives"]["copy"] = 1.0
-        plain = {**cfg, "select": {**cfg["select"], "surprise": 0}}
-        a = metrics.backtest(years, truth["years"], [], cfg)
-        b = metrics.backtest(years, truth["years"], [], plain)
-        assert a["summary"]["model"] == b["summary"]["model"]
-        assert a["measures"]["moment"] == b["measures"]["moment"]
-        assert a["measures"]["picks"] != b["measures"]["picks"]
-
-
-def _expected(t, k, config, year):
-    quiet = metrics._quiet(config)
-    sets = {}
-    for label, e, g, m in (
-        ("true", t["event"], t["group"], t["moment"]),
-        ("zero", t["zero"], t["zero_group"], t["moment"]),
-    ):
-        pick = metrics.choose(
-            t["ranker"], t["target"].meta, t["score"], g, e, k, config, year=year
-        )
-        moment = metrics.choose(
-            t["ranker"], t["target"].meta, t["score"], m, e, k, quiet, year=year
-        )
-        sets[label] = (pick, moment)
-    return sets
-
-
-def test_year_measures_use_the_true_events(trip_years, trip_library):
-    """The picks, the moment set and the event share come from the true events."""
-    _, truth = trip_library
-    year, books = truth["years"][-1], truth["years"][:-1]
-    cfg = merging_motive()
-    t = true_inputs(trip_years, year, books, cfg)
-    target, k = t["target"], 40
-    scored = (t["moment"], t["group"], t["score"])
-    got = metrics._year_measures(t["ranker"], target, scored, t["event"], k, cfg, year)
-    sets = _expected(t, k, cfg, year)
-    for label, event in (("true", t["event"]), ("zero", t["zero"])):
-        pick, moment = sets[label]
-        want = {
-            "picks": metrics._measure(target.emb, event, np.isin(target.fileid, pick)),
-            "moment": metrics._measure(
-                target.emb, event, np.isin(target.fileid, moment)
-            ),
-            "favorites": metrics._measure(target.emb, event, target.favorite),
-        }
-        assert (got == want) == (label == "true")
-    assert not np.array_equal(sets["true"][0], sets["zero"][0])
-    assert not np.array_equal(sets["true"][1], sets["zero"][1])
-
-
-BACKTEST_SETS = {
-    "event": [(1, "group", True), (2, "group", True)],
-    "motive": [
-        (1, "group", True),
-        (2, "group", True),
-        (2, "group", False),
-        (2, "moment", True),
-    ],
-}
-
-
-def _check_year(real, calls, t, cfg, sets, year):
-    target = t["target"]
-    book = int(target.favorite.sum()) + len(target.missing_favorites)
-    args = (t["ranker"], target.meta, t["score"])
-    differs = set()
-    for pos, (mult, label, silent) in enumerate(sets):
-        c = metrics._quiet(cfg) if silent else cfg
-        zero_label = "zero_group" if label == "group" else label
-        want = real(*args, t[label], t["event"], mult * book, c, year=year)
-        zero = real(*args, t[zero_label], t["zero"], mult * book, c, year=year)
-        np.testing.assert_array_equal(calls[pos], want)
-        differs |= {pos} if not np.array_equal(want, zero) else set()
-    return differs
-
-
-@pytest.mark.parametrize("name", ["event", "motive"])
-def test_backtest_picks_use_the_true_events(
-    trip_years, trip_library, monkeypatch, name
-):
-    """Every selection of the backtest gets the true events and their motives."""
-    _, truth = trip_library
-    books = truth["years"]
-    cfg = merging_motive() if name == "motive" else variant(name)
-    sets = BACKTEST_SETS[name]
-    calls = []
-    real = metrics.choose
-
-    def spy(*args, **kwargs):
-        picks = real(*args, **kwargs)
-        calls.append(picks)
-        return picks
-
-    monkeypatch.setattr(metrics, "choose", spy)
-    metrics.backtest(trip_years, books, [], cfg)
-    assert len(calls) == len(sets) * len(books)
-    differs = set()
-    for i, year in enumerate(books):
-        t = true_inputs(trip_years, year, books, cfg)
-        mine = calls[len(sets) * i :]
-        differs |= _check_year(real, mine, t, cfg, sets, year)
-    assert differs == set(range(len(sets)))
-
-
-@pytest.mark.parametrize("entry", ["backtest", "plan"])
-def test_trips_block_reaches_every_trip_search(
-    trip_years, trip_library, monkeypatch, entry
-):
-    """Each trip search of the backtest and of a plan uses the trips block."""
-    _, truth = trip_library
-    books = truth["years"]
-    far = merging_motive()
-    far["trips"] = {**(far.get("trips") or {}), "away_km": 1e6}
-    rules = []
-    for module in (models, metrics):
-        real = module.detect
-
-        def spy(meta, rule, real=real):
-            rules.append(rule.away_km)
-            return real(meta, rule)
-
-        monkeypatch.setattr(module, "detect", spy)
-    if entry == "backtest":
-        metrics.backtest(trip_years, books, [], far)
-    else:
-        plan(trip_years, books[-1], books[:-1], far, 40)
-    assert rules
-    assert set(rules) == {1e6}

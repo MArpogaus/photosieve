@@ -33,9 +33,12 @@ MANIFEST_COLUMNS = (
     "faces",
     "face_max_area",
     "place",
+    "own",
+    "feed_favorite",
 )
 META_COLUMNS = (
     "fileid",
+    "etag",
     "epoch",
     "datetaken",
     "w",
@@ -45,6 +48,7 @@ META_COLUMNS = (
     "faces",
     "face_max_area",
     "place",
+    "own",
 )
 PREVIEW_RE = re.compile(r"^(?:[0-9a-f]/){7}([0-9]+)/[0-9]+-[0-9]+\.(?:jpg|png|webp)$")
 _BOOL = {"t": True, "f": False}
@@ -78,7 +82,8 @@ def read_manifest(path: Path) -> pd.DataFrame:
     Returns
     -------
     pd.DataFrame
-        One row per photo with the columns of ``MANIFEST_COLUMNS``.
+        One row per photo with the columns of ``MANIFEST_COLUMNS``. An
+        empty file gives no row: the user has no photos.
 
     Raises
     ------
@@ -96,15 +101,16 @@ def read_manifest(path: Path) -> pd.DataFrame:
             quoting=csv.QUOTE_NONE,
         )
     except pd.errors.EmptyDataError:
-        raise ValueError(f"{path}: empty manifest") from None
+        raw = pd.DataFrame(columns=range(len(MANIFEST_COLUMNS)), dtype=str)
     if raw.shape[1] != len(MANIFEST_COLUMNS):
         raise ValueError(
             f"manifest has {raw.shape[1]} columns, expected {len(MANIFEST_COLUMNS)}"
         )
     raw.columns = list(MANIFEST_COLUMNS)
-    bad_bool = ~raw["favorite"].isin(list(_BOOL))
-    if bad_bool.any():
-        raise ValueError(f"bad favorite value in {int(bad_bool.sum())} rows")
+    for flag in ("favorite", "own", "feed_favorite"):
+        bad = ~raw[flag].isin(list(_BOOL))
+        if bad.any():
+            raise ValueError(f"bad {flag} value in {int(bad.sum())} rows")
     df = pd.DataFrame(
         {
             "fileid": _number(raw["fileid"], "int64"),
@@ -121,6 +127,8 @@ def read_manifest(path: Path) -> pd.DataFrame:
             "faces": _number(raw["faces"], "int64"),
             "face_max_area": _number(raw["face_max_area"], "float64"),
             "place": raw["place"],
+            "own": raw["own"].map(_BOOL).astype(bool),
+            "feed_favorite": raw["feed_favorite"].map(_BOOL).astype(bool),
         }
     )
     if df["fileid"].duplicated().any():
@@ -192,7 +200,10 @@ def split_year(
         outdir / f"{year}.list.tsv", sep="\t", index=False
     )
     sub[list(META_COLUMNS)].to_feather(outdir / f"{year}.meta.feather")
-    labels = sub[["fileid"]].assign(favorite=sub["favorite"].astype(int))
+    labels = sub[["fileid"]].assign(
+        favorite=sub["favorite"].astype(int),
+        feed_favorite=sub["feed_favorite"].astype(int),
+    )
     labels.to_csv(outdir / f"{year}.labels.tsv", sep="\t", index=False)
     return len(sub)
 
@@ -264,17 +275,20 @@ class YearData:
     emb : np.ndarray
         Image embeddings, shape ``(n, d)``, float32, L2-normalized.
     favorite : np.ndarray
-        Boolean labels. Only training code and metrics may read them.
+        Boolean labels.
+    feed_favorite : np.ndarray
+        Boolean labels: the favorites that the user made in the feed.
     missing : np.ndarray
         Fileids of the year without a preview or features.
     missing_favorites : np.ndarray
-        The favorites among ``missing``.
+        The favorites among ``missing``, without the feed favorites.
     """
 
     year: int
     meta: pd.DataFrame
     emb: np.ndarray
     favorite: np.ndarray
+    feed_favorite: np.ndarray
     missing: np.ndarray
     missing_favorites: np.ndarray
 

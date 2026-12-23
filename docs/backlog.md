@@ -11,9 +11,9 @@ A favorite is a photo that the user likes, not a book photo. The user
 makes each book from an album of their own. Rückschau suggests albums
 of a year and of its trips as a start for these albums (2026-12-15).
 
-State 2026-12-14: on `dev` the engine writes the picks, the trips and
-the strict copies of a year. The app rueckschau sets the tag, the
-albums and the copies review. Both run end to end on the test VM. The
+State 2026-12-22: the engine makes the feed of each user. The app
+rueckschau shows it and does what the user clicks. Both run end to end
+on the dev stack. The feed did not run on a real library yet. The
 production host still runs the old `photobook` names.
 
 ## Principles
@@ -32,7 +32,9 @@ production host still runs the old `photobook` names.
    - Picks: the best photos of the scope, by taste and quality, up to a
      size.
    - Best: the top photo of each motive or burst.
-   - Delete candidates: the other photos of a motive or burst.
+   - Delete candidates: the other own photos of a burst and the smaller
+     own copies. Each names the top own photo of its burst or its larger
+     copy as its keeper.
 5. Score: the favorites of a user train the score of that user. Each
    view reads it, and no view trains a model of its own.
 6. Reuse: a new scope or view is a new grouping or a new selection of this
@@ -55,14 +57,14 @@ Users and photos:
 2. The Rückschau of a user holds the files of the user and the files
    that others share with the user.
 3. A user with too few favorites gets a ranking by quality: sharpness,
-   exposure and faces. The own score replaces it when the backtest of
-   that user passes.
+   exposure and faces. The own score replaces it when the taste
+   check of that user passes.
 
 Scopes and views:
 
 4. A scope is a config entry of the user: a name, a rule and its
    views. A rule combines building blocks: a time range, a trip, a
-   place, a topic and a least number of photos.
+   place, a topic and a minimum of photos.
 5. A time range is a year, a month or a range of dates. A topic is a
    text query to the image model.
 6. A new scope from existing blocks needs no code and no release. A
@@ -94,7 +96,7 @@ Actions:
 16. The decisions stay across runs. Only favorites train the score; a
     hidden photo does not.
 17. A photo goes to the trash only on a click of the user, and only
-    when the user owns the file. The checks of the copies review apply.
+    when the user owns the file. The checks of rueckschau `docs/design.md` 2.4 apply.
 18. All data stays on the server.
 
 Open:
@@ -110,26 +112,24 @@ Open:
 | L0 index | per photo: embedding, quality, time, position, place, faces, favorite | a nightly timer, only new or changed photos |
 | L1 structure | moments, motives, scenes, trips, copies, people, places | each run, from the index; people also from a faces table |
 | L2 taste | a model trained on the favorites | each run |
-| L3 collection | a scope, a ranking, a size and a spread | each year run, one per collection |
+| L3 result | a part of a scope, a ranking, a size and a spread | each feed run |
 
-A collection is a view of the same data. It never embeds again. In
-`params.yaml`, the key `filter` of a collection names its scope.
+A result is a view of the same data. It never embeds again.
 
-| Collection | Scope | Ranking | Output |
-|---|---|---|---|
-| Year | one year | taste, one per motive | tag and album |
-| Trips | each trip of the year | taste, spread over the days | one album per trip |
-| Person over time | one named Recognize cluster | taste, a few per year | album (later) |
-| Place over time | one place | taste, a few per visit | album (later) |
-| Topic | a text query to the SigLIP 2 text tower | taste | album (later) |
-| Month | each month of the year | taste | album (later) |
-| Day out | each day outside the trips with many photos | taste | album (later) |
+| Scope | Parts | Built |
+|---|---|---|
+| Year | one year | yes |
+| Trips | each trip of the year | yes |
+| Month | each month of the year | yes |
+| Place | one place in one year | yes |
+| Place over time | one place, a few photos per visit | later |
+| Person over time | one named Recognize cluster, a few photos per year | later |
+| Topic | a text query to the SigLIP 2 text tower | later |
+| Day out | each day outside the trips with many photos | later |
+| Range of dates | the photos between two dates | later |
 
-Only the favorites give a ground truth. The backtest measures how well
-the model finds them in a year. The user reviews the albums in Memories.
-
-The albums reset to the picks in each run (rueckschau `docs/design.md`
-2.3). The feed of step 8 changes this.
+Only the favorites give a ground truth. The taste check measures how well
+the model finds them in a year.
 
 ## Plan (agreed 2026-12-14)
 
@@ -144,32 +144,26 @@ describe it.
 
 ### 2. Collections (photosieve)
 
-Done 2026-12-15, in the same pull request. `docs/design.md` 3.1 and 3.3
-and the section "Collections" of `docs/operations.md` describe it.
+Done 2026-12-15, in the same pull request. Step 11 removed the
+collections again.
 
 ### 3. Units (rueckschau)
 
-A first part is in the pull request `cloud/collection-targets` of
-rueckschau: its run script uses the targets of steps 1 and 2. The units
-and the targets of the app stay.
+One timer already starts the index and then the feed at 03:30.
 
 - All units run in the systemd manager of the service user. No root
   units, no `/etc/rueckschau.env`, no `--machine=` hops.
-- `rueckschau-index.timer` starts at 03:30, after the nightly reboot,
-  with `RuntimeMaxSec=3h`. The first backfill runs as a one-off job.
-- The 36 h run limit and the 37 h stale rule go away: a collection run
-  takes minutes.
+- The 36 h run limit and the 37 h stale rule go away: a run has a budget
+  of 1 h.
 
 ### 4. occ as the one interface (rueckschau)
 
 - `occ rueckschau:export <user>` writes the manifest to stdout through
   the database connection of Nextcloud. The host needs no `psql` and
   no `podman exec` into the database. The export runs in a read-only
-  transaction. Step 9 adds a second export for the faces.
-- `occ rueckschau:take-request` returns and removes a waiting request.
-  A user timer runs it every 5 min and starts the run.
-- `occ rueckschau:import <year>` reads the result files on stdin and
-  checks them as the bridge does today. `rueckschau-bridge.sh` goes
+  transaction. The faces come with "people" (see the end of the plan).
+- `occ rueckschau:feed <user>` reads the feed files of a user on stdin
+  and checks them as the bridge does today. `rueckschau-bridge.sh` goes
   away.
 
 ### 5. Install (rueckschau)
@@ -180,14 +174,13 @@ and the targets of the app stay.
   installs the scripts and the user units, and copies the app into
   `custom_apps`.
 - The image digest is a role default, so Renovate bumps it.
-- `docs/install.md` keeps the role variables, the backtest gate and
-  the trash notes only.
+- `docs/install.md` keeps the role variables and the trash notes only.
 - Test on a fresh VM, then migrate the host once through the role.
 
 ### Kept on purpose
 
 The engine runs without network and reads previews only. The taste
-model has a backtest gate. Each pick has a reason. Deletes go to the
+model has the taste check as a gate. Each pick has a reason. Deletes go to the
 trash only, with protected folders. The admin pages stay admin only;
 the feed and the scopes are pages of each user.
 AppAPI stays out: HaRP holds the container socket, and manual-install
@@ -201,41 +194,50 @@ Nextcloud app store.
 
 ### 6. Feed in the engine (photosieve)
 
+Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
+3.3 holds the design.
+
 - A new target `feed` runs for one user in the state directory of that
   user. It reads the manifest and `scopes.yaml`, and writes
   `feed/results.json` and `feed/photos.tsv`.
 - A scope has a name, a grouping (`year`, `trip`, `month` or `place`),
-  a least number of photos and its views. A scope makes one result per
+  a minimum of photos and its views. A scope makes one result per
   year, trip, month or place.
 - There are 3 views. `picks` has a size and a spread, like a
   collection. `best` is the top photo of each motive. `delete` is the
-  other photos of each burst, without favorites.
+  other own photos of each burst, without favorites. The top own photo
+  of each burst stays, also when a shared photo is better.
 - Each run makes motives, also in the variant `moment`. A burst is the
   part of a moment inside one motive.
-- The score is the taste score when the last backtest of the user
+- The score is the taste score when the last taste check of the user
   passed. Else it is a quality score from sharpness, exposure and faces.
-  `scopes.yaml` names the book years of the user.
 - A result id holds the scope and the key of its group, so it stays
   across runs. The key of a place is a hash of its name.
-- The collections `year` and `trips` stay until step 8 replaces their
-  pages.
+- The collections `year` and `trips` stay until the follow-up of step 8
+  replaces their pages.
 
 ### 7. Users (rueckschau)
 
-Step 4 comes first, because its export takes a user.
+Done 2026-12-22, in the pull requests `cloud/feed` and
+`cloud/feed-pages` of rueckschau. It runs on the root timer and the
+bridge of today. The user agreed on 2026-12-22 that steps 3, 4 and 5
+come next and move the feed too.
 
 - The export of a user holds the own files and the files that a user
   or a group share with the user.
-- A run takes each user who turned Rückschau on. It updates the index
-  once, then runs the export and the target `feed` per user. Each user
-  has an own state directory.
-- The nightly timer of step 3 starts it. A run of all users takes at
-  most 1 h on the host.
+- A run takes each user who turned Rückschau on. It runs the export
+  per user, updates the index once on all exports, then runs the target
+  `feed` per user. Each user has an own state directory.
+- A nightly timer starts it; step 3 makes it a user unit. The index and
+  the start of a taste check keep to 1 h on the host.
 
 ### 8. Feed pages (rueckschau)
 
-- A page of the user lists the results as cards, newest first. A card
-  opens the photos of a view.
+Done 2026-12-22, in the pull request `cloud/feed-pages` of rueckschau.
+The user plans a redesign of the pages (see "Later").
+
+- A page of the user lists the results as cards, newest first. A filter
+  shows the results of one scope. A card opens the photos of a view.
 - The user can favorite a photo, add it to an album or hide it. The
   user can hide a result or save it as an album, and move delete
   candidates to the trash. The app keeps the hides and the saved
@@ -243,14 +245,118 @@ Step 4 comes first, because its export takes a user.
 - A saved result becomes a normal album, and the run never changes it.
 - A form on the personal settings page of each user holds the scopes.
   Each row is one scope: the name, the grouping, the minimum of photos,
-  the size and the spread. Buttons add and remove a row. The app checks the rows with the rules of the engine and writes
-  `scopes.yaml`. A shared test case covers both checks. A new user
+  the size and the spread. Buttons add and remove a row. The app checks
+  the rows with the rules of the engine. The run writes `scopes.yaml`
+  from `occ rueckschau:user`. A shared test case covers both checks. A new user
   starts with the default scopes.
 - The scope `year` replaces the year page and the albums of the year
-  run. The copies review stays.
+  run. The copies review stays. This is a follow-up: the year page
+  stays until then.
 
-Then step 5. Later: topics (the text tower of SigLIP 2 in the image),
+Next: the run on the real library, then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
 people (the faces of Recognize per user) and a hook in Memories.
+
+## Plan: after the architecture review (2026-12-22)
+
+An architecture review of both repositories found gaps in the view
+`delete` and wrong output in normal use. The user decided to fix them
+and to cut the year run before steps 3 to 5. Then the units, `occ` and
+the role carry the feed only.
+
+### 9. Safe delete (both)
+
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau.
+
+- The app moves a file to the trash through the normal delete of
+  Nextcloud, so Photos, Memories, Activity and the audit log see it.
+  When the trash refuses the file, Nextcloud deletes it for good. The
+  app reports this outcome, and the docs say so. The app keeps a file
+  that is larger than the trash takes, the one refusal that it can see
+  before the delete.
+- The app keeps a photo that is in an album of any user, as it keeps a
+  favorite.
+- A candidate never has more pixels than its keeper.
+- Inside a burst, the quality score picks the keeper until a burst
+  measure of the taste passes (step 12).
+- The view `delete` shows each keeper next to its candidates.
+
+### 10. Right output (photosieve)
+
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau. With the new baseline `quality`, the
+margin of the synthetic taste check moves from +0.167 to +0.183.
+
+- Home and trips come from the own photos of the user. Shared photos
+  join by date.
+- One quality score for the feed and the taste check. A face adds a
+  small bonus, not a third of the score.
+- A photo without an index row drops out; its year keeps its results.
+- The tops of each motive and burst come once per year; each result
+  filters them. So one photo has one verdict.
+- The engine marks a result of a period that has not ended "so far"
+  (key `open`). A trip stays open until `max_gap_days` + 1 days after
+  its last day. The app shows it without Save and Hide until the period
+  ends and refuses both on the server. Photo actions still work.
+
+### 11. Feed only (both)
+
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau.
+
+- The year run goes with its targets and the variants `topk`, `event`
+  and `motive`. Surprise picks, the scene cap and `shown.tsv` go too.
+  The year tag and albums, the admin year page, the request path and
+  the copies page go.
+- Strict copies (fewer pixels, near-equal embedding) join the view
+  `delete` of each user under the pixel rule.
+- The engine keeps the targets `index`, `feed` and `contract`. The
+  target `evaluate` stays until step 12 replaces its gate.
+
+### 12. Taste from data (both)
+
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau.
+
+- A book year is a year with enough favorites; the form has no year
+  lists.
+- The export marks favorites that the user made in the feed. The test
+  leaves them out as positives.
+- The nightly fit checks its out-of-fold recall against the quality
+  score of the feed. A burst measure counts how often a favorite ranks
+  first in its burst.
+
+### 13. Fixes of the second review (both)
+
+Done 2026-12-22, in the pull requests `cloud/feed-engine` and
+`cloud/feed-pages` of rueckschau. A second review of both repositories
+found gaps in the learning, in the taste check and in a thin index.
+Contract 7.
+
+- The nightly fit trains on the newest years with enough favorites of
+  any kind, so the taste keeps learning from the feed. The taste check
+  still tests only on favorites from outside the feed.
+- The burst measure is a paired sign test. It needs 100 bursts and `p`
+  of at most 0.05.
+- A result is open also while the index lacks photos of its year.
+- The feed keeps the last feed while the index lost a year of it and
+  lacks more than 5 % of the photos. A due taste check
+  waits for the index of its book years. A verdict of another model
+  counts as none.
+- A part takes its picks and best photos from its own photos and from the
+  keepers of its candidates. So a place never loses a motive whose top
+  photo has no place.
+- The home of a year comes from the 12 months that end at the last own
+  GPS photo of the year.
+- A photo with an unknown size is no delete candidate and no keeper.
+- `feed/photos.tsv` holds the etags of each candidate and its keeper.
+  The app compares them at the click.
+- In rueckschau, the index leaves time for the feeds, and the oldest
+  taste check goes first. A restored photo comes back into the feed.
+
+The user keeps two repositories for now (2026-12-22). The run on the
+real library comes after this step and before step 5. It sets the values
+of `params/feed.yaml`.
 
 ## Later
 
@@ -265,8 +371,8 @@ people (the faces of Recognize per user) and a hook in Memories.
     so a broken JSON row cannot fail the export.
   - Undated photos never place by their date: no trip, no day event,
     no label in the year of their file time.
-  - A step `place` after `embed` searches the dated photos of all
-    years in `years` (no time window) for each undated photo:
+  - A step `place` after `index` searches the dated photos of all
+    years for each undated photo:
     - copy: dHash distance at most 6 and cosine at least 0.9, mostly a
       messenger copy of a photo of the library;
     - similar: cosine at least a threshold. The threshold is the
@@ -277,8 +383,7 @@ people (the faces of Recognize per user) and a hook in Memories.
   - A placed photo takes the date of its match, so it joins that
     moment and its event. The engine never suggests a copy and its
     original together. Its favorite counts in that year.
-  - Unplaced photos stay out of the suggestions; the year report
-    counts them. Years outside `years` hold no matches.
+  - Unplaced photos stay out of the suggestions.
   - Cost: nothing embeds again; the split by file time stays. The
     search over about 50 000 dated photos takes seconds per 1000
     undated photos.
@@ -288,8 +393,52 @@ people (the faces of Recognize per user) and a hook in Memories.
 - **Trips over New Year.** Trip detection runs per year, so such a trip
   splits into two trips. Detect over the neighbouring year when a
   trip touches the year edge.
-- **Prune the index.** Delete the rows of photos that left the manifest.
-  They cost disk space only.
+- **Prune the index.** Delete the rows of photos that left the manifests
+  of all users. This happens when an admin deletes a user or a user
+  turns the feed off. No page shows them, but the host keeps their features.
+- **Trips without a home.** A trip becomes a run of days at one place
+  cluster of the GPS photos, wherever it is. Time at home then also
+  splits into such groups, by a gap without photos or by month. The
+  engine keeps collecting features only; the scopes keep the grouping.
+- **Stable trip key.** Today a trip keeps its id while its first day
+  keeps its photos. A key that survives the delete of that day keeps
+  the saved and hidden state of the trip.
+- **Feed pages redesign.** The user plans a new design of the feed
+  pages. Open points:
+  - undo of a photo hide;
+  - the error rows of the scopes form;
+  - a hint on the button "Favorite": a favorite from the feed does not
+    count in the taste check;
+  - the text of "Hide": name the effect on the photo and the result;
+  - the date of the last run on a result;
+  - a grace time before a delete, and the delete view of a saved result;
+  - sharper covers on a phone (a `srcset` with the 1024 preview).
+- **Picks from the burst tops.** In taste mode before a burst pass, the
+  pick and the best photo of one motive can differ. This needs shared
+  photos in a burst. Take the picks from the burst tops and the favorites.
+- **A cap for the number of results.** The adapter refuses a
+  `photos.tsv` above 256 MiB. A user with 50
+  scopes over 60,000 photos can pass it, and the feed then stays old.
+  With 50 scopes by place, 45,000 photos need 1.8 GB of the 2 GB of the unit. Cap
+  the number in the engine and say so in the status.
+- **Leftovers of the year run.** `years`, `window`, `variant`, the
+  `trips` block, the quota exponent and some generic helpers serve code
+  that is gone. A state needs only the manifest and the scopes. Drop
+  `params.yaml` and its checks (`read_years`), and join the manifest with the index in memory in place
+  of the files in `split/`.
+- **Small photos.** Nextcloud makes no 1024 preview for a photo of 1024
+  pixels or less, only the `max` preview. So the index never sees small
+  messenger copies. Let the export fall back to the `max` preview.
+- **A steady taste check.** Near the margin, the feed can change between
+  taste and quality from week to week. After a pass, fall back only when
+  the margin drops below half of the required margin.
+- **PHP tests in CI.** The CI of rueckschau runs no test of the PHP code.
+  Set up PHPUnit with a server and PostgreSQL before step 4.
+- **Small points of the app.** The journal file grows without a limit and
+  has no reader. The two feed files change in two moves, not in one step.
+  After a database error, the list of favorites is empty instead of
+  unreadable. The settings do not say that the files of group folders and
+  external storages stay out.
 - **Junk in the trash review.** Screenshots, receipts and pocket shots
   as delete candidates. It needs the SigLIP 2 text tower or labels of
   the user.
@@ -308,18 +457,16 @@ AppAPI and Talk. Where no app gives a pattern, the defensive default:
 
 1. DB: a role with `SELECT` on the read tables only, read-only by
    default (no reference).
-2. Worker scope: export and previews of the configured user only.
-3. Results into app data: name allowlist, size cap, format check; the
-   app reads through `IAppData` and never renders them as HTML.
-4. Web request to the host: root reads the request file without
-   following links, at most 16 bytes, regular files only.
-5. Tags and albums: restricted tag, add only, never remove what the
-   user set (reference: Recognize).
+2. Worker scope: the run exports each user
+   who turned the feed on and indexes the previews of all of them.
+3. Results into app data: name allowlist, size cap, format check. The
+   app reads the files in the data directory after it checks the user
+   id and the name, and never renders them as HTML.
 
 ## Open review findings
 
 1. Unchecked until the first host run: the cgroup delegation of
-   `MemoryMax` and `CPUQuota`, the memory peak.
+   `MemoryMax` and `CPUQuota`, the effect of `OOMPolicy`, the memory peak.
 
 ## Learnings
 
@@ -334,6 +481,3 @@ AppAPI and Talk. Where no app gives a pattern, the defensive default:
   the unlisted uv and python bases, so the CI image is the only path.
 - `image-builder-action` resolves each `FROM` tag itself and refuses a
   `tag@digest` reference.
-- A window holds no home photos, so the trips table of a window needs
-  `trips.home`. The collection `trips` and the variant `event` use the
-  trips.

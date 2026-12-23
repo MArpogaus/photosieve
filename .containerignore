@@ -5,6 +5,7 @@
 !LICENSE
 !src/
 !params.yaml
+!scopes.yaml
 !params/
 !entrypoint.sh
 **/__pycache__

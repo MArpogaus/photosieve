@@ -1,37 +1,35 @@
 # %% Description
 """Strict copies: photos of one year that show the same picture.
 
-Two photos are linked when their cosine similarity is at least ``cos``,
-their aspect ratios differ by at most 1 %, as stored, and their capture
-times differ by at most 2 s: a rotated copy or another shot of the same
-scene is no strict copy. The linked photos form a group. Its keeper is the
-photo with the most pixels, then the smallest fileid. A member that
-reaches the keeper only through a chain, with a cosine to the keeper below
-``cos``, is left out.
+A photo is a copy of a photo with more pixels when their cosine similarity
+is at least ``cos``, their aspect ratios differ by at most 1 %, as stored,
+and their capture times differ by at most 2 s: a rotated copy or another
+shot of the same scene is no strict copy. Its keeper is the largest of
+these photos that is no copy itself, then the one with the smallest fileid.
 """
 
 # %% Imports
 import numpy as np
 import pandas as pd
-from scipy.sparse import coo_array
-from scipy.sparse.csgraph import connected_components
 
 from photosieve.motives import pairs
 
 # %% Globals
-COLUMNS = ("group", "fileid", "keeper", "cos", "w", "h")
 ASPECT = 0.01
 SAME_S = 2
 
 
 # %% Public functions
-def copies(meta: pd.DataFrame, emb: np.ndarray, cos: float) -> pd.DataFrame:
-    """Return the members of the groups of strict copies of one year.
+def copies(meta: pd.DataFrame, emb: np.ndarray, cos: float) -> np.ndarray:
+    """Return the keeper of each strict copy of one year.
+
+    Only photos of one run without a gap of more than ``SAME_S`` can link, so
+    each run is compared on its own.
 
     Parameters
     ----------
     meta : pd.DataFrame
-        Columns ``fileid``, ``epoch``, ``w`` and ``h``.
+        Columns ``fileid``, ``epoch``, ``w`` and ``h``, sorted by ``epoch``.
     emb : np.ndarray
         L2-normalized embeddings in the same row order.
     cos : float
@@ -39,49 +37,30 @@ def copies(meta: pd.DataFrame, emb: np.ndarray, cos: float) -> pd.DataFrame:
 
     Returns
     -------
-    pd.DataFrame
-        ``COLUMNS``, one row per member of a group of two or more photos whose
-        ``cos`` to the keeper reaches ``cos`` and that have fewer pixels than
-        the keeper. The group is the fileid of its keeper; the keeper comes
-        first, then the members by falling ``cos`` to the keeper.
+    np.ndarray
+        Per row the row of its keeper, or -1.
     """
     fileid = meta["fileid"].to_numpy()
-    w, h = meta["w"].to_numpy(), meta["h"].to_numpy()
+    w, h = meta["w"].to_numpy(np.int64), meta["h"].to_numpy(np.int64)
     epoch = meta["epoch"].to_numpy(dtype=float)
     ratio = np.where((w > 0) & (h > 0), w / np.maximum(h, 1), np.nan)
+    pix = w * h
+    keeper = np.full(len(fileid), -1, np.int64)
+    gaps = np.flatnonzero(np.diff(epoch) > SAME_S) + 1
+    for start, stop in zip([0, *gaps], [*gaps, len(fileid)], strict=True):
+        if stop - start < 2:
+            continue
+        run = np.arange(start, stop)
 
-    def similar(rows: slice) -> np.ndarray:
-        a, b = ratio[rows, None], ratio[None, :]
-        same = np.abs(epoch[rows, None] - epoch[None, :]) <= SAME_S
-        return same & (np.abs(a - b) <= ASPECT * np.maximum(a, b))
+        def larger(rows: slice, run: np.ndarray = run) -> np.ndarray:
+            a, b = ratio[run[rows], None], ratio[None, run]
+            same = np.abs(epoch[run[rows], None] - epoch[None, run]) <= SAME_S
+            same &= pix[run[rows], None] < pix[None, run]
+            return same & (np.abs(a - b) <= ASPECT * np.maximum(a, b))
 
-    src, dst = pairs(emb, cos - 1e-5, similar)
-    graph = coo_array(
-        (np.ones(len(src), dtype=np.int8), (src, dst)), shape=(len(fileid),) * 2
-    )
-    _, comp = connected_components(graph, directed=False)
-    pix = w.astype(np.int64) * h
-    order = np.lexsort((fileid, -pix))
-    _, first = np.unique(comp[order], return_index=True)
-    rows = np.flatnonzero(np.bincount(comp)[comp] > 1)
-    top = order[first][comp[rows]]
-    sim = np.einsum("ij,ij->i", emb[rows], emb[top]).astype(float)
-    near = np.abs(epoch[rows] - epoch[top]) <= SAME_S
-    kept = (rows == top) | ((sim >= cos - 1e-5) & (pix[rows] < pix[top]) & near)
-    rows, top, sim = rows[kept], top[kept], sim[kept]
-    alone = np.bincount(top, minlength=len(fileid))[top] < 2
-    rows, top, sim = rows[~alone], top[~alone], sim[~alone]
-    out = pd.DataFrame(
-        {
-            "group": fileid[top],
-            "fileid": fileid[rows],
-            "keeper": (rows == top).astype(int),
-            "cos": sim.round(4),
-            "w": w[rows],
-            "h": h[rows],
-        }
-    )
-    out = out.sort_values(
-        ["group", "keeper", "cos", "fileid"], ascending=[True, False, False, True]
-    )
-    return out[list(COLUMNS)].reset_index(drop=True)
+        small, large = (run[side] for side in pairs(emb[run], cos - 1e-5, larger))
+        top = ~np.isin(large, small)
+        small, large = small[top], large[top]
+        order = np.lexsort((-fileid[large], pix[large]))
+        keeper[small[order]] = large[order]
+    return keeper

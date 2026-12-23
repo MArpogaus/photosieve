@@ -139,8 +139,7 @@ Python package `photosieve` with a small driver. Layout:
   `models.py` (moments, training, scoring, selection), `motives.py`
   (motives), `copies.py` (strict copies) and `trips.py` (home, trips and
   events). Then `feed.py` (the scopes and their results), `metrics.py`
-  (recall, baseline, report table), `run.py` (the driver) and
-  `simulations.py` (synthetic data with known truth).
+  (recall, baseline, report table), and `run.py` (the driver).
 - `params.yaml` (template of the host values), `scopes.yaml` (template
   of the scopes), `params/features.yaml` (image values),
   `params/feed.yaml` (burst rule, motives and taste check of the feed) and
@@ -485,7 +484,7 @@ of the scopes or the delete of photos.
 
 ## 5. Tests
 
-- `simulations.py` writes a seeded manifest, tiny previews and
+- `test/simulations.py` writes a seeded manifest, tiny previews and
   `truth.json` with a planted taste rule. Tests: recall on the planted
   truth beats the baseline. Permuted labels of the test year do not
   change the selection. Without positives the fit fails. The results hold

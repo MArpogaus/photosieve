@@ -22,7 +22,7 @@ uv run --no-sync pytest
 uv run --no-sync pytest -m "not slow"
 ```
 
-The tests use synthetic data only (`src/photosieve/simulations.py`). CI
+The tests use synthetic data only (`test/simulations.py`). CI
 runs the fast tests on Python 3.12, 3.13 (the image) and 3.14 for each
 push, and all tests on a schedule. The Nextcloud app and the host
 scripts, with their tests, are in the

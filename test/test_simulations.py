@@ -1,9 +1,11 @@
-"""Tests of photosieve.simulations: the frozen-data contract."""
+"""Tests of the generator in simulations.py: the frozen-data contract."""
 
 import hashlib
 from collections import Counter
 
-from photosieve import data, simulations
+import simulations
+
+from photosieve import data
 
 V020 = {
     "manifest.tsv": "163866f6a4374db2d6979dfd0215614dbd5f92114ff97566b0fdd1af27aa8637",

@@ -4,10 +4,11 @@ import shutil
 from datetime import date
 
 import pytest
+import simulations
 import yaml
 from conftest import MODEL, REPO, _build_state, variant
 
-from photosieve import data, run, simulations
+from photosieve import data, run
 from photosieve.trips import TripRule
 
 GOLDEN = REPO / "test" / "golden"

@@ -16,35 +16,125 @@ the strict copies of a year. The app rueckschau sets the tag, the
 albums and the copies review. Both run end to end on the test VM. The
 production host still runs the old `photobook` names.
 
+## Principles
+
+1. Data: the engine photosieve reads each photo once and keeps its
+   features in the index. These are the embedding, the quality values,
+   the time, the place, the faces and the favorite. The index holds a
+   file once, also when several users see it.
+2. Unit: the smallest unit is the motive, a group of photos of one
+   event that look alike. A burst is a group of near-identical shots
+   inside one motive.
+3. Scope: a scope groups motives. Examples are a year, a trip (place
+   and time), a person over the years, and a month with enough photos.
+   More scopes can follow.
+4. View: each scope has the same views, from the same score.
+   - Picks: the best photos of the scope, by taste and quality, up to a
+     size.
+   - Best: the top photo of each motive or burst.
+   - Delete candidates: the other photos of a motive or burst.
+5. Score: the favorites of a user train the score of that user. Each
+   view reads it, and no view trains a model of its own.
+6. Reuse: a new scope or view is a new grouping or a new selection of this
+   data, not a new algorithm. New data comes only for a missing fact,
+   for example the person of a face.
+7. Suggest only: a view only suggests. The user decides: a favorite, an
+   album or the trash. Nothing goes to the trash without a click of the
+   user.
+
+## Requirements (draft 2026-12-16)
+
+Rückschau works like the memories of the iOS and Google Photos apps,
+with scopes that each user configures. The user answered the questions
+of 2026-12-16; the open points follow at the end.
+
+Users and photos:
+
+1. Each Nextcloud user has an own Rückschau: own favorites, own score,
+   own scopes and own results. No user sees the results of another user.
+2. The Rückschau of a user holds the files of the user and the files
+   that others share with the user.
+3. A user with too few favorites gets a ranking by quality: sharpness,
+   exposure and faces. The own score replaces it when the backtest of
+   that user passes.
+
+Scopes and views:
+
+4. A scope is a config entry of the user: a name, a rule and its
+   views. A rule combines building blocks: a time range, a trip, a
+   place, a topic and a least number of photos.
+5. A time range is a year, a month or a range of dates. A topic is a
+   text query to the image model.
+6. A new scope from existing blocks needs no code and no release. A
+   new block, for example people, needs code.
+7. Each scope has the same views: the picks (size and spread), the best
+   of each motive or burst, and the delete candidates.
+8. A new user starts with a default set of scopes. The user edits the
+   scopes in a form on the personal settings page. The app checks a
+   config when it reads it, and an error names the entry and the key.
+9. The first scopes are year, trips, months, place and topic. People
+   come later.
+
+Results:
+
+10. Each nightly run refreshes the results from the index. No run
+    embeds a photo again.
+11. A result keeps its id across runs, so the decisions of the user
+    stay.
+12. A result is live until the user saves it as an album. The run never
+    changes a saved album.
+13. The user browses all results in a feed on a page of the app.
+    Nothing comes to the user by push.
+14. A saved album shows in Memories, also in its phone app.
+
+Actions:
+
+15. On a result, the user can favorite a photo, add it to an album or
+    hide it. The user can also hide the result or save it as an album.
+16. The decisions stay across runs. Only favorites train the score; a
+    hidden photo does not.
+17. A photo goes to the trash only on a click of the user, and only
+    when the user owns the file. The checks of the copies review apply.
+18. All data stays on the server.
+
+Open:
+
+- A hook in Memories for an own view of results. Memories keeps the
+  list of its views in its code (`ClustersBackend/Manager.php`, 11.1.4),
+  so this needs a change upstream.
+
 ## Concept
 
 | Level | Holds | Built |
 |---|---|---|
 | L0 index | per photo: embedding, quality, time, position, place, faces, favorite | a nightly timer, only new or changed photos |
-| L1 structure | moments, motives, scenes, trips, copies, people, places | each run, from the index |
+| L1 structure | moments, motives, scenes, trips, copies, people, places | each run, from the index; people also from a faces table |
 | L2 taste | a model trained on the favorites | each run |
-| L3 collection | a filter, a ranking, a size and a spread | each year run, one per collection |
+| L3 collection | a scope, a ranking, a size and a spread | each year run, one per collection |
 
-A collection is a view of the same data. It never embeds again.
+A collection is a view of the same data. It never embeds again. In
+`params.yaml`, the key `filter` of a collection names its scope.
 
-| Collection | Filter | Ranking | Output |
+| Collection | Scope | Ranking | Output |
 |---|---|---|---|
 | Year | one year | taste, one per motive | tag and album |
 | Trips | each trip of the year | taste, spread over the days | one album per trip |
-| Person over time | one Recognize cluster | taste, a few per year | album (later) |
+| Person over time | one named Recognize cluster | taste, a few per year | album (later) |
 | Place over time | one place | taste, a few per visit | album (later) |
 | Topic | a text query to the SigLIP 2 text tower | taste | album (later) |
+| Month | each month of the year | taste | album (later) |
+| Day out | each day outside the trips with many photos | taste | album (later) |
 
 Only the favorites give a ground truth. The backtest measures how well
 the model finds them in a year. The user reviews the albums in Memories.
 
-An album of a collection updates with each run until the user freezes
-it. A frozen album never changes.
+The albums reset to the picks in each run (rueckschau `docs/design.md`
+2.3). The feed of step 8 changes this.
 
 ## Plan (agreed 2026-12-14)
 
 The redesign comes before the host migration. The host then installs
-once, through the Ansible role of step 4.
+once, through the Ansible role of step 5.
 
 ### 1. Index (photosieve)
 
@@ -74,8 +164,8 @@ and the targets of the app stay.
 
 - `occ rueckschau:export <user>` writes the manifest to stdout through
   the database connection of Nextcloud. The host needs no `psql` and
-  no `podman exec` into the database. The manifest gets the Recognize
-  cluster ids of each photo.
+  no `podman exec` into the database. The export runs in a read-only
+  transaction. Step 9 adds a second export for the faces.
 - `occ rueckschau:take-request` returns and removes a waiting request.
   A user timer runs it every 5 min and starts the run.
 - `occ rueckschau:import <year>` reads the result files on stdin and
@@ -98,9 +188,69 @@ and the targets of the app stay.
 
 The engine runs without network and reads previews only. The taste
 model has a backtest gate. Each pick has a reason. Deletes go to the
-trash only, with protected folders. The app pages are admin only.
+trash only, with protected folders. The admin pages stay admin only;
+the feed and the scopes are pages of each user.
 AppAPI stays out: HaRP holds the container socket, and manual-install
 is for development only.
+
+## Plan: the Rückschau feed (2026-12-16)
+
+The user agreed to build it (2026-12-16). Own pages come first. A
+request to Memories for a hook follows when the app is in the
+Nextcloud app store.
+
+### 6. Feed in the engine (photosieve)
+
+- A new target `feed` runs for one user in the state directory of that
+  user. It reads the manifest and `scopes.yaml`, and writes
+  `feed/results.json` and `feed/photos.tsv`.
+- A scope has a name, a grouping (`year`, `trip`, `month` or `place`),
+  a least number of photos and its views. A scope makes one result per
+  year, trip, month or place.
+- There are 3 views. `picks` has a size and a spread, like a
+  collection. `best` is the top photo of each motive. `delete` is the
+  other photos of each burst, without favorites.
+- Each run makes motives, also in the variant `moment`. A burst is the
+  part of a moment inside one motive.
+- The score is the taste score when the last backtest of the user
+  passed. Else it is a quality score from sharpness, exposure and faces.
+  `scopes.yaml` names the book years of the user.
+- A result id holds the scope and the key of its group, so it stays
+  across runs. The key of a place is a hash of its name.
+- The collections `year` and `trips` stay until step 8 replaces their
+  pages.
+
+### 7. Users (rueckschau)
+
+Step 4 comes first, because its export takes a user.
+
+- The export of a user holds the own files and the files that a user
+  or a group share with the user.
+- A run takes each user who turned Rückschau on. It updates the index
+  once, then runs the export and the target `feed` per user. Each user
+  has an own state directory.
+- The nightly timer of step 3 starts it. A run of all users takes at
+  most 1 h on the host.
+
+### 8. Feed pages (rueckschau)
+
+- A page of the user lists the results as cards, newest first. A card
+  opens the photos of a view.
+- The user can favorite a photo, add it to an album or hide it. The
+  user can hide a result or save it as an album, and move delete
+  candidates to the trash. The app keeps the hides and the saved
+  results per user.
+- A saved result becomes a normal album, and the run never changes it.
+- A form on the personal settings page of each user holds the scopes.
+  Each row is one scope: the name, the grouping, the minimum of photos,
+  the size and the spread. Buttons add and remove a row. The app checks the rows with the rules of the engine and writes
+  `scopes.yaml`. A shared test case covers both checks. A new user
+  starts with the default scopes.
+- The scope `year` replaces the year page and the albums of the year
+  run. The copies review stays.
+
+Then step 5. Later: topics (the text tower of SigLIP 2 in the image),
+people (the faces of Recognize per user) and a hook in Memories.
 
 ## Later
 
@@ -138,10 +288,11 @@ is for development only.
 - **Trips over New Year.** Trip detection runs per year, so such a trip
   splits into two trips. Detect over the neighbouring year when a
   trip touches the year edge.
-- **Albums of days out.** A filter `events` for the days outside trips
-  with many photos, such as a party or a day out, with one album each.
 - **Prune the index.** Delete the rows of photos that left the manifest.
   They cost disk space only.
+- **Junk in the trash review.** Screenshots, receipts and pocket shots
+  as delete candidates. It needs the SigLIP 2 text tower or labels of
+  the user.
 - **Eyes check.** Face Landmarker blink scores on Recognize face boxes.
   It needs 3 to 5 more examples from the user and a read-only measure
   on the host before it changes picks.

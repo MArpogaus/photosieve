@@ -14,11 +14,11 @@ The tests of the Nextcloud app and the host scripts are in the
 
 1. Identities: hashes of equal images are equal, a Hamming distance to
    itself is 0, kept photos come first and count toward K.
-2. Independent implementations: none. Recall and the baselines are short
+2. Independent implementations: none. Recall and the baseline are short
    enough to check by construction.
 3. Known-truth recovery: the generator `warm_taste` plants moments and a
    taste. The fitted moment rule rebuilds the planted moments, and the
-   per-moment variant beats every baseline by the pass margin.
+   per-moment variant beats the baseline by the pass margin.
 4. Frozen-data contracts: the generator regenerates bit-identically from
    its seed; reordered manifest rows give the same split bytes.
 5. Stability guards: no label leak from the test year, no fit without
@@ -34,7 +34,7 @@ The tests of the Nextcloud app and the host scripts are in the
 | `test_features.py` | dHash, sharpness and exposure, embedders, sha256 check, unreadable previews, the features of one batch |
 | `test_index.py` | One row per photo, current rows, replaced rows, retried unreadable previews, whole batches on a stop, read-only readers, year loading |
 | `test_models.py` | Moments, rule recovery, PU mask, selection |
-| `test_metrics.py` | Recall, baselines, the training years, label-leak guard, no positives stop the fit, the taste check: feed favorites leave it, the quality score decides, the burst measure and its sign test, the report |
+| `test_metrics.py` | Recall, the baseline, the training years, label-leak guard, no positives stop the fit, the taste check: feed favorites leave it, the quality score decides, the burst measure and its sign test, the report |
 | `test_pyproject.py` | The build pins: `[build-system]` and the `build` group agree |
 | `test_simulations.py` | Regeneration, the bytes with trips, the planted favorites, planted trips that leave the other photos |
 | `test_motives.py` | Motive clusters (complete linkage, copies across events, smallest fileid), the reference clusters of sklearn |

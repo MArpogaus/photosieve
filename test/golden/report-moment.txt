@@ -6,7 +6,5 @@ means over the test years; recall: share of the favorites picked; mrecall: share
          recall@2fav  recall@fav  mrecall@2fav  mrecall@fav
 model          0.783       0.533         0.933        0.683
 quality        0.600       0.467         0.683        0.550
-random         0.212       0.108         0.479        0.340
-time           0.217       0.067         0.500        0.067
 margin recall@2fav: +0.183 over the quality score (required +0.10): pass
 bursts with an own favorite and another own photo: 7 (required 100); favorite on top: taste 0.714, quality 0.714; sign test p 1.0000 (required <= 0.05): fail

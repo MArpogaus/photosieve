@@ -1,5 +1,5 @@
 # %% Description
-"""Recall metrics, baselines and the taste check.
+"""Recall metrics, the baseline and the taste check.
 
 The taste check leaves one book year out. It compares the model with the
 quality score of the feed in 2 measures: the recall of the favorites,
@@ -21,7 +21,6 @@ from photosieve.models import Ranker, fit, select
 from photosieve.trips import TripRule
 
 # %% Globals
-RANDOM_REPEATS = 20
 PASS_MARGIN = 0.10
 DECISION = "recall@2fav"
 BASELINE = "quality"
@@ -113,53 +112,6 @@ def moment_recall(
         return float("nan")
     hit = np.unique(moment[np.isin(fileid, selected)])
     return float(np.isin(fav_moments, hit).mean())
-
-
-def baseline_random(fileid: np.ndarray, k: int, seed: int) -> np.ndarray:
-    """Pick ``k`` photos uniformly at random.
-
-    Parameters
-    ----------
-    fileid : np.ndarray
-        Fileids.
-    k : int
-        Number of photos.
-    seed : int
-        Random seed.
-
-    Returns
-    -------
-    np.ndarray
-        Selected fileids.
-    """
-    rng = np.random.default_rng(seed)
-    return rng.choice(fileid, size=min(k, len(fileid)), replace=False)
-
-
-def baseline_time(fileid: np.ndarray, moment: np.ndarray, k: int) -> np.ndarray:
-    """Pick moments evenly spread in time, the middle photo of each.
-
-    Parameters
-    ----------
-    fileid : np.ndarray
-        Fileids sorted by time.
-    moment : np.ndarray
-        Moment labels, increasing in time.
-    k : int
-        Number of photos; at most one per moment.
-
-    Returns
-    -------
-    np.ndarray
-        Selected fileids.
-    """
-    if len(fileid) == 0:
-        return fileid[:0]
-    n_moments = int(moment.max()) + 1
-    picked = np.unique(np.linspace(0, n_moments - 1, min(k, n_moments)).round())
-    starts = np.searchsorted(moment, picked, side="left")
-    ends = np.searchsorted(moment, picked, side="right")
-    return fileid[(starts + ends - 1) // 2]
 
 
 def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarray:
@@ -360,7 +312,6 @@ def taste_check(
             k = mult * book
             picks = {
                 "model": select(fileid, score, moment, k, per_moment),
-                "time": baseline_time(fileid, moment, k),
                 "quality": baseline_quality(target.meta, moment, k),
             }
             for method, chosen in picks.items():
@@ -373,16 +324,6 @@ def taste_check(
                         moment_recall(chosen, positives, fileid, moment),
                     )
                 )
-            randoms = [
-                baseline_random(fileid, k, seed) for seed in range(RANDOM_REPEATS)
-            ]
-            rows.append((
-                year, "random", mult,
-                float(np.mean([recall(c, positives) for c in randoms])),
-                float(np.mean(
-                    [moment_recall(c, positives, fileid, moment) for c in randoms]
-                )),
-            ))  # fmt: skip
         counts.append(burst_hits(structure(target, score, "taste", rules[year], feed)))
     df = pd.DataFrame(rows, columns=["year", "method", "mult", "recall", "mrecall"])
     long = df.melt(id_vars=["year", "method", "mult"], var_name="metric")

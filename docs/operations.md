@@ -234,7 +234,7 @@ The check leaves one book year out. Each book year is a test year, and
 its model trains on the `train.n_years` other book years nearest to
 it. The check needs 3 book years. The favorites that you made in the
 feed leave the check. The report has the preview coverage per test
-year, the recall of the model and of 3 baselines, and 2 verdicts:
+year, the recall of the model and of the baseline, and 2 verdicts:
 
 - The margin: at recall@2fav, the model beats the quality score of the
   feed by 0.10 or more. Only a variant with one photo per moment can

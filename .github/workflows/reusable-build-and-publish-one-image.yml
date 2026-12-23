@@ -68,6 +68,11 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
 
+    - name: Drop the tag of each base image that has a digest
+      env:
+        CONTAINERFILE: ${{ inputs.containerfile }}
+      run: sed -i -E '/^FROM /s/:[^:@/ ]+@/@/' "${CONTAINERFILE}"
+
     - name: Build and Push Image
       id: build
       uses: MArpogaus/image-builder-action@108878f902a7e6143433c484929c5691b34c8616 # v2.1.0

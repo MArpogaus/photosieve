@@ -85,6 +85,18 @@ repos:
   repo: https://github.com/shellcheck-py/shellcheck-py
   rev: 745eface02aef23e168a8afb6b5737818efbea95  # frozen: v0.11.0.1
 - hooks:
+  - exclude: ^(CHANGELOG\.md|docs/research/.*)$
+    id: vale
+    name: vale (docs prose)
+    require_serial: true
+    types: [markdown]
+  - entry: vale
+    id: vale
+    name: vale (commit message)
+    stages: [commit-msg]
+  repo: https://github.com/errata-ai/vale
+  rev: e2d4374b1c66c8a1dd6d912bebc135040d8833fa  # frozen: v3.26.0
+- hooks:
   - entry: (?i)^(co-authored-by|assisted-by|generated-by|claude-session):|generated with
     id: no-agent-attribution
     language: pygrep
@@ -115,22 +127,4 @@ repos:
     id: error-message-style
     language: pygrep
     name: error messages start lowercase, no trailing period
-  - additional_dependencies:
-    - vale==3.26.0.1
-    entry: vale
-    exclude: ^(CHANGELOG\.md|docs/research/.*)$
-    id: vale
-    language: python
-    name: vale (docs prose)
-    require_serial: true
-    types:
-    - markdown
-  - additional_dependencies:
-    - vale==3.26.0.1
-    entry: vale
-    id: vale-commit-msg
-    language: python
-    name: vale (commit message)
-    stages:
-    - commit-msg
   repo: local

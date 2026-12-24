@@ -25,6 +25,7 @@ jobs:
       containerfile: ./Containerfile
       platform: linux/amd64
       latest-tag: false
+      overwrite-ref-tag: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       build-args: |
         VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0.dev{0}', github.run_number) }}
     secrets:

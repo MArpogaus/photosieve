@@ -21,7 +21,7 @@ jobs:
       actions: read
     uses: ./.github/workflows/reusable-build-and-publish-one-image.yml
     with:
-      image-name: nextcloud-photobook
+      image-name: photosieve
       containerfile: ./Containerfile
       platform: linux/amd64
       latest-tag: false

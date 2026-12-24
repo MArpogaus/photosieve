@@ -9,6 +9,7 @@ build = [
   "setuptools_scm==10.3.4",
   "vcs-versioning==2.6.0"
 ]
+hooks = ["pre-commit"]
 
 [project]
 classifiers = [
@@ -28,18 +29,17 @@ dependencies = [
   "torch>=2.4",
   "torchvision>=0.19"
 ]
-description = "Photo book suggestions for a Nextcloud photo library, learned from earlier favorites"
+description = "Photo suggestions for a Nextcloud photo library, learned from the favorites"
 dynamic = ["version"]
 license = { text = "MIT" }
-name = "nextcloud-photobook"
+name = "photosieve"
 readme = "README.md"
 requires-python = ">=3.12"
 
 [project.optional-dependencies]
 develop = [
-  "nextcloud-photobook[test]",
+  "photosieve[test]",
   "commitizen",
-  "pre-commit",
   "ruff"
 ]
 test = [
@@ -49,9 +49,9 @@ test = [
 ]
 
 [project.urls]
-Changelog = "https://github.com/MArpogaus/nextcloud-photobook/blob/dev/CHANGELOG.md"
-Issues = "https://github.com/MArpogaus/nextcloud-photobook/issues"
-Repository = "https://github.com/MArpogaus/nextcloud-photobook"
+Changelog = "https://github.com/MArpogaus/photosieve/blob/dev/CHANGELOG.md"
+Issues = "https://github.com/MArpogaus/photosieve/issues"
+Repository = "https://github.com/MArpogaus/photosieve"
 
 [tool.commitizen]
 annotated_tag = true
@@ -59,7 +59,6 @@ major_version_zero = true
 name = "cz_conventional_commits"
 tag_format = "v$version"
 update_changelog_on_bump = true
-version_files = ["app/photobook/appinfo/info.xml:<version>"]
 version_provider = "scm"
 version_scheme = "pep440"
 

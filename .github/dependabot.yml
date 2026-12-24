@@ -5,13 +5,26 @@ updates:
   schedule:
     interval: weekly
   target-branch: dev
+  cooldown:
+    default-days: 7
 - package-ecosystem: uv
   directory: /
   schedule:
     interval: weekly
   target-branch: dev
+  cooldown:
+    default-days: 7
 - package-ecosystem: docker
   directory: /
   schedule:
     interval: weekly
   target-branch: dev
+  cooldown:
+    default-days: 7
+- package-ecosystem: pre-commit
+  directory: /
+  schedule:
+    interval: weekly
+  target-branch: dev
+  cooldown:
+    default-days: 7

@@ -1,101 +1,168 @@
 # Operations
 
-Host commands for step 1 (the backtest) and step 2 (the yearly run). The
-design and its reasons are in `docs/design.md`.
+Host commands for the index, the feed and its taste check. The design
+and its reasons are in `docs/design.md`.
 
 ## Before you start
 
-Run the commands on the host as `core`. They assume the service user
-`nextcloud` with home `/var/services/nextcloud`. Test each command on the
-test VM first.
-
-```sh
-root-gate on --timer 1h
-IMAGE=ghcr.io/marpogaus/nextcloud-photobook@sha256:<digest>
-NC_USER=<your Nextcloud user id>
-ncu() { run0 systemd-run --machine=nextcloud@ --user --wait --pipe --collect --quiet "$@"; }
-```
-
-The digest is in the step summary of the image workflow run. Always pin
-the image by digest.
+Run the commands on the host as `core`. Test each command on the test
+VM first. Open the root gate and set the variables with
+the first block of "Before you start" in the
+[install guide](https://github.com/MArpogaus/rueckschau/blob/dev/docs/install.md)
+of rueckschau.
 
 ## One-time setup
 
-Create the state directory as a Btrfs subvolume, so that it stays out of
-snapshots and backups. Then copy the host scripts and the parameter
-template out of the image. The script copy replaces each file in one
-step, so a running script keeps its old copy.
-
-```sh
-run0 -u nextcloud btrfs subvolume create /var/services/nextcloud/data/photobook
-run0 -u nextcloud chmod 0700 /var/services/nextcloud/data/photobook
-ncu sh -c 'mkdir -p ~/bin && for f in photobook-run.sh photobook-apply.sh photobook-bridge.sh; do
-  podman run --rm --network=none --cap-drop=all --read-only --entrypoint cat "$1" /opt/photobook/host/$f > ~/bin/$f.new &&
-  chmod 0755 ~/bin/$f.new && mv -f ~/bin/$f.new ~/bin/$f; done' sh "$IMAGE"
-ncu sh -c 'podman run --rm --network=none --cap-drop=all --read-only --entrypoint cat "$1" /opt/photobook/params.yaml \
-  > ~/data/photobook/params.yaml' sh "$IMAGE"
-```
-
-## Inventory
-
-The inventory query prints photos, favorites and preview coverage per
-year. It runs in a read-only database session.
-
-```sh
-ncu sh -c 'podman run --rm --network=none --cap-drop=all --read-only --entrypoint cat "$1" /opt/photobook/sql/inventory.sql |
-  podman exec -i -u postgres -e PGOPTIONS="-c default_transaction_read_only=on" nextcloud-db \
-  psql -U nextcloud -d nextcloud -v ON_ERROR_STOP=1 -v uid="$2"' sh "$IMAGE" "$NC_USER"
-```
-
-- Compare `favorites` with the sizes of the printed books. A year whose
-  favorites match a book is a book year.
-- `no_exif_date` counts photos without an EXIF capture date, for example
-  photos saved from messengers. Memories dates them by the file time,
-  which can be years off. `with_gps` counts photos with a position; trip
-  detection needs them. `with_place` counts photos with a Memories place
-  (see "Places").
-- `no_1024` counts photos without a 1024 preview. The engine skips them,
-  and a favorite without a preview loses its label. `no_1024_gb` is the
-  size of the originals that a backfill reads.
-- Backfill the previews of one folder before a run:
-  `ncu podman exec -u www-data nextcloud-app php occ preview:generate-all --path="/<user>/files/<folder>"`.
+The Nextcloud side (export query, host scripts, units, app, state
+directory) installs from the repository
+[rueckschau](https://github.com/MArpogaus/rueckschau), with its
+`docs/install.md`. Do that once. It also copies the parameter template
+`params.yaml` out of the image into the state directory.
 
 ## Parameters
 
 Edit the parameters with
-`run0 -u nextcloud vi /var/services/nextcloud/data/photobook/params.yaml`.
+`run0 -u nextcloud vi /var/services/nextcloud/data/photosieve/params.yaml`.
+To compare them with the template of an image, print the template:
+
+```sh
+ncu podman run --rm --network=none --cap-drop=all --read-only \
+  --entrypoint cat "$IMAGE" /opt/photosieve/params.yaml
+```
 
 | Key | Meaning |
 |---|---|
-| `years` | Every year that a run may use: the book years and the years to select. A run embeds only the years that it needs. The first run embeds every photo, 40 to 80 min per year on the host. A later run embeds only new or changed photos. |
-| `embed` | Optional list of 4-digit years. After its own work, a run also embeds these years and computes their quality features, for years that the run did not use. A listed year needs rows in the manifest, but no favorites. Else the run exits 2 before any work. |
-| `books.book_years` | Years with a printed book. Their favorites are the labels. |
-| `assisted.assisted_years` | Book years whose favorites came from these suggestions. They train, but they are no test years. |
-| `variants` | Variants that the backtest compares. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
-| `variant` | Variant that the yearly run uses. The name rule of `variants` applies. |
-| `k` | Number of suggestions, at most 500. 0 gives 2 x the median book size, clipped to 200 to 500. |
-| `window` | Optional. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, for a quick look at one trip. Set `trips.home` with it: a window holds no home photos. A windowed run reports the reused rows of the whole year, also those outside the window. |
-| `trips` | Optional. Overrides the trip thresholds of the variants: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home` (`[lat, lon]`; empty estimates it per year). |
+| `years` | The years that `index` embeds without `--all-years`. A list of 1 to 100 unique 4-digit years, else every target exits 2. |
+| `variant` | Variant of the taste check and of the taste score of the feed. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
+| `window` | Optional, for a run by hand. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The places and trips take the photos outside the window too. |
 
-The variant files in the image (`params/<variant>.yaml`) hold the
-settings of one variant. Change them only in a new image. The variant
-`motive` adds these rows to `event`:
+The nightly run of rueckschau checks `years`, but uses only `variant`. It takes each year of
+the manifest, and the scopes of each user replace `window`.
+The first `index` run embeds every photo, 40 to 80 min per year on the
+host. A later run embeds only new or changed photos.
+
+The variant file in the image (`params/<variant>.yaml`) holds the
+settings of the variant. Change it only in a new image.
+
+A favorite is a photo that you like. The favorites are the labels. A
+book year is a year with at least `taste.min_favorites` favorites (50,
+`params/feed.yaml`). A favorite that you made with the action
+"favorite" of the feed does not count. The engine finds the book years
+in the manifest; no list of years sets them. The taste check waits for
+the index of each book year.
+
+## Feed
+
+The target `feed` makes the results of the scopes of one user. It reads
+`scopes.yaml` in the state directory and writes `feed/results.json` and
+`feed/photos.tsv`. The one key of `scopes.yaml` is optional:
 
 | Key | Meaning |
 |---|---|
-| `motives.tau` | Smallest cosine inside a motive: a number in (0, 1] (0.9). A pair at exactly this value merges. |
-| `select.surprise` | Share of the free places for surprise picks (0.2 in `motive`, 0 when absent). A free place is one that kept favorites leave. Surprise picks are sharp shots of motives that the model did not pick. |
+| `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 3 scopes of the template `/opt/photosieve/scopes.yaml`. |
 
-A test year is a book year after 2 earlier book years that is not
-assisted. The backtest needs 2 test years, so at least 4 book years.
-For a first test, list only the 4 latest book years in both `years` and
-`book_years`: about one night of embedding. Later runs reuse the cache.
+Any other key stops the run with exit 2. With the file, the `window` of
+`params.yaml` does not apply. Each scope has exactly these keys:
+
+| Key | Meaning |
+|---|---|
+| `name` | Name of the scope, the first part of each result id. 1 to 32 of the characters `a-z`, `0-9`, `_` and `-`. No two entries share a name. |
+| `by` | `year` makes one result per year, `trip` one per trip, and `place` one per place and year for the photos outside trips. A trip can span years. |
+| `min_photos` | Minimum of photos of a year, trip or place that makes a result: 1 or more. |
+| `share` | Picks per result in percent of its motives, rounded up: 1 to 100. A result has at least 10 picks, or one per motive when it has fewer motives, and at most 500. |
+
+Each result has 3 views. `best` holds the top photo of each motive
+among the top photos of its bursts, the best first. `picks` holds the
+`share` of `best`, in time order. It takes the favorites first. For a
+trip, it then takes the best photo of each day without one, up to the
+number of picks. The best of
+the rest fill it. `delete` holds the own photos of
+each burst except its top own photo, worst first. It leaves out
+favorites and photos with more pixels than that top photo. It also leaves
+out photos with an unknown size (width or height 0). A shared photo
+(`own` is `f` in the manifest) is never in `delete`. A favorite is the
+top photo of its motive or burst. Else the quality score picks the top
+photo of a burst, also in taste mode, until the burst measure of the
+taste check passes. A smaller own copy of another own
+photo (`copies.cos` of `params/feed.yaml`) is in `delete` with the larger
+copy as keeper, unless it is a favorite. `picks` and `best` leave out
+each photo of `delete` and take its keeper in, also when the keeper lies
+outside the part. So a trip can show a photo of the day before it.
+
+When the stored taste check passed, one model trains on the `n_years`
+newest years with at least `taste.min_favorites` favorites. The
+favorites from the feed count here. Each year
+then gets its taste score. Else, or when the fit fails, each year gets
+the quality score. It ranks by sharpness and exposure; a face adds a
+small bonus. The baseline `quality` of the taste check uses the same
+score. Places and trips come from the own photos of the user
+(`docs/design.md` 4.4). The field `score` of
+each result names the score.
+
+A result id is the name of the scope, a colon and a key. The key is the
+year or the start date of the trip. A second trip of one date gets the suffix
+`-2`. For a place it is the year and a hash of the name of its town. The
+id of a year always stays. The id of a place stays while its most
+frequent name stays. The id of a trip stays while
+the first day of the trip keeps its photos. `feed/results.json` holds the key `results`, a list
+with one entry per result:
+
+| Key | Meaning |
+|---|---|
+| `id` | Result id. |
+| `scope`, `by` | Name and grouping of the scope. |
+| `year`, `key` | Year of the last day, and key of the part. |
+| `start`, `end` | First and last day of the part, `YYYY-MM-DD`. |
+| `photos`, `favorites` | Number of photos and of favorites of the part. |
+| `score` | `taste` or `quality`. |
+| `views` | Number of photos per view: `picks`, `best` and `delete`. |
+| `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
+| `place` | Name, for trips and places only. A trip has the name of the town with 80 % of its photos, else of its country. In a country with a place of everyday life, it has the name of its main town. |
+
+`feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
+`rank`, `fileid`, `score`, `keeper`, `etag`, `keeper_etag` and `taken`. In a row
+of `delete`, `keeper` is the top own photo of the burst or the larger
+copy; else it is 0. The two
+etags are those of the photo and of its keeper in the manifest. They are
+empty in the rows of the other views. `taken` is the local time of the
+photo, `YYYY-MM-DD HH:MM:SS`. The file has the header also
+without a row.
+`test/golden/feed_columns.txt` and `test/golden/feed_keys.txt` hold the
+columns and the keys. `params/feed.yaml` of the image sets the burst
+rule and the motives of the feed. Its block `taste` sets
+`min_favorites` (50) and `recheck_days` (7). These values and the
+template scopes are starting values.
+
+The feed covers each year of the manifest. A photo that has a preview
+but no index row drops out until the index has its row. The run prints
+the year and the number of such photos.
+
+`feed` keeps the last feed when two things hold. The index lacks more
+than 5 % of the photos with a preview, and it has no row for a year
+of the last feed. The run then exits 1 and leaves `feed/results.json` and `feed/photos.tsv` as they are.
+It prints one line to stderr, for example:
+
+```
+photosieve: the last feed stays: 9120 of 80000 photos have no index row, among them all photos of its years [2018, 2019]
+```
+
+This happens after a new version of the features, or when the index is
+lost. The next `index` runs fill the index, newest year first, and the
+feed goes on by itself. When the number of photos without an index row
+does not fall from night to night, check the log of the `index` run with
+`journalctl -u rueckschau-feed`.
+
+For several users, give each user an own state directory. All states
+can share one index: mount one directory for it and point
+`PHOTOSIEVE_INDEX_DIR` to it. Run `index --all-years` once on one
+manifest that joins the manifests of all users, each file once, or once
+for each user.
 
 ## Places
 
-Trips get a place name only when Memories knows the places of the
-photos. Without it, the trips table shows the distance from home only;
-trip detection itself needs only the GPS positions. The places setup of
+Trips and places get a name only when Memories knows the places of the
+photos. Without it, a trip has no name, and the scope `places` has no
+result. Trip detection itself needs only the GPS positions. The places setup of
 Memories downloads the boundary data once from GitHub. It stores the data
 in the Nextcloud database, so the database and its backups grow. Then it
 assigns the places of all photos. It needs no PostGIS. Run it on the
@@ -107,214 +174,78 @@ ncu podman exec -i -u www-data nextcloud-app php occ memories:places-setup
 
 A second run asks before it downloads the data again.
 
-### When the trips table looks wrong
+## Index
 
-The engine estimates home per year from the GPS photos: the place with
-photos in the most months. That fails when few photos at home carry a
-position. Set what you know in the `trips` block of `params.yaml`:
+The target `index` fills `index.sqlite` in the state directory, or in
+`PHOTOSIEVE_INDEX_DIR` when the variable has a value. It embeds and scores the new or
+changed photos of all years in `years`, or of each year of the manifest
+with `--all-years`. `feed` reads the index only.
 
-| You see | Cause | Set |
-|---|---|---|
-| A trip at your home town, or your longest trip missing | Home has few GPS photos, or none (location off at home) | `home: [lat, lon]` of your home |
-| Many 2-day trips to the same place | A commute or a weekend flat beyond 50 km | `away_km` above that distance |
-| A known trip missing | Its photos carry a position only every few days | `max_gap_days` 2 or 3 |
+The index commits after each batch of 32 photos. `--deadline <s>` stops
+the run after the batch that passes the deadline. The deadline counts
+from the first batch, so each run indexes at least one batch. TERM
+finishes the current batch, commits and exits 0. The next run goes on
+there. The run prints the photos, the indexed photos and the photos to
+index. Then it prints a line every 30 s with the photos done, the rate
+and the minutes left.
 
-## Step 1: backtest
-
-The backtest runs for hours and holds a shutdown inhibitor, so the staged
-reboot waits.
-
-```sh
-run0 systemd-run --unit=photobook-backtest --collect \
-  systemd-inhibit --what=shutdown --who=photobook --why=backtest \
-  systemd-run --machine=nextcloud@ --user --unit=photobook-run --wait --pipe --collect \
-  -p KillMode=mixed -p RuntimeMaxSec=36h -p MemoryMax=2G -p CPUQuota=300% -p CPUWeight=20 \
-  --setenv=PHOTOBOOK_IMAGE="$IMAGE" --setenv=PHOTOBOOK_USER="$NC_USER" \
-  /var/services/nextcloud/bin/photobook-run.sh evaluate
-```
-
-| Task | Command |
-|---|---|
-| Follow the log | `run0 journalctl -u photobook-backtest -f` |
-| Stop | `run0 systemctl --machine=nextcloud@ --user stop photobook-run`; started in the app: `run0 systemctl stop nextcloud-photobook@evaluate.service` |
-| Read the result | `ncu sh -c 'cat ~/data/photobook/evaluate/*.txt'` |
-
-Once the units exist (see "The app"), start the backtest with
-"Run the backtest" in the app or with
-`run0 systemctl start --no-block nextcloud-photobook@evaluate.service`
-instead. The command above reports to the app as well, if the bridge
-script is in `~/bin`.
-
-The embed step prints the photos that it reuses and embeds. Then it
-prints a line every 30 s with the photos done, the rate and the minutes
-left. The last log line starts with `photobook: done evaluate`. Each
-variant has a table with the preview coverage per test year, the recall
-of the model and of 3 baselines, and the verdict. The variant `motive`
-also has the measures `near@0.80`, `near@0.85`, `near@0.90` and `events`
-for its picks, for the picks of `moment` and for the favorites. The
-recall of the table uses no surprise. Only the variants with one photo
-per moment or motive (`moment`, `event`, `motive`) can pass. A stop
-sends TERM to the script only (`KillMode=mixed`). With the default
-`KillMode`, TERM also ends the podman client, and the container keeps
-running. The script stops the container and exits only when it is gone.
-The stop takes up to 30 s, because the engine does not handle TERM and
-podman kills it after 30 s. No second run can start until then, also
-during start-up. A stopped run keeps the embedded photos up to the last
-checkpoint, at most 10 minutes before the stop. The next run resumes
-there. The quality step has no checkpoint.
-
-## Step 2: yearly run
-
-Step 2 adds an Ansible role, which is not built yet. The role will
-install `nextcloud-photobook@.service` and `/etc/nextcloud-photobook.env`
-(example: `host/nextcloud-photobook.env.example`). Until then, install
-the units by hand as in "The app".
-Each year, add the new year to `years`. After the print of the book, add
-the year to `book_years`. Its favorites came from these suggestions, so
-also add it to `assisted_years`. Else the next backtest tests on years
-that the tool helped to pick.
-
-| Task | Command |
-|---|---|
-| Start | "Suggest photos" in the app, or `run0 systemctl start --no-block nextcloud-photobook@<year>.service` |
-| Follow the log | `run0 journalctl -u nextcloud-photobook@<year> -f` |
-| Stop | `run0 systemctl stop nextcloud-photobook@<year>.service` |
-
-The run exports the manifest, ranks the year and sets the restricted tag
-`photobook-<year>`. It also finds the trips of the year: runs of days
-away from home, by default more than 50 km. It counts the suggestions
-per trip in `select/<year>.trips.txt`, and the app shows the table.
-`select/<year>.photos.tsv` lists every photo of the year with its slot
-and the reason. `select/<year>.shown.tsv` lists each suggestion with the
-date of its first run. A run only adds rows to it.
-`select/<year>.json` in the state directory lists the trips and the
-photos without a preview; backfill them as in the inventory, then run
-the year again. Review the suggestions in Memories, Tags,
-`photobook-<year>`, and mark the photos for the book as favorites. A
-second run changes the tag only after new photos, a new K or a new
-variant. After the book, remove the tag: find its id with
-`ncu podman exec -u www-data nextcloud-app php occ tag:list`, then run
-`ncu podman exec -u www-data nextcloud-app php occ tag:delete <id>`.
-
-## The app
-
-The Nextcloud app `photobook` adds the section Photobook to the
-administration settings. It shows the last run and the backtest
-reports, and it requests a run: "Suggest photos" for a year, or "Run
-the backtest". The host starts the requested run with the units of step
-2. Until the role exists, install the app and the units on the test VM
-by hand, with the 4 blocks below in order.
-
-### App
-
-Copy the app from the image into `custom_apps`, upgrade, and enable it.
-The upgrade does nothing when the app version stays the same.
+A run of rueckschau starts `index` first, then `feed` for each user.
+To run a target by hand as the Nextcloud user, set the
+variables of "Before you start" first. The block uses the flags of
+`rueckschau-run.sh`, with the shared index in `$STATE/index` and the
+folder of one user in `$DIR`:
 
 ```sh
-ncu sh -c 'podman run --rm --network=none --cap-drop=all --read-only --entrypoint tar "$1" -C /opt/photobook/app -c photobook |
-  podman exec -i -u www-data nextcloud-app sh -c "rm -rf /var/www/html/custom_apps/photobook && tar -x -C /var/www/html/custom_apps"' sh "$IMAGE"
-ncu podman exec -u www-data nextcloud-app php occ upgrade
-ncu podman exec -u www-data nextcloud-app php occ app:enable photobook
+ID=$(ncu podman exec -u www-data nextcloud-app php occ config:system:get instanceid)
+STATE=$NCHOME/data/photosieve
+DIR=$STATE/users/<user>
+engine() {
+  ncu podman run --rm --cgroups=split --network=none --cap-drop=all \
+    --security-opt=no-new-privileges --read-only --tmpfs /tmp:size=256m \
+    --pids-limit=512 -e OMP_NUM_THREADS=3 -e HOME=/tmp \
+    -e PHOTOSIEVE_INDEX_DIR=/index -v "$STATE/index:/index:Z" \
+    -v "$NCHOME/data/data/appdata_$ID/preview:/previews:ro" \
+    -v "$DIR:/state:Z" -v "$DIR/export:/state/export:ro" "$IMAGE" "$@"
+}
+ncu mkdir -p "$STATE/index"
 ```
 
-### Units
+The engine reads the manifest of the last export of the user. The
+function runs a target by hand, for example `engine feed --check`. Stop the
+timer of rueckschau first, or run it while no run is active.
 
-Write the 3 units with the instance id, reload systemd and read them.
+## Taste check
+
+The target `feed` with the flag `--check` runs the taste check of a
+user when the check is due. The nightly run of rueckschau passes
+`--check` while the budget of the run has time left. A check is due
+without `feed/taste.json`, for other book years, or for a new version
+of the features. It is also due 7 days (`taste.recheck_days`) after
+the last check. Without `--check`, `feed` keeps the stored verdict and
+prints that the check waits for `--check`. It prints "waits for the
+index" while the index lacks more than 5 % of the photos of a book year.
+Then no check runs and the stored verdict stays. A verdict of another
+version of the features counts as none, so the feed takes the quality
+score until the next check. Read the result of a user:
 
 ```sh
-ID=$(ncu podman exec -u www-data nextcloud-app php occ config:system:get instanceid) && test -n "$ID" &&
-for f in nextcloud-photobook@.service nextcloud-photobook-request.service nextcloud-photobook-request.path; do
-  run0 sh -c 'systemd-run --machine=nextcloud@ --user --wait --pipe --collect --quiet \
-    podman run --rm --network=none --cap-drop=all --read-only --entrypoint cat "$1" "/opt/photobook/host/$2" |
-    sed "s/INSTANCEID/$3/" > "/etc/systemd/system/$2"' sh "$IMAGE" "$f" "$ID"
-done
-run0 systemctl daemon-reload
-run0 systemctl cat nextcloud-photobook@.service nextcloud-photobook-request.service nextcloud-photobook-request.path
+ncu sh -c 'cat ~/data/photosieve/users/<user>/feed/taste.txt'
 ```
 
-### Environment file
+The check leaves one book year out. Each book year is a test year, and
+its model trains on the `train.n_years` other book years nearest to
+it. The check needs 3 book years. The favorites that you made in the
+feed leave the check. The report has the preview coverage per test
+year, the recall of the model and of the baseline, and 2 verdicts:
 
-Create the file from the template once; a second run keeps it. Set
-`PHOTOBOOK_IMAGE` to the image digest and `PHOTOBOOK_USER` to your user
-id.
+- The margin: at recall@2fav, the model beats the quality score of the
+  feed by 0.10 or more. Only a variant with one photo per moment can
+  pass. After a pass, the feed takes the taste score.
+- The burst measure: it counts the bursts with an own favorite and
+  another own photo. It needs at least 100 of them. A sign test compares
+  how often the taste and the quality score alone put a favorite on top.
+  The measure passes when `p` is 0.05 or less. After a pass, the taste
+  score also picks the keeper of each burst.
 
-```sh
-run0 sh -c 'test -e /etc/nextcloud-photobook.env || systemd-run --machine=nextcloud@ --user --wait --pipe --collect --quiet \
-  podman run --rm --network=none --cap-drop=all --read-only --entrypoint cat "$1" /opt/photobook/host/nextcloud-photobook.env.example \
-  > /etc/nextcloud-photobook.env' sh "$IMAGE"
-run0 vi /etc/nextcloud-photobook.env
-```
-
-### Enable
-
-After you have read the units, enable the path unit:
-
-```sh
-run0 systemctl enable --now nextcloud-photobook-request.path
-```
-
-### Update to a new image
-
-Update only while no run is active: both commands list nothing.
-
-```sh
-run0 systemctl list-units --state=active,activating,deactivating 'nextcloud-photobook@*'
-run0 systemctl --machine=nextcloud@ --user list-units --state=active,activating,deactivating 'photobook-*'
-```
-
-1. Set `IMAGE` in your shell to the new digest.
-2. Copy the host scripts with the `~/bin` command of the one-time
-   setup. Skip its `params.yaml` copy, which would overwrite your
-   parameters. A new variant of the image joins the backtest only once
-   you add it to `variants` (0.3.0: `event`).
-3. Run the blocks "App" and "Units".
-4. Set `PHOTOBOOK_IMAGE` in `/etc/nextcloud-photobook.env` to the new
-   digest: `run0 vi /etc/nextcloud-photobook.env`.
-5. Restart the path unit:
-   `run0 systemctl restart nextcloud-photobook-request.path`.
-
-### States
-
-The page shows one of 4 states. `running`: the engine works. `ranked`:
-the run picked the suggestions, and the apply script sets the tag.
-`done`: the tag holds the suggestions, or the backtest finished. `failed`:
-the journal of `nextcloud-photobook@<target>` holds the error. While a
-request waits or a run is `running` or `ranked`, the page offers no new
-run. A `running` or `ranked` state older than 37 hours counts as stale,
-and the page offers runs again. A request waits while a run is active,
-also a backtest started by hand, and starts when that run ends. "Withdraw
-the request" removes it. A request that stays while no run is active
-means the path unit does not watch:
-`run0 systemctl status nextcloud-photobook-request.path`. The run unit
-skips while any `photobook-*` unit of the service user runs.
-
-## Host scripts
-
-`photobook-run.sh <year>|evaluate` exports the manifest and runs the
-engine. `photobook-apply.sh <year>` makes the tag hold exactly the
-suggestions and touches no other tag and no favorite.
-`photobook-bridge.sh` reads a request of the app and writes its status,
-the backtest reports and the trips tables. All 3 run as the service
-user. The bridge reads and writes the app's files inside
-`nextcloud-app` as `www-data`. Without the bridge, the run and apply
-scripts work as before and log that they cannot report the status.
-
-| Variable | Default | Read by | Meaning |
-|---|---|---|---|
-| `PHOTOBOOK_IMAGE` | required | run | Engine image, pinned by digest |
-| `PHOTOBOOK_USER` | required | run | Nextcloud user id |
-| `PHOTOBOOK_STATE` | `~/data/photobook` | run, apply | State directory, a 0700 subvolume |
-| `PHOTOBOOK_DATA` | `~/data/data` | run | Nextcloud data directory on the host |
-| `PHOTOBOOK_THREADS` | 3 | run | CPU threads of the engine |
-| `PHOTOBOOK_PODMAN` | `podman` | run, apply, bridge | Container command |
-| `PHOTOBOOK_APP_CONTAINER` | `nextcloud-app` | run, apply, bridge | Nextcloud container |
-| `PHOTOBOOK_DB_CONTAINER` | `nextcloud-db` | run, apply | Database container |
-| `PHOTOBOOK_DB_USER` | `nextcloud` | run, apply | Database user |
-| `PHOTOBOOK_DB_NAME` | `nextcloud` | run, apply | Database name |
-
-The unit reads `PHOTOBOOK_SERVICE_USER`, `PHOTOBOOK_SERVICE_HOME`,
-`PHOTOBOOK_IMAGE`, `PHOTOBOOK_USER`, `PHOTOBOOK_MEMORY` and
-`PHOTOBOOK_CPU` from `/etc/nextcloud-photobook.env`. It passes only the
-image and the user to the scripts; the other variables keep their
-defaults. A lower `PHOTOBOOK_CPU` slows the 3 engine threads down. For the memory
-limit, see the peak memory in `docs/design.md`, section 6.
+With fewer than 3 book years or a fit that fails, the report names the
+reason, and the feed keeps the quality score.

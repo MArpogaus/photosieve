@@ -1,69 +1,63 @@
 #+OPTIONS: toc:nil
 
-[[https://github.com/MArpogaus/nextcloud-photobook/actions/workflows/test.yaml][https://img.shields.io/github/actions/workflow/status/MArpogaus/nextcloud-photobook/test.yaml.svg?label=test&style=flat-square]]
-[[https://github.com/MArpogaus/nextcloud-photobook/actions/workflows/image.yaml][https://img.shields.io/github/actions/workflow/status/MArpogaus/nextcloud-photobook/image.yaml.svg?label=image&style=flat-square]]
-[[https://github.com/MArpogaus/nextcloud-photobook/blob/main/.pre-commit-config.yaml][https://img.shields.io/badge/pre--commit-enabled-brightgreen.svg?logo=pre-commit&style=flat-square]]
+[[https://github.com/MArpogaus/photosieve/actions/workflows/test.yaml][https://img.shields.io/github/actions/workflow/status/MArpogaus/photosieve/test.yaml.svg?label=test&style=flat-square]]
+[[https://github.com/MArpogaus/photosieve/actions/workflows/image.yaml][https://img.shields.io/github/actions/workflow/status/MArpogaus/photosieve/image.yaml.svg?label=image&style=flat-square]]
+[[https://github.com/MArpogaus/photosieve/blob/main/.pre-commit-config.yaml][https://img.shields.io/badge/pre--commit-enabled-brightgreen.svg?logo=pre-commit&style=flat-square]]
 
-* Nextcloud Photobook
+* photosieve
 
 #+TOC: headlines 2 local
 
 ** About The Project
 
-Once a year a photo book: 200 to 500 suggestions from the 6,000 to 12,000
-photos of a year. The suggestions learn from the favorites of earlier
-books. They appear in Memories as the restricted tag =photobook-<year>=.
-The final choice stays a favorite.
+Each night the engine makes the feed of each user. The feed suggests
+photos for each year, trip and place of the library. The
+suggestions learn from the favorites, the photos that the user likes.
+The engine never changes a favorite.
 
-- =sql/export.sql= exports the photo manifest of one Nextcloud user in a
-  read-only session.
-- The engine (=src/photobook=) runs in a
+- The engine (=src/photosieve=) runs in a
   container without network or capabilities. It embeds the 1024 previews
-  with the SigLIP 2 vision tower and groups bursts into moments. Then it
-  trains a logistic regression on earlier favorites and picks at most one
-  photo per moment. It also finds the trips of the year from the GPS
-  positions and counts the suggestions per trip. The variant =event=
-  keeps one trip from taking more than its share.
-- =host/photobook-apply.sh= sets the tag with =occ= and touches nothing
-  else.
-- The Nextcloud app (=app/photobook=) shows the last run, its trips and
-  the backtest in the administration settings and requests a run. A root
-  path unit on the host reads the request and starts the run. Its
-  install is in docs/operations.md, section "The app".
+  with the SigLIP 2 vision tower and groups bursts into moments. After a
+  passed taste check, it trains a logistic regression on earlier favorites.
+  It also finds the trips and places from the GPS positions.
+- The target =feed= makes the results of the scopes of one user, each
+  night: one result per year, trip and place. Each result has 3
+  views: the picks, the best photo of each motive and the delete
+  candidates. Each user sets the scopes in =scopes.yaml=.
+
+The Nextcloud side is in the repository
+[[https://github.com/MArpogaus/rueckschau][rueckschau]]. It holds the
+export query, the host scripts and units, and the app. The app shows the
+feed of each user.
 
 The design and its options are in
-[[https://github.com/MArpogaus/nextcloud-photobook/blob/main/docs/design.md][docs/design.md]],
+[[https://github.com/MArpogaus/photosieve/blob/main/docs/design.md][docs/design.md]],
 the next steps and the feature backlog in
-[[https://github.com/MArpogaus/nextcloud-photobook/blob/main/docs/backlog.md][docs/backlog.md]].
+[[https://github.com/MArpogaus/photosieve/blob/main/docs/backlog.md][docs/backlog.md]].
 
 ** Getting Started
 
 *** Installation
 
-CI builds and signs the image =ghcr.io/marpogaus/nextcloud-photobook=.
-The host needs only the one-time setup in docs/operations.md. The
+CI builds and signs the image =ghcr.io/marpogaus/photosieve=.
+The host needs the one-time setup in docs/operations.md. The
 development setup is in
-[[https://github.com/MArpogaus/nextcloud-photobook/blob/main/CONTRIBUTING.md][CONTRIBUTING.md]].
+[[https://github.com/MArpogaus/photosieve/blob/main/CONTRIBUTING.md][CONTRIBUTING.md]].
 
 *** Usage
 
-First run the backtest on the host. It shows whether the suggestions
-beat simple baselines on your earlier books. After a pass, step 2
-installs the unit. Then start the yearly run with "Suggest photos" in
-the app, or on the host:
-
-#+begin_src sh
-run0 systemctl start --no-block nextcloud-photobook@2026.service
-#+end_src
-
-Then review Memories, Tags, =photobook-2026=. The setup, the backtest
-and the logs are in
-[[https://github.com/MArpogaus/nextcloud-photobook/blob/main/docs/operations.md][docs/operations.md]].
+The units of rueckschau run the index and the feed each night. Each
+week the feed runs the taste check on the years with 50 or more
+favorites. It shows whether the taste model beats the quality score on
+your favorites. After a pass, the feed ranks with the taste model; else
+it ranks with the quality score. The setup, the taste check and the
+logs are in
+[[https://github.com/MArpogaus/photosieve/blob/main/docs/operations.md][docs/operations.md]].
 
 ** Contributing
 
 Commit messages follow Conventional Commits; see
-[[https://github.com/MArpogaus/nextcloud-photobook/blob/main/CONTRIBUTING.md][CONTRIBUTING.md]].
+[[https://github.com/MArpogaus/photosieve/blob/main/CONTRIBUTING.md][CONTRIBUTING.md]].
 
 ** Use of LLM Coding Tools
 
@@ -71,7 +65,7 @@ This project was developed with the help of LLM coding assistants. The authors r
 
 ** License
 
-Distributed under the [[https://github.com/MArpogaus/nextcloud-photobook/blob/main/LICENSE][MIT License]]. The bundled SigLIP 2 weights are
+Distributed under the [[https://github.com/MArpogaus/photosieve/blob/main/LICENSE][MIT License]]. The bundled SigLIP 2 weights are
 Apache-2.0.
 
 ** Contact

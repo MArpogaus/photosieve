@@ -1,17 +1,19 @@
-"""Tests of photobook.simulations: the frozen-data contract."""
+"""Tests of the generator in simulations.py: the frozen-data contract."""
 
 import hashlib
 from collections import Counter
 
-from photobook import data, simulations
+import simulations
+
+from photosieve import data
 
 V020 = {
-    "manifest.tsv": "99dcd0434cb22b5c38009a54a21be7cbbaf45fafa5badfb27b3bfbf977b86dc5",
+    "manifest.tsv": "ba658139f76e05078d91c3d07ab7c5bfbe4975888ee36d2c52c3c8679cb0f498",
     "truth.json": "0377a383cf7aa77d4da445db4271295f6cd50e8eea8d1ff5adc7a926eb8077b2",
 }
 TRIPS = {
-    "manifest.tsv": "9a29ad10704af5087b831ce83d14138900c1dccaebf157590c258d7b18b3756e",
-    "truth.json": "ed551b266d7025d4bf407683df4830bb8cc0ee2a2fa7b9882611f6582b3cd7c8",
+    "manifest.tsv": "fa687f0bc7f82c48a1ca2b311b5ddecd837d2e2e29ef088bb481921a5080526c",
+    "truth.json": "36403be8c812773b07c8dda4d620306fa67163acd847bed0dfe0a11c4d65fc7d",
 }
 
 
@@ -27,7 +29,7 @@ class TestWarmTaste:
             assert (tmp_path / name).read_bytes() == (lib / name).read_bytes()
 
     def test_matches_v020(self, tmp_path):
-        """Without trips the output is that of v0.2.0 plus an empty place."""
+        """Without trips the output is that of v0.2.0 plus 4 constant columns."""
         simulations.warm_taste(tmp_path, seed=0, years=(2023,), moments_per_year=5)
         for name, digest in V020.items():
             assert hashlib.sha256((tmp_path / name).read_bytes()).hexdigest() == digest

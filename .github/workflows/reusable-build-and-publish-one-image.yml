@@ -66,7 +66,14 @@ jobs:
       packages: write
     steps:
     - name: Checkout repository
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Drop the tag of each base image that has a digest
+      env:
+        CONTAINERFILE: ${{ inputs.containerfile }}
+      run: sed -i -E '/^FROM /s/:[^:@/ ]+@/@/' "${CONTAINERFILE}"
 
     - name: Build and Push Image
       id: build

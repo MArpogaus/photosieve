@@ -6,7 +6,7 @@ Install the package in editable mode with its development dependencies,
 then install the pre-commit hooks for all three stages:
 
 ```
-uv sync --extra develop
+uv sync --extra develop --group hooks
 pre-commit install --install-hooks -t pre-commit -t commit-msg -t pre-push
 ```
 
@@ -22,13 +22,11 @@ uv run --no-sync pytest
 uv run --no-sync pytest -m "not slow"
 ```
 
-The tests use synthetic data only (`src/photobook/simulations.py`). The
-host script and app tests need a Nextcloud stack with the app enabled and
-run with `PHOTOBOOK_DEVSTACK=1`; the docstrings of `test/test_host.py` and
-`test/test_app.py` list their variables. CI runs the fast tests on Python
-3.12, 3.13 (the image) and 3.14 for each push, and all tests on a
-schedule. Its lint job runs `php -l` on the app and checks that
-`info.xml` is well-formed.
+The tests use synthetic data only (`test/simulations.py`). CI
+runs the fast tests on Python 3.12, 3.13 (the image) and 3.14 for each
+push, and all tests on a schedule. The Nextcloud app and the host
+scripts, with their tests, are in the
+[rueckschau](https://github.com/MArpogaus/rueckschau) repository.
 
 ## Code conventions
 

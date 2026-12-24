@@ -1,12 +1,14 @@
 repos:
-- hooks:
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: 7c55798a78262d14b2074abf623d8a992ebb70d4  # frozen: v0.16.2
+  hooks:
   - args:
     - --fix
     id: ruff-check
   - id: ruff-format
-  repo: https://github.com/astral-sh/ruff-pre-commit
-  rev: 7c55798a78262d14b2074abf623d8a992ebb70d4  # frozen: v0.16.2
-- hooks:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+  hooks:
   - id: check-added-large-files
   - id: check-executables-have-shebangs
   - id: check-merge-conflict
@@ -15,10 +17,11 @@ repos:
   - id: check-yaml
   - id: end-of-file-fixer
   - id: mixed-line-ending
-  - id: trailing-whitespace
-  repo: https://github.com/pre-commit/pre-commit-hooks
-  rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
-- hooks:
+  - exclude: ^test/golden/manifest\.tsv$
+    id: trailing-whitespace
+- repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
+  rev: 4380fbb73a154b5f5624794c1c78d9719ccc860f  # frozen: v2.16.0
+  hooks:
   - args:
     - --autofix
     - --indent
@@ -31,16 +34,16 @@ repos:
   - args:
     - --autofix
     id: pretty-format-ini
-  repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
-  rev: 4380fbb73a154b5f5624794c1c78d9719ccc860f  # frozen: v2.16.0
-- hooks:
+- repo: https://github.com/commitizen-tools/commitizen
+  rev: 93c7b51d860138c34a0613756c0151209b88d56f  # frozen: v4.17.0
+  hooks:
   - id: commitizen
   - id: commitizen-branch
     stages:
     - pre-push
-  repo: https://github.com/commitizen-tools/commitizen
-  rev: 93c7b51d860138c34a0613756c0151209b88d56f  # frozen: v4.17.0
-- hooks:
+- repo: https://github.com/codespell-project/codespell
+  rev: 57b21406f092110c18776e39b0bda50d37c945c8  # frozen: v2.4.3
+  hooks:
   - args:
     - -L
     - intoto
@@ -49,9 +52,9 @@ repos:
     stages:
     - pre-commit
     - commit-msg
-  repo: https://github.com/codespell-project/codespell
-  rev: 57b21406f092110c18776e39b0bda50d37c945c8  # frozen: v2.4.3
-- hooks:
+- repo: https://github.com/rohaquinlop/complexipy-pre-commit
+  rev: 6dd76489ad312530c2df68a71ea4ecad96024937  # frozen: v9.0.0
+  hooks:
   - alias: complexipy-src
     args:
     - --max-complexity-allowed
@@ -66,24 +69,40 @@ repos:
     files: ^test/
     id: complexipy
     name: complexipy (test, max 10)
-  repo: https://github.com/rohaquinlop/complexipy-pre-commit
-  rev: 6dd76489ad312530c2df68a71ea4ecad96024937  # frozen: v9.0.0
-- hooks:
-  - id: actionlint
-  repo: https://github.com/rhysd/actionlint
+- repo: https://github.com/rhysd/actionlint
   rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
-- hooks:
+  hooks:
+  - id: actionlint
+- repo: https://github.com/zizmorcore/zizmor-pre-commit
+  rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
+  hooks:
+  - args: [--no-progress, --offline]
+    id: zizmor
+- repo: https://github.com/astral-sh/uv-pre-commit
+  rev: e3e6ef7d9bda544b2e795782dbd7d2a4fbd7eb6d  # frozen: 0.11.32
+  hooks:
   - args:
     - --check
     id: uv-lock
-  repo: https://github.com/astral-sh/uv-pre-commit
-  rev: e3e6ef7d9bda544b2e795782dbd7d2a4fbd7eb6d  # frozen: 0.11.32
-- hooks:
-  - files: ^(host/.*\.sh|entrypoint\.sh)$
-    id: shellcheck
-  repo: https://github.com/shellcheck-py/shellcheck-py
+- repo: https://github.com/shellcheck-py/shellcheck-py
   rev: 745eface02aef23e168a8afb6b5737818efbea95  # frozen: v0.11.0.1
-- hooks:
+  hooks:
+  - files: ^entrypoint\.sh$
+    id: shellcheck
+- repo: https://github.com/errata-ai/vale
+  rev: e2d4374b1c66c8a1dd6d912bebc135040d8833fa  # frozen: v3.26.0
+  hooks:
+  - exclude: ^(CHANGELOG\.md|docs/research/.*)$
+    id: vale
+    name: vale (docs prose)
+    require_serial: true
+    types: [markdown]
+  - entry: vale
+    id: vale
+    name: vale (commit message)
+    stages: [commit-msg]
+- repo: local
+  hooks:
   - entry: (?i)^(co-authored-by|assisted-by|generated-by|claude-session):|generated with
     id: no-agent-attribution
     language: pygrep
@@ -105,7 +124,7 @@ repos:
     name: no duplicated code and no module over 1250 lines
     pass_filenames: false
   - entry: '(^|\s)#(?! (frozen: )?v?\d+\.\d+\.\d+(\.\d+)?$)'
-    files: ^(pyproject\.toml|\.pre-commit-config\.yaml|Containerfile|\.(container|docker)ignore|params\.yaml|params/.*\.yaml|\.github/.*\.ya?ml|host/.*\.(service|path|env\.example))$
+    files: ^(pyproject\.toml|\.pre-commit-config\.yaml|Containerfile|\.(container|docker)ignore|params\.yaml|params/.*\.yaml|\.github/.*\.ya?ml)$
     id: no-config-comments
     language: pygrep
     name: config files carry no comments
@@ -114,22 +133,3 @@ repos:
     id: error-message-style
     language: pygrep
     name: error messages start lowercase, no trailing period
-  - additional_dependencies:
-    - vale==3.26.0.1
-    entry: vale
-    exclude: ^(CHANGELOG\.md|docs/research/.*)$
-    id: vale
-    language: python
-    name: vale (docs prose)
-    require_serial: true
-    types:
-    - markdown
-  - additional_dependencies:
-    - vale==3.26.0.1
-    entry: vale
-    id: vale-commit-msg
-    language: python
-    name: vale (commit message)
-    stages:
-    - commit-msg
-  repo: local

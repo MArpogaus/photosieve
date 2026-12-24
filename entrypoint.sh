@@ -1,14 +1,4 @@
 #!/bin/sh
 set -eu
-src=${PHOTOBOOK_SRC:-/opt/photobook}
-state=${PHOTOBOOK_STATE:-/state}
-cd "$state"
-if [ ! -f params.yaml ]; then
-	echo "photobook: $state/params.yaml is missing; template: $src/params.yaml" >&2
-	exit 2
-fi
-if [ ! -s export/manifest.tsv ]; then
-	echo "photobook: $state/export/manifest.tsv is missing or empty" >&2
-	exit 2
-fi
-exec python -P -m photobook.run "$@"
+[ "${1:-}" = contract ] || cd "${PHOTOSIEVE_STATE:-/state}"
+exec python -P -m photosieve.run "$@"

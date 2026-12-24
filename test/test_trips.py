@@ -1,41 +1,75 @@
-"""Tests of photobook.trips and the event selection."""
+"""Tests of photosieve.trips."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from photobook import data, simulations, trips
-from photobook.models import Ranker, choose, select, select_events, trip_summary
+from photosieve import data, trips
 
 HOME = (50.0, 10.0)
-AWAY = (41.15, -8.6)
+KM = 1 / 111.195
+NAMES = {}
 
 
-def _meta(days: list[tuple[str, tuple[float, float] | None, int]]) -> pd.DataFrame:
-    rows = []
-    for date, pos, n in days:
-        for i in range(n):
-            lat, lon = pos if pos is not None else (np.nan, np.nan)
-            rows.append(
-                {
-                    "fileid": len(rows) + 1,
-                    "datetaken": pd.Timestamp(date) + pd.Timedelta(hours=10, minutes=i),
-                    "lat": lat,
-                    "lon": lon,
-                    "place": "Porto" if pos == AWAY else "",
-                }
-            )
-    return pd.DataFrame(rows)
+def _town(name, km, country="Homeland"):
+    """Return a position ``km`` north of the home and remember its name."""
+    pos = (HOME[0] + km * KM, HOME[1])
+    NAMES[pos] = (name, country)
+    return pos
 
 
-@pytest.fixture(scope="module")
-def planted(tmp_path_factory):
-    """Generate a year with 5 planted trips; 10 % of home photos lack GPS."""
-    path = tmp_path_factory.mktemp("trips")
-    truth = simulations.warm_taste(
-        path, seed=5, years=(2023,), moments_per_year=80, trips_per_year=5
-    )
-    return data.read_manifest(path / "manifest.tsv"), truth
+HOMETOWN = _town("Hometown", 0)
+WORK = _town("Work", 25)
+ZOO = _town("Zoo", 100)
+NEAR_A, NEAR_B = _town("Hill", 30), _town("Lake", -30)
+SUBURB, OUTSKIRTS = _town("Suburb", 8), _town("Outskirts", -13)
+PARTNER = _town("Partner", 200)
+CITY = _town("City", 1500, "Farland")
+ROUTE = [_town(f"Stop {i}", 1000 + 40 * i, "Farland") for i in range(80)]
+
+
+def _span(first, days, pos, *, n=5, step=1, hour=10, own=True):
+    """Take n photos on every step-th day, 5 minutes apart."""
+    start = pd.Timestamp(first) + pd.Timedelta(hours=hour)
+    place, country = NAMES.get(pos, ("", ""))
+    lat, lon = pos or (np.nan, np.nan)
+    return [
+        {
+            "datetaken": start + pd.Timedelta(days=d, minutes=5 * i),
+            "lat": lat,
+            "lon": lon,
+            "place": place,
+            "country": country,
+            "own": own,
+            "preview": "p",
+        }
+        for d in range(0, days, step)
+        for i in range(n)
+    ]
+
+
+def _manifest(*spans):
+    df = pd.DataFrame([row for span in spans for row in span])
+    return df.assign(fileid=np.arange(1, len(df) + 1))
+
+
+def _daily(first="2023-01-01", months=24):
+    """Take photos at home on 2 days of each month."""
+    starts = pd.date_range(first, periods=months, freq="MS")
+    return [row for s in starts for row in _span(s, 2, HOMETOWN)]
+
+
+def _found(*spans, min_photos=1):
+    """Return the first day, last day and name of each trip, and its rows."""
+    df = _manifest(*spans)
+    out = df.join(trips.locate(df, min_photos), on="fileid")
+    inside = out[out["trip"] != ""]
+    day = inside["datetaken"].dt.strftime("%Y-%m-%d")
+    found = [
+        (key, day[rows.index].max(), rows["name"].iloc[0])
+        for key, rows in inside.groupby("trip")
+    ]
+    return found, out
 
 
 class TestDistance:
@@ -45,296 +79,230 @@ class TestDistance:
         """One degree of latitude is about 111.2 km."""
         assert trips.distance_km(0, 0, 1, 0) == pytest.approx(111.19, abs=0.01)
 
-    def test_same_point(self):
-        """A point is 0 km from itself."""
-        assert trips.distance_km(*HOME, *HOME) == 0
+    def test_the_180th_meridian_is_no_gap(self):
+        """Two positions on both sides of the meridian are close."""
+        assert trips.distance_km(-16.0, 179.95, -16.0, -179.95) < 11
 
 
-class TestConfig:
-    """The trip rule from a variant config and params.yaml."""
-
-    def test_params_override_the_variant(self):
-        """Keys of params.yaml win; the others keep the variant's values."""
-        config = {"select": {}, "trips": {"away_km": 50, "min_days": 2}}
-        merged = trips.with_overrides(config, {"trips": {"home": [47.1, 8.2]}})
-        rule = trips.TripRule.from_config(merged)
-        assert rule == trips.TripRule(away_km=50, min_days=2, home=(47.1, 8.2))
-        assert config["trips"] == {"away_km": 50, "min_days": 2}
-
-    def test_no_block_keeps_the_defaults(self):
-        """Without trips blocks the rule has its defaults."""
-        merged = trips.with_overrides({"select": {}}, {"years": [2024]})
-        assert trips.TripRule.from_config(merged) == trips.TripRule()
+def _road(first, days, stop=0):
+    """Change the town each 2 days, from one stop of the route on."""
+    starts = pd.date_range(first, periods=days // 2, freq="2D")
+    return [r for i, s in enumerate(starts) for r in _span(s, 2, ROUTE[stop + i])]
 
 
-class TestHome:
-    """The home estimate."""
+WEEKENDS = pd.date_range("2023-02-04", periods=39, freq="7D")
+SCENARIOS = {
+    "commuter": ([_span("2023-01-05", 700, WORK, step=7)], []),
+    "a day at the zoo": ([_span("2023-05-10", 1, ZOO)], []),
+    "an outing from 4 to 16 o'clock": (
+        [_span("2023-05-10", 1, ZOO, hour=4), _span("2023-05-10", 1, ZOO, hour=16)],
+        [],
+    ),
+    "a party past midnight": ([_span("2023-05-10", 1, WORK, n=50, hour=21)], []),
+    "two outings of one weekend": (
+        [_span("2023-05-13", 1, NEAR_A), _span("2023-05-14", 1, NEAR_B)],
+        [],
+    ),
+    "a night at home between two outings": (
+        [
+            _span("2023-05-13", 1, ZOO, hour=18),
+            _span("2023-05-13", 1, HOMETOWN, n=1, hour=22),
+            _span("2023-05-14", 1, ZOO, hour=9),
+        ],
+        [],
+    ),
+    "an outing the day before a far trip": (
+        [_span("2023-05-09", 1, NEAR_A, hour=12), _span("2023-05-10", 7, CITY)],
+        [("2023-05-10", "2023-05-16", "City")],
+    ),
+    "a week in one city": (
+        [_span("2023-05-10", 7, CITY)],
+        [("2023-05-10", "2023-05-16", "City")],
+    ),
+    "a weekend away": (
+        [_span("2023-05-13", 2, ZOO)],
+        [("2023-05-13", "2023-05-14", "Zoo")],
+    ),
+    "two stops on one day": (
+        [_span("2023-05-10", 1, ZOO, n=9), _span("2023-05-10", 1, WORK, hour=15)],
+        [("2023-05-10", "2023-05-10", "Zoo")],
+    ),
+    "a road trip over New Year with gaps": (
+        [
+            _road("2023-10-31", 40),
+            _road("2023-12-13", 60, 20),
+            _road("2024-02-14", 60, 50),
+        ],
+        [("2023-10-31", "2024-04-13", "Farland")],
+    ),
+    "two trips with a week at home in between": (
+        [_road("2023-05-10", 10), _road("2023-05-27", 10)],
+        [
+            ("2023-05-10", "2023-05-19", "Farland"),
+            ("2023-05-27", "2023-06-05", "Farland"),
+        ],
+    ),
+    "each weekend with a partner for 3 months": (
+        [_span(d, 2, PARTNER) for d in WEEKENDS[9:21]],
+        [
+            (str(d.date()), str(d.date() + pd.Timedelta(days=1)), "Partner")
+            for d in WEEKENDS[9:21]
+        ],
+    ),
+    "each weekend with a partner for 9 months": (
+        [_span(d, 2, PARTNER) for d in WEEKENDS],
+        [],
+    ),
+    "8 months in a city abroad": ([_span("2023-03-01", 240, CITY, step=3)], []),
+}  # fmt: skip
 
-    def test_most_days_wins_over_most_photos(self):
-        """A cell on 3 days beats a cell with more photos on 2 days."""
-        meta = _meta(
-            [
-                ("2024-01-01", HOME, 1),
-                ("2024-01-05", HOME, 1),
-                ("2024-01-09", HOME, 1),
-                ("2024-06-01", AWAY, 20),
-                ("2024-06-02", AWAY, 20),
-            ]
-        )
-        lat, lon = trips.home(meta, 0.1)
-        assert trips.distance_km(lat, lon, *HOME) < 1
 
-    def test_months_beat_a_long_holiday(self):
-        """Home photos in 3 months beat 14 holiday days in one month."""
-        home_days = [(f"2024-{m:02d}-0{d}", HOME, 1) for m in (1, 5, 9) for d in (1, 2)]
-        holiday = [(f"2024-07-{d:02d}", AWAY, 3) for d in range(1, 15)]
-        lat, lon = trips.home(_meta(home_days + holiday), 0.1)
-        assert trips.distance_km(lat, lon, *HOME) < 1
+class TestLocate:
+    """Places and trips of planted lives with a home in each month."""
 
-    def test_tie_goes_to_more_photos(self):
-        """Same months and days: the cell with more photos is home."""
-        meta = _meta([("2024-01-01", HOME, 2), ("2024-01-02", AWAY, 3)])
-        lat, lon = trips.home(meta, 0.1)
-        assert trips.distance_km(lat, lon, *AWAY) < 1
+    @pytest.mark.parametrize("case", SCENARIOS)
+    def test_scenario(self, case):
+        """Each planted life gives its trips, and its other photos a town."""
+        spans, truth = SCENARIOS[case]
+        found, out = _found(_daily(), *spans)
+        assert found == truth
+        assert ((out["trip"] == "") == (out["town"] != "")).all()
 
-    def test_no_gps(self):
-        """Without positions there is no home."""
-        assert trips.home(_meta([("2024-01-01", None, 3)]), 0.1) is None
+    def test_photos_without_a_position_join_a_trip_by_time(self):
+        """Without a trip at that time they have no place."""
+        pathless = [_span("2023-05-12", 1, None), _span("2023-08-01", 1, None)]
+        _, out = _found(_daily(), _span("2023-05-10", 7, CITY), *pathless)
+        bare = out[out["lat"].isna()]
+        assert bare["trip"].tolist() == ["2023-05-10"] * 5 + [""] * 5
+        assert (bare["town"] == "").all()
 
-    def test_planted_home(self, planted):
-        """The generator's home is found within a few km."""
-        meta, truth = planted
-        lat, lon = trips.home(meta, 0.1)
-        assert trips.distance_km(lat, lon, *truth["home"]) < 3
+    @pytest.mark.parametrize("own", [True, False])
+    def test_a_photo_at_home_during_a_trip_stays_there(self, own):
+        """A photo at home neither splits a far trip nor joins it."""
+        guest = _span("2023-05-13", 1, HOMETOWN, n=1, own=own)
+        found, out = _found(_daily(), _span("2023-05-10", 7, CITY), guest)
+        assert found == [("2023-05-10", "2023-05-16", "City")]
+        assert out.iloc[-1][["trip", "town"]].tolist() == ["", "Hometown"]
 
-
-class TestDetect:
-    """Trip detection."""
-
-    def test_recovers_planted_trips(self, planted):
-        """Start, days and place of every planted trip, nothing else."""
-        meta, truth = planted
-        found = trips.detect(meta, trips.TripRule())
-        got = list(zip(found["start"], found["days"], found["place"], strict=True))
-        want = [(t["start"], t["days"], t["place"]) for t in truth["trips"]]
-        assert got == want
-        assert (found["km"] >= 190).all()
-
-    def test_gap_without_gps_joins(self):
-        """A day without GPS photos between away days stays in the trip."""
-        meta = _meta(
-            [
-                ("2024-01-01", HOME, 5),
-                ("2024-03-01", AWAY, 4),
-                ("2024-03-02", None, 3),
-                ("2024-03-03", AWAY, 4),
-                ("2024-03-10", HOME, 5),
-            ]
-        )
-        found = trips.detect(meta, trips.TripRule(home=HOME))
-        assert found[["start", "end", "days", "photos"]].values.tolist() == [
-            ["2024-03-01", "2024-03-03", 3, 11]
+    def test_shared_photos_make_no_trip_and_no_place(self):
+        """A shared photo joins a trip at its places and else a known place."""
+        spans = [
+            _span("2023-05-10", 7, CITY),
+            _span("2023-05-12", 1, CITY, n=1, own=False),
+            _span("2023-05-12", 1, PARTNER, n=1, own=False),
+            _span("2023-08-10", 7, ZOO, own=False),
+            _span("2023-08-10", 1, HOMETOWN, n=1, own=False),
         ]
-        assert found.loc[0, "place"] == "Porto"
+        found, out = _found(_daily(), *spans)
+        assert found == [("2023-05-10", "2023-05-16", "City")]
+        shared = out[~out["own"]]
+        assert shared["trip"].tolist() == ["2023-05-10"] + [""] * 37
+        assert shared["town"].tolist() == [""] * 37 + ["Hometown"]
 
-    def test_long_gap_splits(self):
-        """More than max_gap_days without photos ends the trip."""
-        meta = _meta(
-            [
-                ("2024-03-01", AWAY, 2),
-                ("2024-03-02", AWAY, 2),
-                ("2024-03-05", AWAY, 2),
-                ("2024-03-06", AWAY, 2),
-            ]
+    def test_a_small_trip_goes_to_its_places(self):
+        """Only the photos with a preview count for min_photos."""
+        spans = _daily(), _span("2023-05-10", 2, CITY)
+        assert len(_found(*spans, min_photos=10)[0]) == 1
+        assert _found(*spans, min_photos=None)[0] == []
+        found, out = _found(*spans, min_photos=11)
+        assert found == []
+        assert (out.loc[out["place"] == "City", "town"] == "City").all()
+        spans[1][0]["preview"] = ""
+        assert _found(*spans, min_photos=10)[0] == []
+
+    def test_a_place_reaches_10_km(self):
+        """An own photo farther away makes a place, a shared one does not."""
+        near = _span("2023-05-10", 1, SUBURB)
+        shared = _span("2023-05-10", 1, OUTSKIRTS, own=False)
+        _, out = _found(_daily(), near, shared)
+        assert out["town"].tolist()[-10:] == ["Hometown"] * 5 + [""] * 5
+        _, out = _found(_daily(), _span("2023-05-10", 1, OUTSKIRTS))
+        assert out["town"].iloc[-1] == "Outskirts"
+
+    def test_trips_of_one_date_have_their_own_keys(self):
+        """The second trip of a date gets the suffix -2."""
+        spans = [
+            _span("2023-05-10", 1, pos, hour=hour)
+            for hour, pos in {
+                0: NEAR_B, 2: NEAR_A, 5: HOMETOWN, 9: NEAR_B, 11: NEAR_A,
+                14: HOMETOWN, 18: NEAR_B, 20: NEAR_A,
+            }.items()
+        ]  # fmt: skip
+        found, _ = _found(_daily(), *spans)
+        assert [key for key, _, _ in found] == [
+            "2023-05-10",
+            "2023-05-10-2",
+            "2023-05-10-3",
+        ]
+
+    def test_later_photos_keep_the_keys(self):
+        """A trip keeps its key while the library grows."""
+        spans = [_road("2023-05-10", 10), _road("2023-09-01", 10)]
+        rows = [*_daily(), *spans[0], *spans[1]]
+        early = [r for r in rows if r["datetaken"] < pd.Timestamp("2023-09-20")]
+        assert _found(early)[0] == _found(rows)[0]
+
+    def test_a_sparse_library_has_one_regular_place(self):
+        """Without a place of 6 months, the one with the most months is regular."""
+        spans = [_daily(months=3), _span("2023-02-10", 14, CITY)]
+        assert _found(*spans)[0] == [("2023-02-10", "2023-02-23", "City")]
+
+    def test_a_trip_in_the_home_country_has_its_main_town(self):
+        """The country names a trip only when no regular place lies there."""
+        stops = [_span("2023-05-10", 2, ZOO), _span("2023-05-12", 3, PARTNER)]
+        assert _found(_daily(), *stops)[0][0][2] == "Partner"
+
+    def test_a_trip_without_a_town_has_its_country(self):
+        """Memories knows no town for a remote position."""
+        rows = _span("2023-05-10", 5, CITY)
+        found, _ = _found(_daily(), [{**r, "place": ""} for r in rows])
+        assert found[0][2] == "Farland"
+
+    def test_a_place_keeps_its_name_in_a_closed_year(self):
+        """The photos of a later year name the place of that year only."""
+        rows = _daily(months=24)
+        for row in rows[-70:]:
+            row["place"] = "Suburb"
+        _, out = _found(rows)
+        assert out.groupby(out["datetaken"].dt.year)["town"].unique().map(
+            list
+        ).tolist() == [
+            ["Hometown"],
+            ["Suburb"],
+        ]
+
+    @pytest.mark.filterwarnings("error")
+    def test_photos_without_any_name(self):
+        """Without the places of Memories there is no town."""
+        rows = [{**r, "place": "", "country": ""} for r in _daily()]
+        _, out = _found(rows)
+        assert (out["town"] == "").all()
+
+    def test_without_own_positions_there_is_no_place(self):
+        """No own photo has a position: nothing is found."""
+        found, out = _found(
+            _span("2023-05-10", 3, None), _span("2023-05-10", 3, CITY, own=False)
         )
-        found = trips.detect(meta, trips.TripRule(home=HOME))
-        assert found["start"].tolist() == ["2024-03-01", "2024-03-05"]
+        assert found == []
+        assert (out["town"] == "").all()
 
-    def test_home_day_splits(self):
-        """A home day between away days ends the trip."""
-        meta = _meta(
-            [
-                ("2024-03-01", AWAY, 2),
-                ("2024-03-02", AWAY, 2),
-                ("2024-03-03", HOME, 2),
-                ("2024-03-04", AWAY, 2),
-                ("2024-03-05", AWAY, 2),
-            ]
-        )
-        found = trips.detect(meta, trips.TripRule(home=HOME))
-        assert found["end"].tolist() == ["2024-03-02", "2024-03-05"]
+    def test_an_empty_manifest(self):
+        """A user without photos gets an empty table."""
+        empty = _manifest(_span("2023-05-10", 1, HOMETOWN)).iloc[:0]
+        assert trips.locate(empty, 1).empty
 
-    def test_day_uses_the_median_distance(self):
-        """One far photo on a home day does not make the day away."""
-        meta = _meta(
-            [
-                ("2024-03-01", AWAY, 2),
-                ("2024-03-02", HOME, 3),
-                ("2024-03-02", AWAY, 1),
-                ("2024-03-03", AWAY, 2),
-            ]
-        )
-        assert trips.detect(meta, trips.TripRule(home=HOME)).empty
-
-    def test_km_is_the_median_distance(self):
-        """The trip distance ignores one far photo and the 180th meridian."""
-        east, west = (-16.0, 179.95), (-16.0, -179.95)
-        meta = _meta([("2024-03-01", east, 2), ("2024-03-02", west, 2)])
-        found = trips.detect(meta, trips.TripRule(home=(-17.7, 178.0), away_km=10))
-        assert 180 < found.loc[0, "km"] < 300
-
-    def test_place_tie_goes_to_the_first_name(self):
-        """Two places with the same count: the first in sort order wins."""
-        meta = _meta([("2024-03-01", AWAY, 2), ("2024-03-02", AWAY, 2)])
-        meta.loc[2:, "place"] = "Braga"
-        assert trips.detect(meta, trips.TripRule(home=HOME)).loc[0, "place"] == "Braga"
-
-    def test_single_day_is_no_trip(self):
-        """An outing of one day is shorter than min_days."""
-        meta = _meta([("2024-01-01", HOME, 3), ("2024-03-01", AWAY, 9)])
-        assert trips.detect(meta, trips.TripRule(home=HOME)).empty
-
-    def test_no_gps_no_trips(self):
-        """Without positions there are no trips."""
-        assert trips.detect(_meta([("2024-03-01", None, 4)]), trips.TripRule()).empty
+    def test_recovers_planted_trips(self, trip_library):
+        """The synthetic library gives its planted trips."""
+        lib, truth = trip_library
+        where = trips.locate(data.read_manifest(lib / "manifest.tsv"), 1)
+        assert set(where["trip"]) - {""} == {t["start"] for t in truth["trips"]}
 
 
 class TestEvents:
-    """Event labels."""
+    """The events of the motives."""
 
-    def test_trips_first_then_days(self):
-        """Trip rows share a label; days outside trips get one label each."""
-        meta = _meta(
-            [
-                ("2024-01-01", HOME, 2),
-                ("2024-03-01", AWAY, 2),
-                ("2024-03-02", AWAY, 2),
-                ("2024-05-01", None, 1),
-            ]
-        )
-        found = trips.detect(meta, trips.TripRule(home=HOME))
-        np.testing.assert_array_equal(trips.events(meta, found), [1, 1, 0, 0, 0, 0, 2])
-
-
-class TestQuotas:
-    """Exponent fit and quotas."""
-
-    @pytest.mark.parametrize("b", [0.3, 0.7, 1.0])
-    def test_fit_recovers_planted_exponent(self, b):
-        """Favorites drawn with share n^b give back b within one step."""
-        rng = np.random.default_rng(0)
-        sizes, favorites = [], []
-        for _ in range(4):
-            n = rng.integers(1, 400, size=150)
-            p = n**b / (n**b).sum()
-            sizes.append(n)
-            favorites.append(rng.multinomial(400, p))
-        assert trips.fit_exponent(sizes, favorites) == pytest.approx(b, abs=0.051)
-
-    def test_flat_likelihood_gives_the_smallest_exponent(self):
-        """Without favorites every exponent fits alike; the smallest wins."""
-        assert trips.fit_exponent([np.array([1, 5, 20])], [np.zeros(3)]) == 0.0
-
-    def test_quotas_round_the_share_up(self):
-        """Uncapped quotas are the shares rounded up; they cover every slot."""
-        sizes = np.array([1, 3, 10, 50, 200])
-        got = trips.quotas(sizes, 37, 0.6, np.full(5, 100))
-        share = 37 * sizes**0.6 / (sizes**0.6).sum()
-        np.testing.assert_array_equal(got, np.ceil(share))
-        assert got.sum() >= 37
-
-    def test_exponent_zero_is_uniform(self):
-        """With b = 0 every event gets the same share."""
-        got = trips.quotas(np.array([1, 10, 100, 1000]), 8, 0.0, np.full(4, 9))
-        np.testing.assert_array_equal(got, [2, 2, 2, 2])
-
-    def test_cap(self):
-        """No event gets more than its cap."""
-        got = trips.quotas(np.array([1000, 1]), 10, 1.0, np.array([3, 5]))
-        np.testing.assert_array_equal(got, [3, 1])
-
-
-class TestSelectEvents:
-    """Selection with per-event quotas."""
-
-    def test_quota_spreads_picks(self):
-        """A big event with high scores does not take every slot."""
-        fileid = np.arange(10)
-        score = np.array([9, 8, 7, 6, 5, 4, 3, 2, 1, 0], dtype=float)
-        moment = np.arange(10)
-        event = np.array([0, 0, 0, 0, 0, 0, 1, 1, 2, 2])
-        got = select_events(fileid, score, moment, event, 4, 0.0)
-        np.testing.assert_array_equal(got, [0, 1, 6, 7])
-
-    def test_fills_slots_left_by_caps(self):
-        """Slots an event cannot use go to the best other moments."""
-        fileid = np.arange(6)
-        score = np.array([6, 5, 4, 3, 2, 1], dtype=float)
-        moment = np.array([0, 1, 2, 3, 4, 4])
-        event = np.array([0, 0, 0, 0, 1, 1])
-        got = select_events(fileid, score, moment, event, 4, 0.0)
-        np.testing.assert_array_equal(got, [0, 1, 2, 4])
-
-    def test_kept_use_their_quota_and_moment(self):
-        """A kept favorite fills its event's quota and blocks its moment."""
-        fileid = np.arange(6)
-        score = np.array([6, 5, 4, 3, 2, 1], dtype=float)
-        moment = np.array([0, 1, 2, 3, 3, 4])
-        event = np.array([0, 0, 0, 1, 1, 1])
-        got = select_events(fileid, score, moment, event, 4, 0.0, keep=[4])
-        np.testing.assert_array_equal(got, [4, 0, 1, 5])
-        assert len(set(moment[got])) == len(got)
-
-    def test_kept_shrink_the_room_of_their_event(self):
-        """A kept photo of a big-score event leaves that event less room."""
-        fileid = np.arange(8)
-        score = np.array([8, 7, 6, 5, 4, 3, 2, 1], dtype=float)
-        moment = np.arange(8)
-        event = np.array([0, 0, 0, 0, 1, 1, 1, 1])
-        got = select_events(fileid, score, moment, event, 4, 0.0, keep=[0])
-        np.testing.assert_array_equal(got, [0, 1, 4, 5])
-
-
-class TestWiring:
-    """The variant switch and the trip summary."""
-
-    def _year(self):
-        days = [("2024-01-01", HOME, 3), ("2024-01-02", HOME, 3)]
-        days += [(f"2024-06-{d:02d}", AWAY, 4) for d in range(1, 6)]
-        meta = _meta(days)
-        score = np.where(meta["lat"] == AWAY[0], 10.0, 1.0) + meta["fileid"] / 1000
-        moment = np.arange(len(meta))
-        return meta, score.to_numpy(), moment
-
-    def test_exponent_switches_to_event_limits(self):
-        """With b = 0 each of 3 events may take 2 of 6; without b the trip takes 6."""
-        meta, score, moment = self._year()
-        config = {"select": {"per_moment": True}, "trips": {"home": list(HOME)}}
-        plain = Ranker(rule=None, pipeline=None, years=[])
-        limited = Ranker(rule=None, pipeline=None, years=[], exponent=0.0)
-        ids = meta["fileid"].to_numpy()
-        on_trip = set(ids[meta["lat"] == AWAY[0]])
-        event = trips.events(
-            meta, trips.detect(meta, trips.TripRule.from_config(config))
-        )
-        got_plain = choose(plain, meta, score, moment, event, 6, config)
-        got_limited = choose(limited, meta, score, moment, event, 6, config)
-        np.testing.assert_array_equal(got_plain, select(ids, score, moment, 6, True))
-        assert set(got_plain) <= on_trip
-        assert len(set(got_limited) & on_trip) == 2
-        assert len(got_limited) == 6
-
-    def test_summary_counts_the_suggestions(self):
-        """Suggestions per trip and outside add up; the rule is reported."""
-        meta, _score, _moment = self._year()
-        config = {"trips": {"home": list(HOME)}}
-        ids = meta["fileid"].to_numpy()[[0, 1, 6, 7, 8]]
-        got = trip_summary(meta, ids, config)
-        assert [t["suggested"] for t in got["trips"]] == [3]
-        assert got["outside_trips"] == {"photos": 6, "suggested": 2}
-        assert got["trip_rule"]["home"] == HOME
-        text = trips.table(2024, got["trips"], got["outside_trips"])
-        assert text.splitlines()[2].split()[:5] == [
-            "2024-06-01", "2024-06-05", "5", "20", "3"
-        ]  # fmt: skip
-        assert text.endswith("Outside trips: 6 photos, 2 suggested.")
+    def test_a_trip_month_or_a_day(self):
+        """A trip gives one event per month, other photos one per day."""
+        trip = np.array(["a", "a", "a", "", "", "b"])
+        day = np.array(["2024-01-30", "2024-01-31", "2024-02-01"] * 2)
+        assert trips.events(trip, day).tolist() == [0, 0, 1, 2, 3, 4]

@@ -2,5 +2,5 @@ features:
   embedder: siglip2-b16
   features_version: 1
   model_sha256: 9106b0d8d9d02ea90fc3571fffd1557cf444736f695ee40b1e57c856bc3d9494
-  weights: /opt/photobook/models/siglip2-b16-v2-webli.safetensors
+  weights: /opt/photosieve/models/siglip2-b16-v2-webli.safetensors
   previews: /previews

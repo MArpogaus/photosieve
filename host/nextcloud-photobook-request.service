@@ -1,7 +1,0 @@
-[Unit]
-Description=Photobook run requested in Nextcloud
-
-[Service]
-Type=oneshot
-EnvironmentFile=/etc/nextcloud-photobook.env
-ExecStart=/usr/bin/bash -c 'if systemctl list-units --plain --no-legend --state=active,activating,deactivating "nextcloud-photobook@*.service" | grep -q . || systemctl --machine=${PHOTOBOOK_SERVICE_USER}@ --user list-units --plain --no-legend --state=active,activating,deactivating "photobook-*" | grep -q .; then sleep 30; exit 0; fi; target=$$(systemd-run --machine=${PHOTOBOOK_SERVICE_USER}@ --user --wait --pipe --collect --quiet ${PHOTOBOOK_SERVICE_HOME}/bin/photobook-bridge.sh request </dev/null) || { sleep 30; exit 0; }; [[ $$target =~ ^([0-9]{4}|evaluate)$$ ]] || exit 2; systemctl start --no-block "nextcloud-photobook@$$target.service"'

@@ -1,9 +1,0 @@
-[Unit]
-Description=Photobook run requests from Nextcloud
-
-[Path]
-PathExists=/var/services/nextcloud/data/data/appdata_INSTANCEID/photobook/request
-Unit=nextcloud-photobook-request.service
-
-[Install]
-WantedBy=paths.target

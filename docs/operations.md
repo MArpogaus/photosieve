@@ -121,11 +121,12 @@ with one entry per result:
 | `place` | Place name, for trips and homes only. For a trip to a country without a home, it is the name of the country. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
-`rank`, `fileid`, `score`, `keeper`, `etag` and `keeper_etag`. In a row
+`rank`, `fileid`, `score`, `keeper`, `etag`, `keeper_etag` and `taken`. In a row
 of `delete`, `keeper` is the top own photo of the burst or the larger
 copy; else it is 0. The two
 etags are those of the photo and of its keeper in the manifest. They are
-empty in the rows of the other views. The file has the header also
+empty in the rows of the other views. `taken` is the local time of the
+photo, `YYYY-MM-DD HH:MM:SS`. The file has the header also
 without a row.
 `test/golden/feed_columns.txt` and `test/golden/feed_keys.txt` hold the
 columns and the keys. `params/feed.yaml` of the image sets the burst

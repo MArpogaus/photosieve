@@ -112,7 +112,8 @@ checks its settings form against the same cases. A change of a rule
 changes the cases in the same commit.
 
 `test/golden/feed_columns.txt` names the columns of `feed/photos.tsv`
-in order. The last two are `etag` and `keeper_etag`. For a row of the
+in order. `taken` is the local time of the photo, and the adapter sorts and
+groups by it. The two before it are `etag` and `keeper_etag`. For a row of the
 view `delete` they hold the etags of the photo and of its keeper, as in
 the manifest. Other rows hold empty text there. The adapter compares
 them with the files at the click, so it sees each change since the

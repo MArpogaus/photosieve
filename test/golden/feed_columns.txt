@@ -6,3 +6,4 @@ score
 keeper
 etag
 keeper_etag
+taken

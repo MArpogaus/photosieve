@@ -84,8 +84,19 @@ PHOTO_COLUMNS = (
     "keeper",
     "etag",
     "keeper_etag",
+    "taken",
 )
-PHOTO_TYPES = ("str", "str", "int64", "int64", "float64", "int64", "str", "str")
+PHOTO_TYPES = (
+    "str",
+    "str",
+    "int64",
+    "int64",
+    "float64",
+    "int64",
+    "str",
+    "str",
+    "str",
+)
 
 
 # %% Classes
@@ -614,10 +625,13 @@ def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
     tuple[list[dict], pd.DataFrame]
         One entry per result, and one row per photo of a view with the
         columns ``PHOTO_COLUMNS``. A row of ``delete`` holds the etags of the
-        photo and of its keeper; the other rows hold empty text there.
+        photo and of its keeper; the other rows hold empty text there. Each
+        row holds the local time of its photo in ``taken``.
     """
     score_of = pd.Series(s.score, index=s.target.fileid)
-    etag_of = s.target.meta.set_index("fileid")["etag"]
+    meta = s.target.meta.set_index("fileid")
+    etag_of = meta["etag"]
+    taken_of = meta["datetaken"].dt.strftime("%Y-%m-%d %H:%M:%S")
     favorite = s.target.favorite
     results, tables = [], []
     for scope in scopes:
@@ -653,6 +667,7 @@ def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
                         "keeper": 0,
                         "etag": "",
                         "keeper_etag": "",
+                        "taken": taken_of.loc[ids].to_numpy(),
                     }
                 )
                 if name == "delete":

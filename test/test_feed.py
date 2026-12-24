@@ -1289,6 +1289,8 @@ class TestMakeFeed:
         assert delete["keeper_etag"].tolist() == etag.loc[delete["keeper"]].tolist()
         rest = photos.loc[photos["view"] != "delete", ["etag", "keeper_etag"]]
         assert (rest == "").all(axis=None)
+        when = manifest.set_index("fileid")["datetaken"].loc[photos["fileid"]]
+        assert photos["taken"].tolist() == [str(value)[:19] for value in when]
 
     def test_no_result_writes_the_header(self, home):
         """A feed without results still has the columns of photos.tsv."""

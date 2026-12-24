@@ -46,7 +46,7 @@ from photosieve.models import Ranker, fit
 from photosieve.trips import TripRule, with_overrides, year_rule
 
 # %% Globals
-CONTRACT = 8
+CONTRACT = 9
 MAX_MISSING = 0.05
 
 

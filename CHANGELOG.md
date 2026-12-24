@@ -1,3 +1,9 @@
+## v0.5.1 (2026-12-24)
+
+### Fix
+
+- **ci**: name the image of a release after its tag
+
 ## v0.5.0 (2026-12-24)
 
 ### BREAKING CHANGE

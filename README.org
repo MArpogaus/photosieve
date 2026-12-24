@@ -11,7 +11,7 @@
 ** About The Project
 
 Each night the engine makes the feed of each user. The feed suggests
-photos for each year, trip and home of the library. The
+photos for each year, trip and place of the library. The
 suggestions learn from the favorites, the photos that the user likes.
 The engine never changes a favorite.
 
@@ -19,9 +19,9 @@ The engine never changes a favorite.
   container without network or capabilities. It embeds the 1024 previews
   with the SigLIP 2 vision tower and groups bursts into moments. After a
   passed taste check, it trains a logistic regression on earlier favorites.
-  It also finds the trips of each year from the GPS positions.
+  It also finds the trips and places from the GPS positions.
 - The target =feed= makes the results of the scopes of one user, each
-  night: one result per year, trip and home. Each result has 3
+  night: one result per year, trip and place. Each result has 3
   views: the picks, the best photo of each motive and the delete
   candidates. Each user sets the scopes in =scopes.yaml=.
 

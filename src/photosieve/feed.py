@@ -7,9 +7,9 @@ image.
 
 A scope is one entry of ``scopes``: a name, a grouping ``by``, a minimum of
 photos ``min_photos`` and the ``share`` of its picks. The grouping ``year``
-makes one result per year, ``trip`` one per trip and ``home`` one per home
-of each year (see :mod:`photosieve.trips`). The trips and the homes split
-the year. A part with fewer photos than ``min_photos`` makes no result.
+makes one result per year, ``trip`` one per trip and ``place`` one per place
+and year for the photos outside trips (see :mod:`photosieve.trips`). A trip
+can span years. A part with fewer photos than ``min_photos`` makes no result.
 
 Each result has three views of the same scores. ``delete`` holds the own
 photos of each burst except its top own photo, worst first, without
@@ -44,7 +44,7 @@ driver has a model, else the quality score.
 # %% Imports
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 import numpy as np
@@ -54,20 +54,12 @@ from photosieve.copies import copies
 from photosieve.data import YearData
 from photosieve.models import MomentRule, moments
 from photosieve.motives import motives
-from photosieve.trips import (
-    TripRule,
-    cell_of,
-    day_of,
-    detect,
-    events,
-    home_of,
-    trip_of,
-)
+from photosieve.trips import events
 
 # %% Globals
 FIELDS = ("name", "by", "min_photos", "share")
 MAX_YEARS = 100
-BYS = ("year", "trip", "home")
+BYS = ("year", "trip", "place")
 VIEWS = ("picks", "best", "delete")
 MAX_SCOPES = 50
 MAX_NAME = 32
@@ -75,6 +67,7 @@ NAME = re.compile(r"[a-z0-9_-]+")
 FACE_BONUS = 0.1
 MIN_PICKS = 10
 K_MAX = 500
+OPEN_DAYS = 3
 PHOTO_COLUMNS = (
     "result",
     "view",
@@ -109,7 +102,7 @@ class Scope:
     name : str
         Name of the scope, the first part of each result id.
     by : str
-        ``year``, ``trip`` or ``home``.
+        ``year``, ``trip`` or ``place``.
     min_photos : int
         Minimum of photos of a part that makes a result.
     share : int
@@ -124,12 +117,12 @@ class Scope:
 
 @dataclass(frozen=True)
 class Structure:
-    """The scores and the groups of one year.
+    """The scores and the groups of one year, or of all years after :func:`join`.
 
     Attributes
     ----------
     target : YearData
-        The year.
+        The photos.
     score : np.ndarray
         Score per row, higher is better.
     kind : str
@@ -143,19 +136,9 @@ class Structure:
         Motive label per row.
     burst : np.ndarray
         Burst label per row: one label per moment and motive.
-    trips : pd.DataFrame
-        The trips of the year (see :func:`photosieve.trips.detect`), found
-        from the own photos: a shared photo moves neither a home nor a trip.
-    trip : np.ndarray
-        Trip index per row, -1 outside trips. A shared photo joins the trip
-        of its date.
-    homes : tuple[tuple[float, float], ...]
-        Positions of the homes of the year.
-    home : np.ndarray
-        Home index per row, -1 in trips (see
-        :func:`photosieve.trips.home_of`).
-    cell_deg : float
-        Grid cell of the homes in degrees, for the key of a home.
+    where : pd.DataFrame
+        Trip, town and trip name per row (see
+        :func:`photosieve.trips.locate`).
     day : np.ndarray
         Local date per row, ``YYYY-MM-DD``.
     keeper : np.ndarray
@@ -170,11 +153,7 @@ class Structure:
     inner: np.ndarray
     motive: np.ndarray
     burst: np.ndarray
-    trips: pd.DataFrame
-    trip: np.ndarray
-    homes: tuple[tuple[float, float], ...]
-    home: np.ndarray
-    cell_deg: float
+    where: pd.DataFrame
     day: np.ndarray
     keeper: np.ndarray
 
@@ -187,7 +166,7 @@ def _entry(entry: object) -> Scope:
             f"name of scope {name} must have at most {MAX_NAME} characters"
         )
     if entry["by"] not in BYS:
-        raise ValueError(f"by of scope {name} must be year, trip or home")
+        raise ValueError(f"by of scope {name} must be year, trip or place")
     minimum = entry["min_photos"]
     if type(minimum) is not int or minimum < 1:
         raise ValueError(f"min_photos of scope {name} must be 1 or more")
@@ -291,35 +270,6 @@ def _picks(best: np.ndarray, s: Structure, scope: Scope) -> np.ndarray:
         first = ~pd.Series(s.day[ranked]).duplicated().to_numpy()
         ranked = ranked[np.lexsort((~first, ~s.target.favorite[ranked]))]
     return np.sort(ranked[: min(max(share, MIN_PICKS), K_MAX)])
-
-
-def _mode(values: np.ndarray) -> str:
-    named = pd.Series(values[values != ""])
-    if named.empty:
-        return ""
-    counts = named.value_counts()
-    return str(min(counts[counts == counts.max()].index))
-
-
-def _place(s: Structure, mask: np.ndarray) -> str:
-    meta = s.target.meta
-    country = meta["country"].to_numpy(str)
-    here = _mode(country[mask])
-    known = {_mode(country[s.home == i]) for i in range(len(s.homes))} - {""}
-    if here and known and here not in known:
-        return here
-    return _mode(meta["place"].to_numpy(str)[mask])
-
-
-def _home_parts(s: Structure) -> list[tuple[str, np.ndarray, dict]]:
-    masks = [s.home == i for i in range(len(s.homes))]
-    names = [_place(s, mask) for mask in masks]
-    found = []
-    for position, mask, name in zip(s.homes, masks, names, strict=True):
-        row, col = cell_of(*position, s.cell_deg)
-        key = name if name and names.count(name) == 1 else f"{row},{col}"
-        found.append((f"{s.target.year}-{_digest(key)}", mask, {"place": name}))
-    return found
 
 
 # %% Public functions
@@ -462,7 +412,7 @@ def structure(
     target: YearData,
     score: np.ndarray,
     kind: str,
-    rule: TripRule,
+    where: pd.DataFrame,
     feed: dict,
     taste_bursts: bool = False,
 ) -> Structure:
@@ -476,9 +426,8 @@ def structure(
         Score per row.
     kind : str
         ``taste`` or ``quality``.
-    rule : TripRule
-        The trip rule with the homes of the year (see
-        :func:`photosieve.trips.year_rule`).
+    where : pd.DataFrame
+        Output of :func:`photosieve.trips.locate` with each photo of the year.
     feed : dict
         Content of ``params/feed.yaml``: ``burst`` (a moment rule),
         ``motives`` (``tau`` and ``copy``) and ``copies`` (``cos``, see
@@ -490,17 +439,18 @@ def structure(
     Returns
     -------
     Structure
-        The scores, motives, bursts, trips, homes and days of the year.
+        The scores, motives, bursts, trips, places and days of the year.
     """
     meta, emb = target.meta, target.emb
     moment = moments(meta, emb, MomentRule(**feed["burst"]))
-    found = detect(meta[meta["own"].to_numpy(bool)], rule)
+    where = where.loc[target.fileid]
+    day = meta["datetaken"].dt.strftime("%Y-%m-%d").to_numpy()
     tau, copy = float(feed["motives"]["tau"]), float(feed["motives"]["copy"])
-    motive = motives(target.fileid, emb, events(meta, found), tau, copy)
+    event = events(where["trip"].to_numpy(), day)
+    motive = motives(target.fileid, emb, event, tau, copy)
     quality = quality_score(meta)
     burst = _labels(motive, moment)
     copy_of = _copy_of(target, float(feed["copies"]["cos"]))
-    trip = trip_of(meta, found)
     inner = score if taste_bursts else quality
     return Structure(
         target,
@@ -510,23 +460,64 @@ def structure(
         inner,
         motive,
         burst,
-        found,
-        trip,
-        rule.homes,
-        home_of(meta, trip, rule.homes),
-        rule.cell_deg,
-        day_of(meta),
+        where,
+        day,
         _keepers(target, burst, inner, copy_of),
     )
 
 
+def join(years: list[Structure]) -> Structure:
+    """Join the structures of some years into one.
+
+    Each photo keeps the motive, the burst and the keeper of its year.
+
+    Parameters
+    ----------
+    years : list[Structure]
+        At least one structure, all of the same ``kind``.
+
+    Returns
+    -------
+    Structure
+        The rows of all years in the order of the list. ``target.year`` is
+        the year of the first one.
+    """
+
+    def rows(values: list) -> np.ndarray:
+        return np.concatenate(values)
+
+    sizes = [len(s.score) for s in years]
+    first = np.cumsum([0, *sizes[:-1]])
+    bursts = np.cumsum([0, *(s.burst.max(initial=-1) + 1 for s in years[:-1])])
+    pairs = list(zip(years, first, bursts, strict=True))
+    targets = [s.target for s in years]
+    arrays = ("emb", "favorite", "feed_favorite", "missing", "missing_favorites")
+    target = replace(
+        targets[0],
+        meta=pd.concat([t.meta for t in targets], ignore_index=True),
+        **{name: rows([getattr(t, name) for t in targets]) for name in arrays},
+    )
+    return Structure(
+        target=target,
+        score=rows([s.score for s in years]),
+        kind=years[0].kind,
+        quality=rows([s.quality for s in years]),
+        inner=rows([s.inner for s in years]),
+        motive=rows([s.motive for s in years]),
+        burst=rows([s.burst + offset for s, _, offset in pairs]),
+        where=pd.concat([s.where for s in years]),
+        day=rows([s.day for s in years]),
+        keeper=rows([np.where(s.keeper < 0, -1, s.keeper + n) for s, n, _ in pairs]),
+    )
+
+
 def parts(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
-    """Split one year into the parts of a scope.
+    """Split the photos into the parts of a scope.
 
     Parameters
     ----------
     s : Structure
-        The year.
+        The photos of one or more years.
     scope : Scope
         The scope.
 
@@ -534,20 +525,25 @@ def parts(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
     -------
     list[tuple[str, np.ndarray, dict]]
         Per part with at least ``min_photos`` photos: its key, its row mask
-        and its extra fields (``place`` for trips and homes). The place of a
-        trip is its country when no home lies there.
+        and its extra fields (``place`` for trips and places), in the order
+        of the keys. The key of a place holds its year and a hash of its town.
     """
-    year, n = s.target.year, len(s.target.fileid)
+    year = pd.Series(s.day).str[:4]
+    trip, town, name = (s.where[c].reset_index(drop=True) for c in s.where)
     if scope.by == "year":
-        found = [(str(year), np.ones(n, dtype=bool), {})]
+        key, place = year, None
     elif scope.by == "trip":
-        found = [
-            (str(start), s.trip == i, {"place": _place(s, s.trip == i)})
-            for i, start in enumerate(s.trips["start"])
-        ]
+        key, place = trip, name
     else:
-        found = _home_parts(s)
-    return [part for part in found if int(part[1].sum()) >= scope.min_photos]
+        digest = {t: _digest(t) for t in town.unique()}
+        key, place = (year + "-" + town.map(digest)).where(town != "", ""), town
+    found = []
+    for part in sorted(set(key) - {""}):
+        mask = (key == part).to_numpy()
+        if mask.sum() >= scope.min_photos:
+            extra = {} if place is None else {"place": place[mask].iloc[0]}
+            found.append((part, mask, extra))
+    return found
 
 
 def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]:
@@ -556,7 +552,7 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     Parameters
     ----------
     s : Structure
-        The year.
+        The photos of one or more years.
     mask : np.ndarray
         Row mask of the part.
     scope : Scope
@@ -584,21 +580,18 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     }
 
 
-def is_open(result: dict, today: date, gap: int) -> bool:
+def is_open(result: dict, today: date) -> bool:
     """Tell whether a later run can still add photos to a result.
 
-    A year and a home stay open until the year ends. A trip stays open while
-    an away day can still extend it: until ``gap + 1`` days after its last day
-    (see ``max_gap_days``).
+    A year and a place stay open until the year ends. A trip stays open until
+    ``OPEN_DAYS`` days after its last day.
 
     Parameters
     ----------
     result : dict
-        A result of :func:`year_results`.
+        A result of :func:`make_results`.
     today : date
         The date of the run.
-    gap : int
-        The ``max_gap_days`` of the trip rule.
 
     Returns
     -------
@@ -606,27 +599,28 @@ def is_open(result: dict, today: date, gap: int) -> bool:
         True while the period of the result has not ended.
     """
     if result["by"] == "trip":
-        return (today - date.fromisoformat(result["end"])).days <= gap + 1
+        return (today - date.fromisoformat(result["end"])).days <= OPEN_DAYS
     return today.year <= int(result["year"])
 
 
-def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.DataFrame]:
-    """Make the results of all scopes in one year.
+def make_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.DataFrame]:
+    """Make the results of all scopes.
 
     Parameters
     ----------
     s : Structure
-        The year.
+        The photos of one or more years.
     scopes : list[Scope]
         The scopes of the user.
 
     Returns
     -------
     tuple[list[dict], pd.DataFrame]
-        One entry per result, and one row per photo of a view with the
-        columns ``PHOTO_COLUMNS``. A row of ``delete`` holds the etags of the
-        photo and of its keeper; the other rows hold empty text there. Each
-        row holds the local time of its photo in ``taken``.
+        One entry per result, whose ``year`` is the year of its last day, and
+        one row per photo of a view with the columns ``PHOTO_COLUMNS``. A row
+        of ``delete`` holds the etags of the photo and of its keeper; the
+        other rows hold empty text there. Each row holds the local time of
+        its photo in ``taken``.
     """
     score_of = pd.Series(s.score, index=s.target.fileid)
     meta = s.target.meta.set_index("fileid")
@@ -644,7 +638,7 @@ def year_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
                     "id": rid,
                     "scope": scope.name,
                     "by": scope.by,
-                    "year": s.target.year,
+                    "year": int(days.max()[:4]),
                     "key": key,
                     "start": str(days.min()),
                     "end": str(days.max()),

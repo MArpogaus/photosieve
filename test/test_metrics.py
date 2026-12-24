@@ -10,15 +10,16 @@ from conftest import REPO, variant
 
 from photosieve import feed, metrics, models
 from photosieve.data import YearData
-from photosieve.trips import TripRule
+from photosieve.trips import PLACE_COLUMNS
 
 FEED = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
 
 
 def _check(years, config=None):
-    """Run the taste check with a home of its own for each year."""
-    rules = {y: TripRule(homes=((50.0, y / 100),)) for y in years}
-    return metrics.taste_check(years, config or variant("moment"), FEED, rules)
+    """Run the taste check without trips."""
+    fileids = [f for y in years.values() if y for f in y.fileid]
+    where = pd.DataFrame("", index=fileids, columns=list(PLACE_COLUMNS))
+    return metrics.taste_check(years, config or variant("moment"), FEED, where)
 
 
 class TestRecall:
@@ -115,8 +116,7 @@ def _structure(target, burst, score, quality):
     return feed.Structure(
         target=target, score=np.asarray(score, float), kind="taste",
         quality=np.asarray(quality, float), motive=np.asarray(burst),
-        burst=np.asarray(burst), trips=pd.DataFrame(), trip=np.full(n, -1),
-        homes=(), home=np.full(n, -1), cell_deg=0.1,
+        burst=np.asarray(burst), where=pd.DataFrame(),
         day=np.full(n, "2024-01-01"), inner=np.asarray(quality, float),
         keeper=np.full(n, -1),
     )  # fmt: skip
@@ -269,10 +269,9 @@ class TestTasteCheck:
             liked.update(positives.tolist())
             return recall(chosen, positives)
 
-        def structure_spy(target, score, kind, rule, feed_params):
-            assert rule.homes == ((50.0, target.year / 100),)
+        def structure_spy(target, score, kind, where, feed_params):
             built.update(target.fileid.tolist())
-            return structure(target, score, kind, rule, feed_params)
+            return structure(target, score, kind, where, feed_params)
 
         fit, select, recall = metrics.fit, metrics.select, metrics.recall
         structure = metrics.structure

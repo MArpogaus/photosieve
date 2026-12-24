@@ -1,11 +1,10 @@
 """Tests of photosieve.motives."""
 
 import numpy as np
-from conftest import variant
+import pandas as pd
 from sklearn.cluster import AgglomerativeClustering
 
 from photosieve import motives
-from photosieve.trips import TripRule, detect, events
 
 
 def _unit(degrees):
@@ -135,11 +134,10 @@ class TestMotives:
     def test_labels_equal_sklearn_on_the_library(self, years, library):
         """Every grid tau gives the partition of sklearn's complete linkage."""
         _, truth = library
-        rule = TripRule.from_config(variant("moment"))
         for tau in [0.95, 0.9, 0.8, 0.6]:
             for name in truth["years"]:
                 y = years[name]
-                event = events(y.meta, detect(y.meta, rule))
+                event = pd.factorize(y.meta["datetaken"].dt.date)[0]
                 got = motives._labels(y.fileid, motives._trees(y.emb, event), tau)
                 assert (got == _reference(y, event, tau)).all()
 

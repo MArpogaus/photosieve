@@ -42,7 +42,6 @@ def _setup(root, library, min_favorites=50, **changes):
     shutil.copy(lib / "manifest.tsv", state / "export" / "manifest.tsv")
     params = yaml.safe_load((REPO / "params.yaml").read_text())
     params["years"] = truth["years"]
-    params["trips"] = {"away_km": 77}
     params.update(changes)
     (state / "params.yaml").write_text(yaml.safe_dump(params))
     env = {

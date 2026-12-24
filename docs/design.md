@@ -7,7 +7,7 @@ research phase). Host commands: `docs/operations.md`.
 ## 1. Problem
 
 The user wants suggestions from the 6,000 to 12,000 photos of each
-year. The feed of each user groups them by year, trip or home
+year. The feed of each user groups them by year, trip or place
 (3.3). The user collects the photos of a printed book in an album. The
 user marks the photos that they like as Nextcloud favorites. The
 favorites train the score of the user. A book year is a
@@ -137,7 +137,7 @@ Python package `photosieve` with a small driver. Layout:
 - `src/photosieve/`: `data.py` (manifest, split, preview loading),
   `features.py` (embedding, quality), `index.py` (the index),
   `models.py` (moments, training, scoring, selection), `motives.py`
-  (motives), `copies.py` (strict copies) and `trips.py` (homes, trips
+  (motives), `copies.py` (strict copies) and `trips.py` (places, trips
   and events). Then `feed.py` (the scopes and their results), `metrics.py`
   (recall, baseline, report table), and `run.py` (the driver).
 - `params.yaml` (template of the host values), `scopes.yaml` (template
@@ -225,15 +225,15 @@ replaces it.
 
 The target `feed` makes the results of the scopes of one user
 (`docs/backlog.md`, principles and requirements). A scope groups the
-photos of each year of the manifest by year, trip or home. Each
+photos of the manifest by year, trip or place. Each
 part with at least `min_photos` photos is one result. The schema is in
 `docs/operations.md`.
 
 `scopes.yaml` is the file of one user. Its one key `scopes` is
 optional; without it, the user gets the template of the image. Any other
 key is an error. With the file,
-the `window` and the `trips` block of `params.yaml` do not apply:
-they hold values of the host user. A state without the
+the `window` of `params.yaml` does not apply:
+it holds a value of the host user. A state without the
 file keeps the values of `params.yaml`. So each user can
 have an own state directory with an own taste check, and all states
 share one index. A scope name has at most 32 characters.
@@ -306,22 +306,23 @@ score, so the check compares the taste with the order that it
 replaces. One fit per night keeps the run of a user short.
 
 A result has `open` set while a later run can still add photos to it. A
-year or a home stays open until the year ends. A trip stays open while an away day can still extend it, until
-`max_gap_days` + 1 days after its last day. Each result of a year is
-also open while the index lacks a photo of the year that has a preview.
+year or a place stays open until the year ends. A trip stays open until 3
+days after its last day. A result is also open while the index
+lacks a photo with a preview of one of its years.
 A preview that the index could not read has a row, so it keeps no result
 open. The app shows an open result as "Still growing" and offers no
 save or hide until the next run closes it. Its id stays, so the closed
 result replaces it.
 
 A result id holds the scope name and the key of its part. The key of a
-home is a hash of its place name, so an id holds only safe characters.
-Without a name, or when two homes share it, the hash takes the grid cell.
-The key of a year or a home does not depend on single photos of the
+place is a hash of the name of its town, so an id holds only safe characters.
+The key of a year or a place does not depend on single photos of the
 part. So the id stays when photos come or go. The key of a trip is its
 start date, so the id stays while the first day of the trip keeps its
 photos. The files replace the old ones whole. The run makes
-each year in turn and loads only that year and the training years. A
+each year in turn and loads only that year and the training years. Then
+it joins the groups of all years without the embeddings, so a trip over
+New Year is one result. A
 photo that has a preview but no index row drops out, as a photo
 without a preview does. Its year keeps its results, and the run prints
 the number of such photos. So a long first index of shared photos does
@@ -451,41 +452,38 @@ of the scopes or the delete of photos.
   holds the name of its country. They stay
   empty until the admin runs `occ memories:places-setup`. The list file
   of a year does not change, so these columns embed nothing again.
-- Homes: a home is a place of everyday life. The 0.1° cell with GPS
-  photos in the most distinct months of 12 months (then days, then photos)
-  is always one. Each other cell with photos in `home_months` (6) months
-  is one too, when it lies farther than `away_km` from each home with more
-  months. So a second flat or the town of the family makes no trips. The
-  position of a home is the median position of
-  its photos. The 12 months end at the last own GPS photo of the year. So
-  a year that starts with a holiday keeps the homes of the year before.
-  The photos come from the manifest of all years, not from the index. The
-  feed and the taste check use the same homes for a year. The feed finds
-  homes and trips from the own photos of the
-  user only. A shared photo joins the trip or the home of its date, so the
-  photos of a partner move neither a home nor a trip.
-  Months first, so that a holiday of a few weeks does not beat a home
-  with sparse GPS photos. The variant config holds
-  the thresholds. A `trips` block in `params.yaml` overrides them.
-- A day is away when the median distance of its GPS photos from the
-  nearest home exceeds `away_km` (50). A trip is a run of away days. Days
-  without GPS photos inside the run join it while the gap between away days
-  is at most `max_gap_days` (1). A day at any home ends the run. A trip
-  lasts at least `min_days` (2). All photos of its local dates belong to it,
-  GPS or not. Its place is the most frequent `place` of its photos. When
-  most photos lie in a country without a home, the place is that country.
-- Each day outside trips belongs to the home that is nearest to most of
-  its own GPS photos, also a single away day. A day without GPS photos
-  takes the home of the day before, else of the day after. So the trips
-  and the homes split the year. A year without own GPS photos has neither.
-- Limits: a trip over New Year splits at the year boundary. The first
-  year of a library has no year before, so a holiday at its start can be
-  the home for some days. A move makes the time at the new home one long
-  trip until that home has 6 months. A second home with fewer months
-  gives short trips, and its trips go when it reaches them. A trip with GPS
-  only every few days falls apart.
-- An event is a trip or one day outside trips. The motives form inside
-  one event (4.2).
+- A place is a cluster of positions. The cells of 0.02° with own GPS
+  photos on the most days become the centres. A cell within 10 km of
+  a centre joins it. All years make the places together.
+- A place is regular in a month when it has photos in at least 6 months
+  of a window of 12 months around it. So a home, a second flat or the
+  town of the family is regular, without a setting. Without such
+  a place, the one with the most months is regular.
+- A trip is a run of own GPS photos outside the regular places. A long
+  time between two photos ends the run. The limit is 3 days plus 1 day
+  per 1000 km from the nearest regular place, at most 14 days. Within 50 km
+  it is 12 hours, so two outings of one weekend stay apart.
+- A photo at a regular place ends the run when the time is long enough
+  for the way home and back. That is 1 day per 200 km, at most 1 day. Within less
+  time, the photo comes from another person or an old clock.
+- A run is a trip when it spans a night, or when no place holds 80 % of
+  its photos. So a week in one city and a day with two stops are trips. A
+  day in one town belongs to that place. A night ends at 5:00, so a
+  long party is no trip.
+- A trip takes the photos between its first and last photo that have no
+  position or lie at one of its places. A shared photo makes no trip and no
+  place. Photos at home during a trip stay out.
+- A run with fewer photos than the smallest `min_photos` of the trip
+  scopes is no trip. Its photos belong to their places.
+- A place collection holds the photos of one town and year outside
+  trips. A photo without a position outside trips is only in its year.
+- The numbers are constants of `trips.py`. They come from planted lives
+  in `test/test_trips.py`.
+- Limits: a move of more than 50 km looks like a trip until the new town
+  has 6 months. Two towns with one name are one place collection.
+- An event is one month of a trip, or one day outside trips. The motives form
+  inside one event (4.2). Their distances need the square of the photos of
+  an event, so the months keep a long trip within the memory limit.
 
 ## 5. Tests
 

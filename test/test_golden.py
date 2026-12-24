@@ -9,7 +9,7 @@ import yaml
 from conftest import MODEL, REPO, _build_state, variant
 
 from photosieve import data, run
-from photosieve.trips import TripRule
+from photosieve.trips import locate
 
 GOLDEN = REPO / "test" / "golden"
 YEAR = 2024
@@ -26,12 +26,13 @@ def regenerated(tmp_path_factory):
     )
     state = _build_state(lib, truth, root / "state")
     params = {**yaml.safe_load((REPO / "params.yaml").read_text()), "window": {}}
-    config = run.with_overrides(variant("moment"), params)
+    config = variant("moment")
     feed = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
     books, today = [2021, 2022, 2023], date(2026, 12, 22)
-    manifest, rule = data.read_manifest(lib / "manifest.tsv"), TripRule()
-    states = run._year_states(manifest, params, state, MODEL, rule)
-    run.taste(state, "moment", config, feed, states, books, MODEL, today, True)
+    manifest = data.read_manifest(lib / "manifest.tsv")
+    states = run._year_states(manifest, params, state, MODEL)
+    where = locate(manifest, 20)
+    run.taste(state, "moment", config, feed, states, where, books, MODEL, today, True)
     out = root / "new"
     out.mkdir()
     shutil.copy(state / "feed" / "taste.txt", out / "report-moment.txt")

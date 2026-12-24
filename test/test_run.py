@@ -21,7 +21,6 @@ import yaml
 from conftest import FEATURES, MODEL, REPO
 
 from photosieve import data, features, index, run
-from photosieve.trips import TripRule
 
 WAIT = 60
 
@@ -117,7 +116,7 @@ class TestBookYears:
 BOOKS = [2022, 2023, 2024]
 TODAY = date(2026, 12, 22)
 TASTE = {"taste": {"min_favorites": 50, "recheck_days": 7}}
-RULE = TripRule(homes=((50.0, 10.0),))
+WHERE = pd.DataFrame()
 
 
 def _store(state, **changes):
@@ -137,8 +136,10 @@ def _taste(state, check, books=BOOKS, days=7, missing=None):
     """Run taste; the index lacks ``missing`` of the 100 photos of each year."""
     feed = {"taste": {**TASTE["taste"], "recheck_days": days}}
     missing = missing or {}
-    years = {y: run.YearState(100, missing.get(y, 0), RULE) for y in [2021, *BOOKS]}
-    return run.taste(state, "moment", {}, feed, years, books, MODEL, TODAY, check)
+    years = {y: run.YearState(100, missing.get(y, 0)) for y in [2021, *BOOKS]}
+    return run.taste(
+        state, "moment", {}, feed, years, WHERE, books, MODEL, TODAY, check
+    )
 
 
 class TestTaste:
@@ -149,8 +150,8 @@ class TestTaste:
         """Record the years of each taste check; the check passes."""
         calls = []
 
-        def check(years, config, feed, rules):
-            assert rules == dict.fromkeys(years, RULE)
+        def check(years, config, feed, where):
+            assert where is WHERE
             calls.append(sorted(years))
             return {"book_years": sorted(years), "decision": {"pass": True}}
 
@@ -287,7 +288,7 @@ class TestTaste:
     def test_a_failed_fit_gives_a_reason(self, tmp_path, checks, monkeypatch):
         """A fit that fails is a verdict that does not pass."""
 
-        def fail(years, config, feed, rules):
+        def fail(years, config, feed, where):
             raise ValueError("need 2 years with favorites, have []")
 
         monkeypatch.setattr(run, "taste_check", fail)

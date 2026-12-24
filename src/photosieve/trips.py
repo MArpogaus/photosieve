@@ -1,122 +1,134 @@
 # %% Description
-"""Homes, trips and events of one year.
+"""Places and trips of all years of one user.
 
-A home is a place of everyday life, found from the GPS positions of the
-photos: a place with photos in many months. A user can have more than one.
-A trip is a run of days away from each home. Each day outside trips belongs
-to one home. An event is a trip or one day outside trips.
+A place is a cluster of positions within ``RADIUS_KM`` of its centre. A
+place with photos in many months is regular for that time: it is a place of
+everyday life, found without a setting. A trip is a run of photos away from
+each regular place in one time frame. It spans a night or leads to more
+than one place. All other photos belong to their place. An event is one
+month of a trip, or one day outside trips.
 """
 
 # %% Imports
-from dataclasses import dataclass, replace
-
 import numpy as np
 import pandas as pd
 
 # %% Globals
 EARTH_KM = 6371.0088
-TRIP_COLUMNS = ("start", "end")
-
-
-@dataclass(frozen=True)
-class TripRule:
-    """Thresholds of the trip detection.
-
-    Attributes
-    ----------
-    away_km : float
-        A day is away when the median distance of its GPS photos from the
-        nearest home exceeds this. Two homes are farther apart than this.
-    min_days : int
-        Shortest trip in calendar days.
-    max_gap_days : int
-        Most days without GPS photos between two away days of one trip.
-    cell_deg : float
-        Grid cell of the home estimate in degrees.
-    home_months : int
-        Fewest months with photos, of 12, that make a cell a home.
-    homes : tuple[tuple[float, float], ...]
-        Positions of the homes; without one there are no trips.
-        :func:`year_rule` estimates them.
-    """
-
-    away_km: float = 50.0
-    min_days: int = 2
-    max_gap_days: int = 1
-    cell_deg: float = 0.1
-    home_months: int = 6
-    homes: tuple[tuple[float, float], ...] = ()
-
-    @classmethod
-    def from_config(cls, config: dict) -> "TripRule":
-        """Build the rule from the ``trips`` block of a variant config.
-
-        Parameters
-        ----------
-        config : dict
-            Variant config; a missing block or key keeps the default.
-
-        Returns
-        -------
-        TripRule
-            The rule.
-        """
-        block = config.get("trips") or {}
-        return cls(
-            away_km=float(block.get("away_km", cls.away_km)),
-            min_days=int(block.get("min_days", cls.min_days)),
-            max_gap_days=int(block.get("max_gap_days", cls.max_gap_days)),
-            cell_deg=float(block.get("cell_deg", cls.cell_deg)),
-            home_months=int(block.get("home_months", cls.home_months)),
-        )
+CELL_DEG = 0.02
+RADIUS_KM = 10.0
+REGULAR_MONTHS = 6
+MAIN_SHARE = 0.8
+NIGHT_END_H = 5
+NEAR_KM = 50.0
+MAX_GAP_DAYS = 14.0
+PLACE_COLUMNS = ("trip", "town", "name")
 
 
 # %% Private helpers
-def _dates(meta: pd.DataFrame) -> pd.Series:
-    return pd.to_datetime(meta["datetaken"]).dt.normalize()
+def _nearest(lat: np.ndarray, lon: np.ndarray, centres: np.ndarray):
+    place, best = np.full(len(lat), -1, np.int64), np.full(len(lat), np.inf)
+    for i, centre in enumerate(centres):
+        km = distance_km(*centre, lat, lon)
+        closer = km < best
+        place[closer], best[closer] = i, km[closer]
+    return place, best
 
 
-def _home_distances(meta: pd.DataFrame, homes) -> np.ndarray:
-    lat, lon = meta["lat"].to_numpy(), meta["lon"].to_numpy()
-    return np.stack([distance_km(*home, lat, lon) for home in homes])
+def _cluster(own: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    cell = [np.floor(own[c] / CELL_DEG).rename(f"{c}_cell") for c in ("lat", "lon")]
+    cells = own.groupby(cell)
+    bins = cells.agg(
+        days=("date", "nunique"), lat=("lat", "median"), lon=("lon", "median")
+    )
+    order = np.argsort(-bins["days"].to_numpy(), kind="stable")
+    lat, lon = bins["lat"].to_numpy(), bins["lon"].to_numpy()
+    centres = np.zeros((0, 2))
+    for i in order:
+        km = distance_km(lat[i], lon[i], centres[:, 0], centres[:, 1])
+        if not (km <= RADIUS_KM).any():
+            centres = np.vstack([centres, [lat[i], lon[i]]])
+    return centres, _nearest(lat, lon, centres)[0][cells.ngroup().to_numpy()]
 
 
-def _away_runs(known: pd.Series, rule: TripRule) -> list[list[pd.Timestamp]]:
-    runs, current, last = [], [], None
-    for day, km in known.items():
-        away = km > rule.away_km
-        gap = (day - last).days - 1 if last is not None else 0
-        if current and (not away or gap > rule.max_gap_days):
-            runs.append(current)
-            current = []
-        if away:
-            current.append(day)
-        last = day
-    if current:
-        runs.append(current)
-    return runs
+def _regular(own: pd.DataFrame, n: int) -> np.ndarray:
+    month = own["month"].to_numpy()
+    seen = np.zeros((n, month.max() + 23), np.int8)
+    seen[own["place"], month + 11] = 1
+    windows = np.lib.stride_tricks.sliding_window_view
+    count = windows(windows(seen, 12, axis=1).sum(axis=2), 12, axis=1).max(axis=2)
+    days = own.groupby("place")["date"].nunique().reindex(range(n)).to_numpy()
+    best = np.lexsort((np.broadcast_to(days[:, None], count.shape), count), axis=0)[-1]
+    regular = count >= REGULAR_MONTHS
+    bare = np.flatnonzero(~regular.any(axis=0))
+    regular[best[bare], bare] = True
+    return regular
+
+
+def _runs(away: pd.DataFrame, homes_before: np.ndarray) -> np.ndarray:
+    gap = away["datetaken"].diff().dt.total_seconds().to_numpy() / 86400
+    km = np.minimum(away["km"], away["km"].shift()).to_numpy()
+    limit = np.where(km < NEAR_KM, 0.5, np.minimum(MAX_GAP_DAYS, 3 + km / 1000))
+    via_home = np.diff(homes_before, prepend=0) > 0
+    limit = np.where(via_home, np.minimum(1.0, km / 200), limit)
+    return np.cumsum(gap > limit)
+
+
+def _names(photos: pd.DataFrame, by: str, column: str) -> pd.Series:
+    named = photos[photos[column] != ""]
+    counts = named.groupby([by, column]).size().reset_index(name="n")
+    counts = counts.sort_values([by, "n", column], ascending=[True, False, True])
+    return counts.drop_duplicates(by).set_index(by)[column]
+
+
+def _trip_name(
+    run: pd.DataFrame, towns: pd.Series, countries: pd.Series, regular: np.ndarray
+) -> str:
+    share = run["place"].value_counts(normalize=True).sort_index()
+    town = towns.get(share.idxmax(), "")
+    if share.max() >= MAIN_SHARE:
+        return town
+    known = run.loc[run["country"] != "", "country"]
+    country = known.value_counts().sort_index().idxmax() if len(known) else ""
+    here = np.flatnonzero(
+        regular[:, run["month"].min() : run["month"].max() + 1].any(1)
+    )
+    return town if country in {countries.get(i, "") for i in here} else country or town
+
+
+def _add_trips(
+    found: pd.DataFrame, photos: pd.DataFrame, own: pd.DataFrame, place: pd.Series,
+    centres: np.ndarray, towns: pd.Series, min_photos: int,
+) -> None:  # fmt: skip
+    regular = _regular(own, len(centres))
+    lat, lon, month = (own[c].to_numpy() for c in ("lat", "lon", "month"))
+    km = np.full(len(own), np.inf)
+    for i in np.flatnonzero(regular.any(axis=1)):
+        on = regular[i, month]
+        km[on] = np.minimum(km[on], distance_km(*centres[i], lat[on], lon[on]))
+    home = regular[own["place"], month]
+    away = own.assign(km=km)[~home]
+    countries = _names(own, "place", "country")
+    taken, shown = photos["datetaken"], photos["preview"] != ""
+    for _, run in away.groupby(_runs(away, np.cumsum(home)[~home])):
+        first, last = run["datetaken"].iloc[0], run["datetaken"].iloc[-1]
+        night = pd.Timedelta(hours=NIGHT_END_H)
+        one_day = (first - night).date() == (last - night).date()
+        if one_day and run["place"].value_counts(normalize=True).max() >= MAIN_SHARE:
+            continue
+        inside = taken.between(first, last)
+        member = inside & (photos["lat"].isna() | place.isin(run["place"].unique()))
+        if (member & shown).sum() < min_photos:
+            continue
+        key = str(first.date())
+        while (found["trip"] == key).any():
+            key = f"{first.date()}-{int(key[11:] or 1) + 1}"
+        found.loc[member, "trip"] = key
+        found.loc[member, "town"] = ""
+        found.loc[member, "name"] = _trip_name(run, towns, countries, regular)
 
 
 # %% Public functions
-def with_overrides(config: dict, params: dict | None) -> dict:
-    """Put the ``trips`` keys of ``params.yaml`` over those of a variant.
-
-    Parameters
-    ----------
-    config : dict
-        Variant config.
-    params : dict | None
-        Content of ``params.yaml``; its optional ``trips`` block wins.
-
-    Returns
-    -------
-    dict
-        A copy of ``config`` with the merged ``trips`` block.
-    """
-    overrides = (params or {}).get("trips") or {}
-    return {**config, "trips": {**(config.get("trips") or {}), **overrides}}
-
-
 def distance_km(lat1, lon1, lat2, lon2) -> np.ndarray:
     """Great-circle distance by the haversine formula.
 
@@ -136,241 +148,86 @@ def distance_km(lat1, lon1, lat2, lon2) -> np.ndarray:
     return 2 * EARTH_KM * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
 
 
-def cell_of(lat, lon, cell_deg: float) -> tuple[np.ndarray, np.ndarray]:
-    """Grid cell of each position.
+def locate(manifest: pd.DataFrame, min_photos: int | None) -> pd.DataFrame:
+    """Give each photo of a user its trip or its place.
 
-    Parameters
-    ----------
-    lat, lon : array_like
-        Positions in degrees.
-    cell_deg : float
-        Cell size in degrees.
+    The own photos with a position make the places and the trips, in the
+    order of their local time:
 
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray]
-        Row and column of the cells.
-    """
-    row, col = np.floor(np.divide(lat, cell_deg)), np.floor(np.divide(lon, cell_deg))
-    return row.astype(np.int64), col.astype(np.int64)
-
-
-def homes(meta: pd.DataFrame, rule: TripRule) -> tuple[tuple[float, float], ...]:
-    """Estimate the homes: the cells with GPS photos in many distinct months.
-
-    The cell with the most months is always a home. Each other cell with
-    ``home_months`` months or more is one too, unless a home with more months
-    lies within ``away_km``.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Photos with ``datetaken``, ``lat`` and ``lon``.
-    rule : TripRule
-        Thresholds.
-
-    Returns
-    -------
-    tuple[tuple[float, float], ...]
-        Median position of the photos of each cell, the home with the most
-        months first; empty without GPS. Ties go to the cell with more
-        distinct days, then more photos, then the smaller cell key. Months
-        come first, so a holiday of a few weeks does not beat a home with
-        sparse GPS photos over the year.
-    """
-    gps = meta[meta["lat"].notna() & meta["lon"].notna()]
-    row, col = cell_of(gps["lat"].to_numpy(), gps["lon"].to_numpy(), rule.cell_deg)
-    cells = pd.DataFrame(
-        {
-            "row": row,
-            "col": col,
-            "lat": gps["lat"].to_numpy(),
-            "lon": gps["lon"].to_numpy(),
-            "date": _dates(gps).to_numpy(),
-        }
-    )
-    cells["month"] = cells["date"].dt.to_period("M")
-    stats = cells.groupby(["row", "col"]).agg(
-        months=("month", "nunique"),
-        days=("date", "nunique"),
-        photos=("date", "size"),
-        lat=("lat", "median"),
-        lon=("lon", "median"),
-    )
-    stats = stats.reset_index().sort_values(
-        ["months", "days", "photos", "row", "col"],
-        ascending=[False, False, False, True, True],
-    )
-    found: list[tuple[float, float]] = []
-    for cell in stats.itertuples(index=False):
-        if found and cell.months < rule.home_months:
-            break
-        if all(distance_km(*h, cell.lat, cell.lon) > rule.away_km for h in found):
-            found.append((float(cell.lat), float(cell.lon)))
-    return tuple(found)
-
-
-def year_rule(manifest: pd.DataFrame, year: int, rule: TripRule) -> TripRule:
-    """Return the trip rule with the homes of one year.
-
-    The estimate takes the own GPS photos of the 12 months that end at the
-    last own GPS photo of the year. So a year that starts with a holiday
-    keeps the homes of the year before.
+    1. The cells of ``CELL_DEG`` with the most days become the centres of the
+       places. A cell within ``RADIUS_KM`` of a centre joins it.
+    2. A place is regular in a month when it has photos in at least
+       ``REGULAR_MONTHS`` months of a window of 12 months around it. Without
+       such a place, the one with the most months is regular.
+    3. The photos outside the regular places form runs. A run ends when the
+       time to the next such photo passes a limit. The limit follows the
+       distance of the nearer photo from the regular places. With a photo at
+       a regular place in between, it is the time that a way home and back
+       takes, at most 1 day. Such a photo within less time comes from
+       another person. Else the limit is 12 hours within ``NEAR_KM``, and
+       3 days plus 1 day per 1000 km farther away.
+    4. A run is a trip when it spans a night, or when no place holds
+       ``MAIN_SHARE`` of its photos.
+    5. A photo between the first and the last photo of a trip joins it when
+       it has no position or lies at a place of the trip.
 
     Parameters
     ----------
     manifest : pd.DataFrame
-        The photos of all years: ``year``, ``datetaken``, ``lat``, ``lon`` and
-        ``own``.
-    year : int
-        Calendar year.
-    rule : TripRule
-        The thresholds.
-
-    Returns
-    -------
-    TripRule
-        The rule with the homes, or without one when the year has no own GPS
-        photo.
-    """
-    own = manifest[manifest["own"] & manifest["lat"].notna() & manifest["lon"].notna()]
-    last = own.loc[own["year"] == year, "datetaken"].max()
-    since = last - pd.DateOffset(months=12)
-    recent = own[(own["datetaken"] > since) & (own["datetaken"] <= last)]
-    return replace(rule, homes=homes(recent, rule))
-
-
-def detect(meta: pd.DataFrame, rule: TripRule) -> pd.DataFrame:
-    """Find the trips of one year.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Photos with ``datetaken``, ``lat`` and ``lon``.
-    rule : TripRule
-        Thresholds and the homes (see :func:`year_rule`).
+        Output of :func:`photosieve.data.read_manifest`, all years.
+    min_photos : int | None
+        Fewest photos with a preview of a trip; the photos of a smaller one
+        belong to their places. ``None`` makes no trips.
 
     Returns
     -------
     pd.DataFrame
-        One row per trip in time order with ``TRIP_COLUMNS``: first and
-        last local date.
+        One row per photo with the index ``fileid`` and ``PLACE_COLUMNS``:
+        ``trip`` is the key of the trip, its first date, with ``-2`` for a
+        second trip of that date. ``town`` is the name of the place of a
+        photo outside trips. ``name`` is the name of the trip: the town with
+        ``MAIN_SHARE`` of its photos, else its country, or its main town
+        when a regular place lies in that country. Each is empty when there
+        is none.
     """
-    empty = pd.DataFrame({c: [] for c in TRIP_COLUMNS})
-    if not rule.homes or meta.empty:
-        return empty
-    date = _dates(meta)
-    dist = _home_distances(meta, rule.homes).min(axis=0)
-    known = pd.Series(dist, index=date.to_numpy()).dropna()
-    known = known.groupby(level=0).median().sort_index()
-    rows = [
-        (run[0].date().isoformat(), run[-1].date().isoformat())
-        for run in _away_runs(known, rule)
-        if (run[-1] - run[0]).days + 1 >= rule.min_days
-    ]
-    return pd.DataFrame(rows, columns=list(TRIP_COLUMNS)) if rows else empty
+    photos = manifest.sort_values(["datetaken", "fileid"]).reset_index(drop=True)
+    found = pd.DataFrame("", index=photos.index, columns=list(PLACE_COLUMNS))
+    has_gps = photos["lat"].notna() & photos["lon"].notna()
+    own = photos[has_gps & photos["own"]].rename(columns={"place": "town"})
+    own = own.assign(date=own["datetaken"].dt.normalize())
+    if len(own):
+        month = own["datetaken"].dt.year * 12 + own["datetaken"].dt.month
+        own["month"] = month - month.min()
+        centres, own["place"] = _cluster(own)
+        shared = photos[has_gps & ~photos["own"]]
+        place = pd.Series(-1, index=photos.index)
+        place[own.index] = own["place"]
+        near, km = _nearest(shared["lat"].to_numpy(), shared["lon"].to_numpy(), centres)
+        place[shared.index] = np.where(km <= RADIUS_KM, near, -1)
+        towns = _names(own, "place", "town")
+        found["town"] = place.map(towns).fillna("")
+        if min_photos is not None:
+            _add_trips(found, photos, own, place, centres, towns, min_photos)
+    return found.set_index(photos["fileid"])
 
 
-def trip_of(meta: pd.DataFrame, trips: pd.DataFrame) -> np.ndarray:
-    """Trip index per photo, -1 outside trips.
+def events(trip: np.ndarray, day: np.ndarray) -> np.ndarray:
+    """Event label per photo: one month of its trip, else its local date.
+
+    The motives of an event need the distances of all its photo pairs, so
+    the months keep a long trip small.
 
     Parameters
     ----------
-    meta : pd.DataFrame
-        Photos with ``datetaken``.
-    trips : pd.DataFrame
-        Output of :func:`detect`.
-
-    Returns
-    -------
-    np.ndarray
-        Index into ``trips`` per row.
-    """
-    date = _dates(meta).to_numpy()
-    label = np.full(len(meta), -1, dtype=np.int64)
-    for i, (start, end) in enumerate(zip(trips["start"], trips["end"], strict=True)):
-        inside = (date >= np.datetime64(start)) & (date <= np.datetime64(end))
-        label[inside] = i
-    return label
-
-
-def home_of(meta: pd.DataFrame, trip: np.ndarray, homes) -> np.ndarray:
-    """Home index per photo, -1 in trips.
-
-    A day belongs to the home that is nearest to most of its own GPS photos.
-    A day without one takes the home of the day before, and the first days
-    take the home of the day after. So the trips and the homes split the
-    year.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Photos with ``datetaken``, ``lat``, ``lon`` and ``own``.
     trip : np.ndarray
-        Trip index per row (see :func:`trip_of`).
-    homes : tuple[tuple[float, float], ...]
-        Positions of the homes.
+        Key of the trip per row, empty outside trips.
+    day : np.ndarray
+        Local date per row, ``YYYY-MM-DD``.
 
     Returns
     -------
     np.ndarray
-        Index into ``homes`` per row; -1 for each row when no day outside
-        trips has a position.
+        Labels 0..E-1.
     """
-    label = np.full(len(meta), -1, dtype=np.int64)
-    date = _dates(meta)
-    known = (trip < 0) & (meta["own"] & meta["lat"].notna()).to_numpy(bool)
-    if not homes or not known.any():
-        return label
-    nearest = _home_distances(meta[known], homes).argmin(axis=0)
-    of_day = (
-        pd.Series(nearest)
-        .groupby(date[known].to_numpy())
-        .agg(lambda found: np.bincount(found).argmax())
-    )
-    outside = trip < 0
-    days = np.unique(date[outside].to_numpy())
-    of_day = of_day.reindex(days).ffill().bfill()
-    label[outside] = of_day.loc[date[outside].to_numpy()].to_numpy(np.int64)
-    return label
-
-
-def day_of(meta: pd.DataFrame) -> np.ndarray:
-    """Local date of each photo.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Photos with ``datetaken``.
-
-    Returns
-    -------
-    np.ndarray
-        ``YYYY-MM-DD`` per row.
-    """
-    return _dates(meta).dt.strftime("%Y-%m-%d").to_numpy()
-
-
-def events(meta: pd.DataFrame, trips: pd.DataFrame) -> np.ndarray:
-    """Event label per photo: its trip, else its local date.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Photos with ``datetaken``.
-    trips : pd.DataFrame
-        Output of :func:`detect`.
-
-    Returns
-    -------
-    np.ndarray
-        Labels 0..E-1; trips first, then the days outside trips in time
-        order.
-    """
-    trip = trip_of(meta, trips)
-    day = _dates(meta).to_numpy()
-    outside = trip < 0
-    _, day_label = np.unique(day[outside], return_inverse=True)
-    label = trip.copy()
-    label[outside] = len(trips) + day_label
-    return label
+    names = [f"{t}/{d[:7]}" if t else d for t, d in zip(trip, day, strict=True)]
+    return pd.factorize(np.array(names, dtype=object))[0].astype(np.int64)

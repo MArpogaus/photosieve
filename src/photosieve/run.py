@@ -20,10 +20,11 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -34,19 +35,20 @@ from photosieve.feed import (
     NAME,
     Scope,
     is_open,
+    join,
+    make_results,
     photo_table,
     quality_score,
     read_scopes,
     read_years,
     structure,
-    year_results,
 )
 from photosieve.metrics import report, taste_check
 from photosieve.models import Ranker, fit
-from photosieve.trips import TripRule, with_overrides, year_rule
+from photosieve.trips import locate
 
 # %% Globals
-CONTRACT = 9
+CONTRACT = 10
 MAX_MISSING = 0.05
 
 
@@ -61,13 +63,10 @@ class YearState:
         Photos with a preview.
     missing : int
         Those of them without a current index row.
-    rule : TripRule
-        The trip rule with the homes of the year.
     """
 
     photos: int
     missing: int
-    rule: TripRule
 
 
 # %% Private helpers
@@ -100,7 +99,7 @@ def _scopes(state: Path, src: Path) -> list[Scope]:
 def _with_user(params: dict, state: Path) -> dict:
     if not (state / "scopes.yaml").is_file():
         return params
-    return {**{k: v for k, v in params.items() if k != "trips"}, "window": {}}
+    return {**params, "window": {}}
 
 
 def _check_names(names: list) -> None:
@@ -277,7 +276,7 @@ def _due(stored: object, books: list[int], today: date, days: int) -> bool:
 
 def taste(
     state: Path, name: str, config: dict, feed: dict, years: dict[int, YearState],
-    books: list[int], model: index.Model, today: date, check: bool,
+    where: pd.DataFrame, books: list[int], model: index.Model, today: date, check: bool,
 ) -> object:  # fmt: skip
     """Return the verdict of the taste check, after a new check when it is due.
 
@@ -302,6 +301,8 @@ def taste(
         Content of ``params/feed.yaml``.
     years : dict[int, YearState]
         Years with photos and split.
+    where : pd.DataFrame
+        Output of :func:`photosieve.trips.locate` for the manifest.
     books : list[int]
         The book years among ``years``, see :func:`book_years`.
     model : index.Model
@@ -330,8 +331,7 @@ def taste(
     loaded = {y: index.load_year(state, y, model) for y in books}
     verdict = {"date": today.isoformat(), "model": asdict(model), "book_years": books}
     try:
-        rules = {y: years[y].rule for y in books}
-        verdict |= taste_check(loaded, config, feed, rules)
+        verdict |= taste_check(loaded, config, feed, where)
     except ValueError as err:
         verdict["reason"] = str(err)
         text = f"book years {books}: no taste check: {err}"
@@ -345,10 +345,14 @@ def taste(
     return verdict
 
 
+def _years_of(result: dict) -> range:
+    return range(int(result["start"][:4]), int(result["end"][:4]) + 1)
+
+
 def _last_years(state: Path) -> set[int]:
     try:
         last = json.loads((state / "feed" / "results.json").read_text())
-        return {r["year"] for r in last["results"]}
+        return {y for r in last["results"] for y in _years_of(r)}
     except (OSError, ValueError, KeyError, TypeError):
         return set()
 
@@ -367,8 +371,8 @@ def _ranker(
 
 def make_feed(
     state: Path, config: dict, feed: dict, years: dict[int, YearState],
-    training: list[int], model: index.Model, scopes: list[Scope], today: date,
-    verdict: object,
+    where: pd.DataFrame, training: list[int], model: index.Model,
+    scopes: list[Scope], today: date, verdict: object,
 ) -> int:  # fmt: skip
     """Make the results of the scopes and write the files of ``feed/``.
 
@@ -378,6 +382,9 @@ def make_feed(
     year gets the quality score (see :func:`photosieve.feed.quality_score`).
     With the taste score, the taste also picks the top photo of each burst
     when the burst measure passed.
+
+    The run keeps the embeddings of one year at a time, so a large library
+    fits in memory.
 
     The last feed stays when the index lacks more than ``MAX_MISSING`` of the
     photos and has no row for a year of the last feed.
@@ -392,8 +399,10 @@ def make_feed(
         Content of ``params/feed.yaml``.
     years : dict[int, YearState]
         Years with photos and split, the oldest first. A photo without an
-        index row drops out of its year, and each result of the year is
-        ``open``.
+        index row drops out of its year, and each result with days of the
+        year is ``open``.
+    where : pd.DataFrame
+        Output of :func:`photosieve.trips.locate` for the manifest.
     training : list[int]
         The years among ``years`` with enough favorites of any kind, the
         oldest first (see :func:`book_years` with ``feed``).
@@ -428,24 +437,22 @@ def make_feed(
     ranker = _ranker(state, names, config, model)
     kind = "quality" if ranker is None else "taste"
     bursts = ranker is not None and _passes(verdict, "burst")
-    results: list[dict] = []
-    tables: list[pd.DataFrame] = []
-    for year, held in years.items():
+    held = []
+    for year in years:
         target = index.load_year(state, year, model)
         if ranker is None:
             score = quality_score(target.meta)
         else:
             score = ranker.score(target.meta, target.emb)[1]
-        s = structure(target, score, kind, held.rule, feed, bursts)
-        found, rows = year_results(s, scopes)
-        gap = held.rule.max_gap_days
-        results += [
-            {**r, "open": held.missing > 0 or is_open(r, today, gap)} for r in found
-        ]
-        tables.append(rows)
+        s = structure(target, score, kind, where, feed, bursts)
+        held.append(replace(s, target=replace(target, emb=np.zeros((0, 0)))))
+    results, table = make_results(join(held), scopes) if held else ([], photo_table([]))
+    for result in results:
+        waits = any(y in years and years[y].missing for y in _years_of(result))
+        result["open"] = waits or is_open(result, today)
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
-    photo_table(tables).to_csv(out / "photos.tsv", sep="\t", index=False)
+    table.to_csv(out / "photos.tsv", sep="\t", index=False)
     (out / "results.json").write_text(json.dumps({"results": results}, indent=1))
     print(f"feed: {len(results)} results in {len(years)} years, score {kind}")
     return 0
@@ -456,9 +463,8 @@ def _all_years(manifest: pd.DataFrame) -> list[int]:
 
 
 def _year_states(
-    manifest: pd.DataFrame, params: dict, state: Path, model: index.Model,
-    rule: TripRule,
-) -> dict[int, YearState]:  # fmt: skip
+    manifest: pd.DataFrame, params: dict, state: Path, model: index.Model
+) -> dict[int, YearState]:
     years = {}
     for year in _all_years(manifest):
         window = _window(params["window"], year)
@@ -471,7 +477,7 @@ def _year_states(
             noun = "photo" if missing == 1 else "photos"
             print(f"feed: {year} leaves out {missing} {noun} without an index row")
         photos = int((rows["preview"] != "").sum())
-        years[year] = YearState(photos, missing, year_rule(manifest, year, rule))
+        years[year] = YearState(photos, missing)
     return years
 
 
@@ -486,24 +492,33 @@ def _feed(
 ) -> int:
     try:
         _check_names([params.get("variant")])
-        config = with_overrides(
-            yaml.safe_load((src / "params" / f"{params['variant']}.yaml").read_text()),
-            params,
-        )
+        variant = src / "params" / f"{params['variant']}.yaml"
+        config = yaml.safe_load(variant.read_text())
         feed = yaml.safe_load((src / "params" / "feed.yaml").read_text())
     except ValueError as err:
         return _fail(err)
-    rule = TripRule.from_config(config)
-    years = _year_states(manifest, params, state, model, rule)
+    years = _year_states(manifest, params, state, model)
+    where = locate(
+        manifest, min((s.min_photos for s in scopes if s.by == "trip"), default=None)
+    )
     minimum = feed["taste"]["min_favorites"]
     books = [y for y in book_years(manifest, minimum) if y in years]
     training = [y for y in book_years(manifest, minimum, feed=True) if y in years]
     today = datetime.now(UTC).astimezone().date()
     verdict = taste(
-        state, params["variant"], config, feed, years, books, model, today, check
+        state,
+        params["variant"],
+        config,
+        feed,
+        years,
+        where,
+        books,
+        model,
+        today,
+        check,
     )
     return make_feed(
-        state, config, feed, years, training, model, scopes, today, verdict
+        state, config, feed, years, where, training, model, scopes, today, verdict
     )
 
 

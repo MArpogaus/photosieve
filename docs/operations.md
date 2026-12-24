@@ -34,11 +34,10 @@ ncu podman run --rm --network=none --cap-drop=all --read-only \
 |---|---|
 | `years` | The years that `index` embeds without `--all-years`. A list of 1 to 100 unique 4-digit years, else every target exits 2. |
 | `variant` | Variant of the taste check and of the taste score of the feed. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
-| `window` | Optional, for a run by hand. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The estimate of the homes takes the photos outside the window too. |
-| `trips` | Optional, for a run by hand. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home_months` (6). |
+| `window` | Optional, for a run by hand. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The places and trips take the photos outside the window too. |
 
 The nightly run of rueckschau checks `years`, but uses only `variant`. It takes each year of
-the manifest, and the scopes of each user replace `window` and `trips`.
+the manifest, and the scopes of each user replace `window`.
 The first `index` run embeds every photo, 40 to 80 min per year on the
 host. A later run embeds only new or changed photos.
 
@@ -62,14 +61,14 @@ The target `feed` makes the results of the scopes of one user. It reads
 |---|---|
 | `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 3 scopes of the template `/opt/photosieve/scopes.yaml`. |
 
-Any other key stops the run with exit 2. With the file, the `window` and the `trips` block of
-`params.yaml` do not apply. Each scope has exactly these keys:
+Any other key stops the run with exit 2. With the file, the `window` of
+`params.yaml` does not apply. Each scope has exactly these keys:
 
 | Key | Meaning |
 |---|---|
 | `name` | Name of the scope, the first part of each result id. 1 to 32 of the characters `a-z`, `0-9`, `_` and `-`. No two entries share a name. |
-| `by` | `year` makes one result per year, `trip` one per trip and `home` one per home of each year. The trips and the homes split the year. |
-| `min_photos` | Minimum of photos of a year, trip or home that makes a result: 1 or more. |
+| `by` | `year` makes one result per year, `trip` one per trip, and `place` one per place and year for the photos outside trips. A trip can span years. |
+| `min_photos` | Minimum of photos of a year, trip or place that makes a result: 1 or more. |
 | `share` | Picks per result in percent of its motives, rounded up: 1 to 100. A result has at least 10 picks, or one per motive when it has fewer motives, and at most 500. |
 
 Each result has 3 views. `best` holds the top photo of each motive
@@ -96,15 +95,15 @@ favorites from the feed count here. Each year
 then gets its taste score. Else, or when the fit fails, each year gets
 the quality score. It ranks by sharpness and exposure; a face adds a
 small bonus. The baseline `quality` of the taste check uses the same
-score. Homes and trips come from the own photos
-of the user; a shared photo joins the trip of its date. The field `score` of
+score. Places and trips come from the own photos of the user
+(`docs/design.md` 4.4). The field `score` of
 each result names the score.
 
 A result id is the name of the scope, a colon and a key. The key is the
-year or the start date of the trip. For a home it is the year and a hash
-of its place name. When the name is empty or not unique, the hash takes
-the position. The id of a year always stays. The id of a home stays while its most
-frequent place name stays. The id of a trip stays while
+year or the start date of the trip. A second trip of one date gets the suffix
+`-2`. For a place it is the year and a hash of the name of its town. The
+id of a year always stays. The id of a place stays while its most
+frequent name stays. The id of a trip stays while
 the first day of the trip keeps its photos. `feed/results.json` holds the key `results`, a list
 with one entry per result:
 
@@ -112,13 +111,13 @@ with one entry per result:
 |---|---|
 | `id` | Result id. |
 | `scope`, `by` | Name and grouping of the scope. |
-| `year`, `key` | Year and key of the part. |
+| `year`, `key` | Year of the last day, and key of the part. |
 | `start`, `end` | First and last day of the part, `YYYY-MM-DD`. |
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
 | `views` | Number of photos per view: `picks`, `best` and `delete`. |
-| `open` | True while a later run can still add photos: a year or a home until the year ends, a trip until `max_gap_days` + 1 days after its last day. Each result of a year is also open while the index lacks photos of the year. The app shows such a result as "Still growing". |
-| `place` | Place name, for trips and homes only. For a trip to a country without a home, it is the name of the country. |
+| `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
+| `place` | Name, for trips and places only. A trip has the name of the town with 80 % of its photos, else of its country. In a country with a place of everyday life, it has the name of its main town. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
 `rank`, `fileid`, `score`, `keeper`, `etag`, `keeper_etag` and `taken`. In a row
@@ -161,9 +160,9 @@ for each user.
 
 ## Places
 
-Trips get a place name only when Memories knows the places of the
-photos. Without it, a trip result has no place name; trip detection
-itself needs only the GPS positions. The places setup of
+Trips and places get a name only when Memories knows the places of the
+photos. Without it, a trip has no name, and the scope `places` has no
+result. Trip detection itself needs only the GPS positions. The places setup of
 Memories downloads the boundary data once from GitHub. It stores the data
 in the Nextcloud database, so the database and its backups grow. Then it
 assigns the places of all photos. It needs no PostGIS. Run it on the

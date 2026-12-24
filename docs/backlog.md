@@ -26,7 +26,7 @@ production host still runs the old `photobook` names.
    event that look alike. A burst is a group of near-identical shots
    inside one motive.
 3. Scope: a scope groups motives. Examples are a year, a trip (place
-   and time), a home, and a person over the years.
+   and time), a place, and a person over the years.
    More scopes can follow.
 4. View: each scope has the same views, from the same score.
    - Picks: the best photos of the scope, by taste and quality, up to a
@@ -64,7 +64,7 @@ Scopes and views:
 
 4. A scope is a config entry of the user: a name, a rule and its
    views. A rule combines building blocks: a time range, a trip, a
-   home, a topic and a minimum of photos.
+   place, a topic and a minimum of photos.
 5. A time range is a year or a range of dates. A topic is a
    text query to the image model.
 6. A new scope from existing blocks needs no code and no release. A
@@ -74,7 +74,7 @@ Scopes and views:
 8. A new user starts with a default set of scopes. The user edits the
    scopes in a form on the personal settings page. The app checks a
    config when it reads it, and an error names the entry and the key.
-9. The first scopes are year, trips, homes and topic. People
+9. The first scopes are year, trips, places and topic. People
    come later.
 
 Results:
@@ -119,8 +119,8 @@ A result is a view of the same data. It never embeds again.
 | Scope | Parts | Built |
 |---|---|---|
 | Year | one year | yes |
-| Trips | each trip of the year | yes |
-| Homes | each home of the year | yes |
+| Trips | each trip, also over New Year | yes |
+| Places | each place of the year, outside trips | yes |
 | Place over time | one place, a few photos per visit | later |
 | Person over time | one named Recognize cluster, a few photos per year | later |
 | Topic | a text query to the SigLIP 2 text tower | later |
@@ -387,16 +387,11 @@ of `params/feed.yaml`.
   - Tests: the generator scrambles the dates of a share of photos, with
     its own random stream and unchanged output by default. Copies land in
     their true moment. Wrong placements stay under the calibrated share.
-- **Trips over New Year.** Trip detection runs per year, so such a trip
-  splits into two trips. Detect over the neighbouring year when a
-  trip touches the year edge.
 - **Prune the index.** Delete the rows of photos that left the manifests
   of all users. This happens when an admin deletes a user or a user
   turns the feed off. No page shows them, but the host keeps their features.
 - **Stops of a trip.** Split a long trip by its towns or countries, and
   spread the picks over the stops.
-- **Trips over New Year.** Join the two parts of a trip at the year
-  boundary.
 - **Stable trip key.** Today a trip keeps its id while its first day
   keeps its photos. A key that survives the delete of that day keeps
   the saved and hidden state of the trip.

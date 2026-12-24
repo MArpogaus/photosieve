@@ -17,7 +17,7 @@ from conftest import MODEL, REPO, variant
 
 from photosieve import data, feed, index, run
 from photosieve.feed import Scope, read_scopes
-from photosieve.trips import TripRule, year_rule
+from photosieve.trips import locate
 
 YEAR = {"name": "year", "by": "year", "min_photos": 1, "share": 30}
 FEED = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
@@ -28,16 +28,15 @@ def _content(*entries):
     return {"scopes": list(entries)}
 
 
-def _rule(target, config=None):
-    """Return the trip rule with the home of the photos of one year."""
-    rule = TripRule.from_config(config or variant("moment"))
-    return year_rule(target.meta.assign(year=target.year), target.year, rule)
+def _where(target):
+    """Return the trips and places of the photos of one year."""
+    return locate(target.meta.assign(preview="p"), 1)
 
 
-def _structure(target, config=None, score=None):
+def _structure(target, score=None):
     kind = "quality" if score is None else "taste"
     score = feed.quality_score(target.meta) if score is None else score
-    return feed.structure(target, score, kind, _rule(target, config), FEED)
+    return feed.structure(target, score, kind, _where(target), FEED)
 
 
 @pytest.fixture
@@ -71,10 +70,7 @@ TODAY = date(2026, 12, 22)
 def _states(years, missing=None, photos=None):
     """Say that the index lacks ``missing`` of the photos of each year, 100 each."""
     missing, photos = missing or {}, photos or {}
-    rule = TripRule.from_config(variant("moment"))
-    return {
-        y: run.YearState(photos.get(y, 100), missing.get(y, 0), rule) for y in years
-    }
+    return {y: run.YearState(photos.get(y, 100), missing.get(y, 0)) for y in years}
 
 
 def _make(
@@ -83,8 +79,10 @@ def _make(
     config = variant("moment")
     scopes = _scopes() if scopes is None else scopes
     states, training = _states(years, missing, photos), list(years[:-1])
+    metas = [pd.read_feather(root / "split" / f"{y}.meta.feather") for y in years]
+    where = locate(pd.concat(metas).assign(preview="p"), 20)
     return run.make_feed(
-        root, config, FEED, states, training, MODEL, scopes, today, verdict
+        root, config, FEED, states, where, training, MODEL, scopes, today, verdict
     )
 
 
@@ -107,7 +105,7 @@ class TestReadScopes:
     def test_template_parses(self):
         """The template scopes.yaml of the repository holds 3 valid scopes."""
         found = read_scopes(yaml.safe_load((REPO / "scopes.yaml").read_text()))
-        assert [s.by for s in found] == ["year", "trip", "home"]
+        assert [s.by for s in found] == ["year", "trip", "place"]
 
     def test_entry_parses(self):
         """An entry parses into its fields."""
@@ -121,8 +119,8 @@ class TestReadScopes:
     @pytest.mark.parametrize(
         ("change", "message"),
         [
-            ({"by": "week"}, "by of scope year must be year, trip or home"),
-            ({"by": None}, "by of scope year must be year, trip or home"),
+            ({"by": "week"}, "by of scope year must be year, trip or place"),
+            ({"by": None}, "by of scope year must be year, trip or place"),
             ({"share": 0}, r"share of scope year must be in 1\.\.100"),
             ({"share": 101}, r"share of scope year must be in 1\.\.100"),
             ({"share": True}, r"share of scope year must be in 1\.\.100"),
@@ -196,7 +194,6 @@ HOST = {
     "years": [2025],
     "variant": "moment",
     "window": {2025: ["2025-06-01", "2025-06-30"]},
-    "trips": {"away_km": 80},
 }
 
 
@@ -231,8 +228,8 @@ class TestUserParams:
         with pytest.raises(ValueError, match=message):
             run._scopes(tmp_path, REPO)
 
-    def test_the_file_drops_the_window_and_the_trips(self, tmp_path):
-        """With scopes.yaml the window and the trips of params.yaml do not apply."""
+    def test_the_file_drops_the_window(self, tmp_path):
+        """With scopes.yaml the window of params.yaml does not apply."""
         (tmp_path / "scopes.yaml").write_text("")
         assert run._with_user(HOST, tmp_path) == {
             "years": [2025],
@@ -244,11 +241,11 @@ class TestUserParams:
         """A state without scopes.yaml keeps the values of params.yaml."""
         assert run._with_user(HOST, tmp_path) == HOST
 
-    def test_the_run_drops_the_window_and_the_trips(self, home, library, monkeypatch):
+    def test_the_run_drops_the_window(self, home, library, monkeypatch):
         """The target feed of a user gets no values of the host user."""
         root, params, years = home
         window = {years[0]: ["2000-01-01", "2000-12-31"]}
-        host = {**params, "window": window, "trips": HOST["trips"]}
+        host = {**params, "window": window}
         (root / "params.yaml").write_text(yaml.safe_dump(host))
         (root / "scopes.yaml").write_text("")
         (root / "export").mkdir()
@@ -307,21 +304,21 @@ class TestOpen:
         [
             ({"by": "year", "year": 2026, "key": "2026"}, True),
             ({"by": "year", "year": 2025, "key": "2025"}, False),
-            ({"by": "home", "year": 2026, "key": "2026-ab"}, True),
-            ({"by": "home", "year": 2025, "key": "2025-ab"}, False),
+            ({"by": "place", "year": 2026, "key": "2026-ab"}, True),
+            ({"by": "place", "year": 2025, "key": "2025-ab"}, False),
             (
-                {"by": "trip", "year": 2026, "key": "2026-12-15", "end": "2026-12-20"},
+                {"by": "trip", "year": 2026, "key": "2026-12-15", "end": "2026-12-19"},
                 True,
             ),
             (
-                {"by": "trip", "year": 2026, "key": "2026-12-15", "end": "2026-12-19"},
+                {"by": "trip", "year": 2026, "key": "2026-12-15", "end": "2026-12-18"},
                 False,
             ),
         ],
     )
     def test_each_period(self, result, found):
-        """A trip with max_gap_days 1 stays open 2 days after its last day."""
-        assert feed.is_open(result, self.TODAY, 1) is found
+        """A trip stays open 3 days after its last day."""
+        assert feed.is_open(result, self.TODAY) is found
 
 
 class TestStructure:
@@ -400,33 +397,6 @@ class TestStructure:
         assert (found["keeper"] == top_of.loc[bursts].to_numpy()).all()
         assert not set(found["keeper"].tolist()) & set(found["delete"].tolist())
 
-    def test_trips_come_from_the_own_photos(self, years):
-        """Shared photos far away make no trip; a shared photo joins a trip by date."""
-        target = years[max(years)]
-        base = variant("moment")
-        config = {**base, "trips": {**base["trips"], "max_gap_days": 7}}
-        day = np.asarray(_structure(target).day)
-        days = np.unique(day)
-        close = np.flatnonzero(
-            np.diff(pd.to_datetime(days).values).astype("timedelta64[D]").astype(int)
-            <= 7
-        )
-        shared_days, own_days = (
-            days[close[0] : close[0] + 2],
-            days[close[2] : close[2] + 2],
-        )
-        meta = target.meta.assign(lat=47.0, lon=8.0, own=True)
-        far = np.isin(day, shared_days) | np.isin(day, own_days)
-        meta.loc[far, "lat"] = 54.0
-        meta.loc[np.isin(day, shared_days), "own"] = False
-        busy = max(own_days, key=lambda d: int((day == d).sum()))
-        guest = np.flatnonzero(day == busy)[0]
-        meta.loc[guest, ["own", "lat"]] = [False, 47.0]
-        s = _structure(replace(target, meta=meta), config)
-        assert s.trips["start"].astype(str).str[:10].tolist() == [own_days[0]]
-        assert (s.trip[np.isin(day, shared_days)] == -1).all()
-        assert s.trip[guest] == 0
-
     def test_the_quality_score_picks_the_top_of_a_burst(self, years):
         """A taste score in reverse order changes no keeper of a burst."""
         target = years[max(years)]
@@ -451,7 +421,7 @@ class TestStructure:
         everything = np.ones(len(rows), dtype=bool)
         scope = Scope("year", "year", 1, 30)
         reverse = -s.quality
-        taste = feed.structure(target, reverse, "taste", _rule(target), FEED, True)
+        taste = feed.structure(target, reverse, "taste", _where(target), FEED, True)
         found = feed.views(taste, everything, scope)
         tops = feed._top(rows, s.burst, target, reverse)
         top_of = pd.Series(target.fileid[tops], index=s.burst[tops])
@@ -816,8 +786,8 @@ class TestPool:
         """A larger photo is no candidate; the burst top follows taste_bursts."""
         target = _shots((0, 3, "Rom", 4000), (2, 1, "Rom", 5000))
         score = np.array([0.0, 1.0])
-        rule = _rule(target)
-        s = feed.structure(target, score, "taste", rule, FEED, taste_bursts)
+        where = _where(target)
+        s = feed.structure(target, score, "taste", where, FEED, taste_bursts)
         found = _views(s)
         assert found["Rom"]["best"] == found["Rom"]["picks"] == [best]
 
@@ -967,56 +937,29 @@ class TestLastFeed:
 class TestParts:
     """A scope splits a year by its grouping."""
 
-    def test_trips_and_homes_split_the_year(self, trip_years):
-        """Each photo lies in one trip or one home; a part under min_photos goes."""
-        target = trip_years[max(trip_years)]
-        s = _structure(target)
-        found = [
-            p for by in ("trip", "home") for p in feed.parts(s, Scope("s", by, 1, 10))
-        ]
-        assert (np.sum([mask for _, mask, _ in found], axis=0) == 1).all()
-        sizes = [int(mask.sum()) for _, mask, _ in found[: len(s.trips)]]
+    def test_trips_and_places_split_the_year(self, trip_years):
+        """Each photo with a position lies in one part; a small part goes."""
+        s = _structure(trip_years[max(trip_years)])
+        trips = feed.parts(s, Scope("s", "trip", 1, 10))
+        places = feed.parts(s, Scope("s", "place", 1, 10))
+        found = np.sum([mask for _, mask, _ in trips + places], axis=0)
+        known = (s.where["trip"] != "") | s.target.meta["lat"].notna().to_numpy()
+        assert (found == known.to_numpy()).all()
+        sizes = [int(mask.sum()) for _, mask, _ in trips]
         cut = Scope("s", "trip", max(sizes), 10)
         assert len(feed.parts(s, cut)) == sizes.count(max(sizes))
 
     def test_a_result_counts_the_favorites_of_its_part(self, trip_years):
-        """The favorites of a trip and a home result are those of the part only."""
+        """The favorites of a trip and a place result are those of the part only."""
         target = trip_years[max(trip_years)]
         s = _structure(target)
-        scopes = [Scope("trips", "trip", 1, 10), Scope("homes", "home", 1, 10)]
-        counts = [r["favorites"] for r in feed.year_results(s, scopes)[0]]
+        scopes = [Scope("trips", "trip", 1, 10), Scope("places", "place", 1, 10)]
+        counts = [r["favorites"] for r in feed.make_results(s, scopes)[0]]
         masks = [mask for scope in scopes for _, mask, _ in feed.parts(s, scope)]
         assert counts == [int((mask & target.favorite).sum()) for mask in masks]
-        assert sum(counts) == int(target.favorite.sum()) > max(counts)
+        assert max(counts) > 0
 
-    def test_a_trip_abroad_has_the_country_as_place(self, trip_years, trip_library):
-        """A trip in the country of the home keeps the name of its town."""
-        target = trip_years[max(trip_years)]
-        s = _structure(target)
-        found = {
-            key: extra["place"]
-            for key, _, extra in feed.parts(s, Scope("trips", "trip", 1, 10))
-        }
-        truth = [
-            t for t in trip_library[1]["trips"] if t["start"][:4] == str(target.year)
-        ]
-        assert {t["country"] for t in truth} == {"Homeland", "Farland"}
-        assert found == {
-            t["start"]: t["place"] if t["country"] == "Homeland" else "Farland"
-            for t in truth
-        }
-
-    def test_without_a_known_home_country_a_trip_keeps_its_town(self, trip_years):
-        """An export without the country of the home names no country."""
-        target = trip_years[max(trip_years)]
-        s = _structure(target)
-        meta = target.meta.copy()
-        meta.loc[s.home >= 0, "country"] = ""
-        s = _structure(replace(target, meta=meta))
-        found = feed.parts(s, Scope("trips", "trip", 1, 10))
-        assert all(extra["place"].startswith("Trip town") for _, _, extra in found)
-
-    @pytest.mark.parametrize("by", ["year", "home"])
+    @pytest.mark.parametrize("by", ["year", "place"])
     def test_keys_stay_when_photos_go(self, trip_years, by):
         """Removing photos of a part keeps the key of the part."""
         target = trip_years[max(trip_years)]
@@ -1028,42 +971,51 @@ class TestParts:
         after = feed.parts(_structure(_drop(target, keep)), scope)
         assert [k for k, _, _ in after] == [key]
 
-    def test_trip_key_stays_while_its_first_day_stays(self, trip_years):
-        """Removing photos after the first day of a trip keeps its key."""
+    def test_places_have_a_hashed_key(self, trip_years):
+        """The key holds the year and a hash of the town."""
         target = trip_years[max(trip_years)]
-        scope = Scope("s", "trip", 1, 10)
-        s = _structure(target, variant("moment"))
-        key, mask, _ = max(feed.parts(s, scope), key=lambda part: int(part[1].sum()))
-        later = np.flatnonzero(mask & (s.day != key))
-        keep = np.ones(len(mask), dtype=bool)
-        keep[later[1::2]] = False
-        after = feed.parts(_structure(_drop(target, keep), variant("moment")), scope)
-        assert key in {k for k, _, _ in after}
-
-    def test_homes_have_a_hashed_key(self, trip_years):
-        """The key holds the year and a hash of the name, else of the cell."""
-        target = trip_years[max(trip_years)]
-        scope = Scope("s", "home", 1, 10)
+        scope = Scope("s", "place", 1, 10)
         keys = set()
-        for place in ("Rom", "Paris", ""):
-            meta = target.meta.assign(place=place, country="")
-            s = _structure(replace(target, meta=meta))
-            ((key, _, extra),) = feed.parts(s, scope)
+        for town in ("Rom", "Paris"):
+            meta = target.meta.assign(place=town)
+            ((key, _, extra),) = feed.parts(
+                _structure(replace(target, meta=meta)), scope
+            )
             assert re.fullmatch(rf"{target.year}-[0-9a-f]{{12}}", key)
-            assert extra == {"place": place}
+            assert extra == {"place": town}
             keys.add(key)
-        assert len(keys) == 3
+        assert len(keys) == 2
 
-    def test_two_homes_with_one_name_have_two_keys(self, trip_years):
-        """Homes with the same place name stay two results."""
-        target = trip_years[max(trip_years)]
-        s = _structure(replace(target, meta=target.meta.assign(place="Rom")))
-        rows = np.flatnonzero(s.home == 0)
-        half = s.home.copy()
-        half[rows[1::2]] = 1
-        s = replace(s, homes=(*s.homes, (10.0, 10.0)), home=half)
-        found = feed.parts(s, Scope("s", "home", 1, 10))
-        assert len({key for key, _, _ in found}) == 2
+
+class TestJoin:
+    """The years of a library in one structure."""
+
+    def test_each_year_keeps_its_results(self, years):
+        """The year results of the joined years are those of each year alone."""
+        alone = [_structure(y) for y in years.values()]
+        scopes = [Scope("year", "year", 1, 10)]
+        results, table = feed.make_results(feed.join(alone), scopes)
+        single = [feed.make_results(s, scopes) for s in alone]
+        assert results == [r for found, _ in single for r in found]
+        pd.testing.assert_frame_equal(table, feed.photo_table([t for _, t in single]))
+
+    def test_a_trip_over_new_year_is_one_result(self, years):
+        """The result has the days of both years and the year of its end."""
+        first, second = (years[y] for y in sorted(years)[:2])
+        held = []
+        for target, rows in ((first, slice(-9, None)), (second, slice(9))):
+            s = _structure(target)
+            trip = np.full(len(s.score), "", dtype=object)
+            trip[np.argsort(s.day, kind="stable")[rows]] = "a"
+            held.append(replace(s, where=s.where.assign(trip=trip, name="Farland")))
+        scope = Scope("trips", "trip", 1, 100)
+        ((result,), table) = feed.make_results(feed.join(held), [scope])
+        assert (result["photos"], result["year"]) == (18, second.year)
+        assert result["start"][:4] == str(first.year)
+        assert result["end"][:4] == str(second.year)
+        shown = set(table["fileid"])
+        assert shown & set(first.fileid)
+        assert shown & set(second.fileid)
 
 
 class TestMakeFeed:
@@ -1193,7 +1145,7 @@ class TestMakeFeed:
         manifest = manifest.assign(feed_favorite=fed)
         tested, trained = [], []
 
-        def verdict(state, name, config, feed, years, books, *rest):
+        def verdict(state, name, config, feed, years, where, books, *rest):
             tested.append(books)
             return PASS
 
@@ -1217,8 +1169,8 @@ class TestMakeFeed:
         root, params, years = home
         seen, trained = [], []
 
-        def spy(state, name, config, feed, years, books, model, today, check):
-            seen.append((name, books, check))
+        def spy(state, name, config, feed, years, where, books, *rest):
+            seen.append((name, books, rest[-1]))
             return PASS
 
         def fit(train, config):
@@ -1242,7 +1194,7 @@ class TestMakeFeed:
         root, _, years = home
         loaded = []
 
-        def check(found, config, feed_params, rules):
+        def check(found, config, feed_params, where):
             loaded.extend(found.values())
             return {"decision": {"pass": False}}
 
@@ -1253,7 +1205,10 @@ class TestMakeFeed:
             con.execute("DELETE FROM photo WHERE fileid = ?", (int(target.fileid[0]),))
             con.commit()
         states = _states(years, {years[0]: 1})
-        run.taste(root, "moment", {}, FEED, states, years[:3], MODEL, TODAY, True)
+        where = pd.DataFrame()
+        run.taste(
+            root, "moment", {}, FEED, states, where, years[:3], MODEL, TODAY, True
+        )
         assert [y.year for y in loaded] == years[:3]
         assert target.fileid[0] in loaded[0].missing
 
@@ -1329,17 +1284,6 @@ class TestMakeFeed:
         assert len(results) == 2 * len(years)
         assert all(r["open"] is (r["year"] == years[1]) for r in results)
 
-    def test_open_trips_follow_the_gap_of_the_trip_rule(self, home, monkeypatch):
-        """make_feed hands the max_gap_days of the variant to is_open."""
-        root, _, years = home
-        gaps = []
-        monkeypatch.setattr(
-            run, "is_open", lambda r, today, gap: gaps.append(gap) or False
-        )
-        assert _make(root, years) == 0
-        assert gaps
-        assert set(gaps) == {variant("moment")["trips"]["max_gap_days"]}
-
     def test_files_follow_the_golden_lists(self, home):
         """photos.tsv and results.json hold the columns and keys of golden/."""
         root, _, years = home
@@ -1405,39 +1349,29 @@ class TestMakeFeed:
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert not any(r["open"] for r in summary["results"])
 
-    def test_the_feed_and_the_check_share_the_homes_of_the_manifest(
+    def test_the_feed_and_the_check_share_the_trips_of_the_manifest(
         self, trip_library, src, tmp_path, monkeypatch
     ):
-        """Both get the home from the manifest of all years, also without an index.
-
-        The second year holds only a January far away; its home stays.
-        """
+        """Both get the trips of the manifest of all years, also without an index."""
         lib, truth = trip_library
         manifest = data.read_manifest(lib / "manifest.tsv")
-        first, second = truth["years"][:2]
-        early = manifest["datetaken"] < f"{second}-02-01"
-        manifest = manifest[early & manifest["year"].isin([first, second])].copy()
-        manifest.loc[manifest["year"] == second, ["lat", "lon"]] = [28.3, -16.6]
-        built, checked = {}, {}
+        found = []
         monkeypatch.setattr(run, "MAX_MISSING", 1.0)
         monkeypatch.setattr(run, "report", lambda name, result: "report")
         monkeypatch.setattr(
-            run, "taste_check", lambda y, c, f, rules: checked.update(rules) or {}
+            run, "taste_check", lambda y, c, f, where: found.append(where) or {}
         )
         build = run.structure
-
-        def spy(target, score, kind, rule, feed_params, bursts):
-            built[target.year] = rule
-            return build(target, score, kind, rule, feed_params, bursts)
-
-        monkeypatch.setattr(run, "structure", spy)
+        monkeypatch.setattr(
+            run, "structure", lambda *args: found.append(args[3]) or build(*args)
+        )
         params = {"window": {}, "variant": "moment"}
-        assert run._feed(manifest, params, src, tmp_path, MODEL, _scopes(), True) == 0
-        assert list(built) == [first, second]
-        assert checked == {y: built[y] for y in checked} != {}
-        for rule in built.values():
-            assert len(rule.homes) == 1
-            assert rule.homes[0] == pytest.approx(truth["home"], abs=0.1)
+        scopes = [Scope("trips", "trip", 1, 25)]
+        assert run._feed(manifest, params, src, tmp_path, MODEL, scopes, True) == 0
+        assert len(found) == 1 + len(truth["years"])
+        assert all(where is found[0] for where in found)
+        starts = {t["start"] for t in truth["trips"]}
+        assert set(found[0]["trip"]) - {""} == starts
 
     def test_index_in_another_directory(self, home, library, tmp_path, monkeypatch):
         """PHOTOSIEVE_INDEX_DIR moves the index out of the state directory."""

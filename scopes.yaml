@@ -9,5 +9,5 @@ scopes:
   share: 25
 - name: places
   by: place
-  min_photos: 50
+  min_photos: 20
   share: 25

@@ -1,5 +1,5 @@
 [
-{"case": "the template", "content": {"scopes": [{"name": "year", "by": "year", "min_photos": 1, "share": 10}, {"name": "trips", "by": "trip", "min_photos": 20, "share": 25}, {"name": "places", "by": "place", "min_photos": 50, "share": 25}]}, "ok": true},
+{"case": "the template", "content": {"scopes": [{"name": "year", "by": "year", "min_photos": 1, "share": 10}, {"name": "trips", "by": "trip", "min_photos": 20, "share": 25}, {"name": "places", "by": "place", "min_photos": 20, "share": 25}]}, "ok": true},
 {"case": "no key takes the template", "content": {}, "ok": true},
 {"case": "bounds", "content": {"scopes": [{"name": "trips", "by": "trip", "min_photos": 1, "share": 1}, {"name": "b", "by": "trip", "min_photos": 1000000000, "share": 100}]}, "ok": true},
 {"case": "no scope", "content": {"scopes": []}, "ok": false},

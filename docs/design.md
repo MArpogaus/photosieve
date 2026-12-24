@@ -474,13 +474,15 @@ of the scopes or the delete of photos.
   position or lie at one of its places. A shared photo makes no trip and no
   place. Photos at home during a trip stay out.
 - A run with fewer photos than the smallest `min_photos` of the trip
-  scopes is no trip. Its photos belong to their places.
+  scopes is no trip. Its photos belong to their places. Without a trip
+  scope, there are no trips.
 - A place collection holds the photos of one town and year outside
   trips. A photo without a position outside trips is only in its year.
 - The numbers are constants of `trips.py`. They come from planted lives
   in `test/test_trips.py`.
 - Limits: a move of more than 50 km looks like a trip until the new town
-  has 6 months. Two towns with one name are one place collection.
+  has 6 months. A town that a long trip visits in 6 different months is regular, so
+  it splits the trip. Two towns with one name are one place collection.
 - An event is one month of a trip, or one day outside trips. The motives form
   inside one event (4.2). Their distances need the square of the photos of
   an event, so the months keep a long trip within the memory limit.

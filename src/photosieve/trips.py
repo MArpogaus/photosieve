@@ -65,12 +65,12 @@ def _regular(own: pd.DataFrame, n: int) -> np.ndarray:
     return regular
 
 
-def _runs(away: pd.DataFrame, homes_before: np.ndarray) -> np.ndarray:
+def _runs(away: pd.DataFrame, regular_before: np.ndarray) -> np.ndarray:
     gap = away["datetaken"].diff().dt.total_seconds().to_numpy() / 86400
     km = np.minimum(away["km"], away["km"].shift()).to_numpy()
     limit = np.where(km < NEAR_KM, 0.5, np.minimum(MAX_GAP_DAYS, 3 + km / 1000))
-    via_home = np.diff(homes_before, prepend=0) > 0
-    limit = np.where(via_home, np.minimum(1.0, km / 200), limit)
+    via_regular = np.diff(regular_before, prepend=0) > 0
+    limit = np.where(via_regular, np.minimum(1.0, km / 200), limit)
     return np.cumsum(gap > limit)
 
 
@@ -86,14 +86,13 @@ def _trip_name(
 ) -> str:
     share = run["place"].value_counts(normalize=True).sort_index()
     town = towns.get(share.idxmax(), "")
-    if share.max() >= MAIN_SHARE:
-        return town
     known = run.loc[run["country"] != "", "country"]
     country = known.value_counts().sort_index().idxmax() if len(known) else ""
-    here = np.flatnonzero(
-        regular[:, run["month"].min() : run["month"].max() + 1].any(1)
-    )
-    return town if country in {countries.get(i, "") for i in here} else country or town
+    months = regular[:, run["month"].min() : run["month"].max() + 1]
+    everyday = countries.reindex(np.flatnonzero(months.any(axis=1)))
+    if share.max() >= MAIN_SHARE or country in set(everyday):
+        return town or country
+    return country or town
 
 
 def _add_trips(
@@ -106,14 +105,15 @@ def _add_trips(
     for i in np.flatnonzero(regular.any(axis=1)):
         on = regular[i, month]
         km[on] = np.minimum(km[on], distance_km(*centres[i], lat[on], lon[on]))
-    home = regular[own["place"], month]
-    away = own.assign(km=km)[~home]
+    everyday = regular[own["place"], month]
+    away = own.assign(km=km)[~everyday]
     countries = _names(own, "place", "country")
     taken, shown = photos["datetaken"], photos["preview"] != ""
-    for _, run in away.groupby(_runs(away, np.cumsum(home)[~home])):
+    for _, run in away.groupby(_runs(away, np.cumsum(everyday)[~everyday])):
         first, last = run["datetaken"].iloc[0], run["datetaken"].iloc[-1]
         night = pd.Timedelta(hours=NIGHT_END_H)
         one_day = (first - night).date() == (last - night).date()
+        one_day |= first.date() == last.date()
         if one_day and run["place"].value_counts(normalize=True).max() >= MAIN_SHARE:
             continue
         inside = taken.between(first, last)
@@ -185,10 +185,10 @@ def locate(manifest: pd.DataFrame, min_photos: int | None) -> pd.DataFrame:
         One row per photo with the index ``fileid`` and ``PLACE_COLUMNS``:
         ``trip`` is the key of the trip, its first date, with ``-2`` for a
         second trip of that date. ``town`` is the name of the place of a
-        photo outside trips. ``name`` is the name of the trip: the town with
-        ``MAIN_SHARE`` of its photos, else its country, or its main town
-        when a regular place lies in that country. Each is empty when there
-        is none.
+        photo outside trips, the most frequent one of its year. ``name`` is
+        the name of the trip: the town with ``MAIN_SHARE`` of its photos,
+        else its country, or its main town when a regular place lies in that
+        country. Each is empty when there is none.
     """
     photos = manifest.sort_values(["datetaken", "fileid"]).reset_index(drop=True)
     found = pd.DataFrame("", index=photos.index, columns=list(PLACE_COLUMNS))
@@ -205,7 +205,10 @@ def locate(manifest: pd.DataFrame, min_photos: int | None) -> pd.DataFrame:
         near, km = _nearest(shared["lat"].to_numpy(), shared["lon"].to_numpy(), centres)
         place[shared.index] = np.where(km <= RADIUS_KM, near, -1)
         towns = _names(own, "place", "town")
-        found["town"] = place.map(towns).fillna("")
+        by_year = place * 10_000 + photos["datetaken"].dt.year
+        names = _names(own.assign(by_year=by_year), "by_year", "town")
+        town = by_year.map(names).astype(object)
+        found["town"] = town.fillna(place.map(towns).astype(object)).fillna("")
         if min_photos is not None:
             _add_trips(found, photos, own, place, centres, towns, min_photos)
     return found.set_index(photos["fileid"])

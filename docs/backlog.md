@@ -198,9 +198,9 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
 - A new target `feed` runs for one user in the state directory of that
   user. It reads the manifest and `scopes.yaml`, and writes
   `feed/results.json` and `feed/photos.tsv`.
-- A scope has a name, a grouping (`year`, `trip` or `home`),
+- A scope has a name, a grouping (`year`, `trip` or `place`),
   a minimum of photos and its views. A scope makes one result per
-  year, trip or home.
+  year, trip or place.
 - There are 3 views. `picks` is a share of the motives. `best` is the top photo of each motive. `delete` is the
   other own photos of each burst, without favorites. The top own photo
   of each burst stays, also when a shared photo is better.
@@ -209,7 +209,7 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
 - The score is the taste score when the last taste check of the user
   passed. Else it is a quality score from sharpness, exposure and faces.
 - A result id holds the scope and the key of its group, so it stays
-  across runs. The key of a home is a hash of its name.
+  across runs. The key of a place is a hash of its name.
 - The collections `year` and `trips` stay until the follow-up of step 8
   replaces their pages.
 
@@ -284,15 +284,13 @@ Done 2026-12-22, in the pull requests `cloud/feed-engine` and
 `cloud/feed-pages` of rueckschau. With the new baseline `quality`, the
 margin of the synthetic taste check moves from +0.167 to +0.183.
 
-- Home and trips come from the own photos of the user. Shared photos
-  join by date.
 - One quality score for the feed and the taste check. A face adds a
   small bonus, not a third of the score.
 - A photo without an index row drops out; its year keeps its results.
 - The tops of each motive and burst come once per year; each result
   filters them. So one photo has one verdict.
 - The engine marks a result of a period that has not ended "Still growing"
-  (key `open`). A trip stays open until `max_gap_days` + 1 days after
+  (key `open`). A trip stays open until 3 days after
   its last day. The app shows it without Save and Hide until the period
   ends and refuses both on the server. Photo actions still work.
 
@@ -343,13 +341,21 @@ Contract 7.
 - A part takes its picks and best photos from its own photos and from the
   keepers of its candidates. So a trip never loses a motive whose top
   photo is from the day before.
-- The homes of a year come from the 12 months that end at the last own
-  GPS photo of the year.
 - A photo with an unknown size is no delete candidate and no keeper.
 - `feed/photos.tsv` holds the etags of each candidate and its keeper.
   The app compares them at the click.
 - In rueckschau, the index leaves time for the feeds, and the oldest
   taste check goes first. A restored photo comes back into the feed.
+
+### 14. Places and trips (both)
+
+Done 2026-12-24. `docs/design.md` 4.4 holds the rules. Contract 10.
+
+- A place needs no setting for a home. A trip can have more than one place and
+  can span New Year.
+- In rueckschau, a saved result keeps the link to its album, and a click
+  adds its new picks. The feed groups the results by year and lists the
+  hidden ones.
 
 The user keeps two repositories for now (2026-12-22). The run on the
 real library comes after this step and before step 5. It sets the values
@@ -392,9 +398,10 @@ of `params/feed.yaml`.
   turns the feed off. No page shows them, but the host keeps their features.
 - **Stops of a trip.** Split a long trip by its towns or countries, and
   spread the picks over the stops.
-- **Stable trip key.** Today a trip keeps its id while its first day
-  keeps its photos. A key that survives the delete of that day keeps
-  the saved and hidden state of the trip.
+- **Stable trip key.** The key of a trip is its first date. The app finds the
+  decision of a trip again when an earlier photo moves that date. It loses the
+  decision when the photos of the first day go. A key that survives this
+  keeps the saved and hidden state of the trip.
 - **Feed pages redesign.** The user plans a new design of the feed
   pages. Open points:
   - undo of a photo hide;

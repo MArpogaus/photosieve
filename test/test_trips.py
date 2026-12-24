@@ -93,6 +93,10 @@ WEEKENDS = pd.date_range("2023-02-04", periods=39, freq="7D")
 SCENARIOS = {
     "commuter": ([_span("2023-01-05", 700, WORK, step=7)], []),
     "a day at the zoo": ([_span("2023-05-10", 1, ZOO)], []),
+    "an outing from 4 to 16 o'clock": (
+        [_span("2023-05-10", 1, ZOO, hour=4), _span("2023-05-10", 1, ZOO, hour=16)],
+        [],
+    ),
     "a party past midnight": ([_span("2023-05-10", 1, WORK, n=50, hour=21)], []),
     "two outings of one weekend": (
         [_span("2023-05-13", 1, NEAR_A), _span("2023-05-14", 1, NEAR_B)],
@@ -220,6 +224,32 @@ class TestLocate:
         """The country names a trip only when no regular place lies there."""
         stops = [_span("2023-05-10", 2, ZOO), _span("2023-05-12", 3, PARTNER)]
         assert _found(_daily(), *stops)[0][0][2] == "Partner"
+
+    def test_a_trip_without_a_town_has_its_country(self):
+        """Memories knows no town for a remote position."""
+        rows = _span("2023-05-10", 5, CITY)
+        found, _ = _found(_daily(), [{**r, "place": ""} for r in rows])
+        assert found[0][2] == "Farland"
+
+    def test_a_place_keeps_its_name_in_a_closed_year(self):
+        """The photos of a later year name the place of that year only."""
+        rows = _daily(months=24)
+        for row in rows[-70:]:
+            row["place"] = "Suburb"
+        _, out = _found(rows)
+        assert out.groupby(out["datetaken"].dt.year)["town"].unique().map(
+            list
+        ).tolist() == [
+            ["Hometown"],
+            ["Suburb"],
+        ]
+
+    @pytest.mark.filterwarnings("error")
+    def test_photos_without_any_name(self):
+        """Without the places of Memories there is no town."""
+        rows = [{**r, "place": "", "country": ""} for r in _daily()]
+        _, out = _found(rows)
+        assert (out["town"] == "").all()
 
     def test_without_own_positions_there_is_no_place(self):
         """No own photo has a position: nothing is found."""

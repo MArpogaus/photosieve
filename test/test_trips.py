@@ -22,6 +22,7 @@ HOMETOWN = _town("Hometown", 0)
 WORK = _town("Work", 25)
 ZOO = _town("Zoo", 100)
 NEAR_A, NEAR_B = _town("Hill", 30), _town("Lake", -30)
+SUBURB, OUTSKIRTS = _town("Suburb", 8), _town("Outskirts", -13)
 PARTNER = _town("Partner", 200)
 CITY = _town("City", 1500, "Farland")
 ROUTE = [_town(f"Stop {i}", 1000 + 40 * i, "Farland") for i in range(80)]
@@ -101,6 +102,18 @@ SCENARIOS = {
     "two outings of one weekend": (
         [_span("2023-05-13", 1, NEAR_A), _span("2023-05-14", 1, NEAR_B)],
         [],
+    ),
+    "a night at home between two outings": (
+        [
+            _span("2023-05-13", 1, ZOO, hour=18),
+            _span("2023-05-13", 1, HOMETOWN, n=1, hour=22),
+            _span("2023-05-14", 1, ZOO, hour=9),
+        ],
+        [],
+    ),
+    "an outing the day before a far trip": (
+        [_span("2023-05-09", 1, NEAR_A, hour=12), _span("2023-05-10", 7, CITY)],
+        [("2023-05-10", "2023-05-16", "City")],
     ),
     "a week in one city": (
         [_span("2023-05-10", 7, CITY)],
@@ -197,16 +210,30 @@ class TestLocate:
         spans[1][0]["preview"] = ""
         assert _found(*spans, min_photos=10)[0] == []
 
-    def test_two_trips_of_one_date_have_two_keys(self):
+    def test_a_place_reaches_10_km(self):
+        """An own photo farther away makes a place, a shared one does not."""
+        near = _span("2023-05-10", 1, SUBURB)
+        shared = _span("2023-05-10", 1, OUTSKIRTS, own=False)
+        _, out = _found(_daily(), near, shared)
+        assert out["town"].tolist()[-10:] == ["Hometown"] * 5 + [""] * 5
+        _, out = _found(_daily(), _span("2023-05-10", 1, OUTSKIRTS))
+        assert out["town"].iloc[-1] == "Outskirts"
+
+    def test_trips_of_one_date_have_their_own_keys(self):
         """The second trip of a date gets the suffix -2."""
         spans = [
-            _span("2023-05-10", 1, ZOO, hour=0),
-            _span("2023-05-10", 1, NEAR_A, hour=2),
-            _span("2023-05-10", 1, NEAR_B, hour=17),
-            _span("2023-05-10", 1, NEAR_A, hour=20),
-        ]
+            _span("2023-05-10", 1, pos, hour=hour)
+            for hour, pos in {
+                0: NEAR_B, 2: NEAR_A, 5: HOMETOWN, 9: NEAR_B, 11: NEAR_A,
+                14: HOMETOWN, 18: NEAR_B, 20: NEAR_A,
+            }.items()
+        ]  # fmt: skip
         found, _ = _found(_daily(), *spans)
-        assert [key for key, _, _ in found] == ["2023-05-10", "2023-05-10-2"]
+        assert [key for key, _, _ in found] == [
+            "2023-05-10",
+            "2023-05-10-2",
+            "2023-05-10-3",
+        ]
 
     def test_later_photos_keep_the_keys(self):
         """A trip keeps its key while the library grows."""

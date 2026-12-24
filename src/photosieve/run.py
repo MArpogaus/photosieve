@@ -346,7 +346,7 @@ def taste(
 
 
 def _years_of(result: dict) -> range:
-    return range(int(result["start"][:4]), int(result["end"][:4]) + 1)
+    return range(int(result["key"][:4]), int(result["end"][:4]) + 1)
 
 
 def _last_years(state: Path) -> set[int]:

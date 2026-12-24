@@ -545,3 +545,9 @@ class TestTerm:
         assert _rows(home) == 4
         run.index_photos(manifest, {"years": [year]}, feats, home)
         assert _rows(home) == n
+
+
+def test_a_trip_waits_for_the_year_of_its_key():
+    """Its first year counts before the index holds a photo of it."""
+    trip = {"key": "2019-12-30-2", "start": "2020-01-02", "end": "2020-01-29"}
+    assert list(run._years_of(trip)) == [2019, 2020]

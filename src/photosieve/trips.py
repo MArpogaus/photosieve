@@ -4,9 +4,9 @@
 A place is a cluster of positions within ``RADIUS_KM`` of its centre. A
 place with photos in many months is regular for that time: it is a place of
 everyday life, found without a setting. A trip is a run of photos away from
-each regular place in one time frame. It spans a night or leads to more
-than one place. All other photos belong to their place. An event is one
-month of a trip, or one day outside trips.
+each regular place in one time frame. It spans a night, or no place
+holds ``MAIN_SHARE`` of its photos. All other photos belong to their place.
+An event is one month of a trip, or one day outside trips.
 """
 
 # %% Imports
@@ -165,7 +165,7 @@ def locate(manifest: pd.DataFrame, min_photos: int | None) -> pd.DataFrame:
        a regular place in between, it is the time that a way home and back
        takes, at most 1 day. Such a photo within less time comes from
        another person. Else the limit is 12 hours within ``NEAR_KM``, and
-       3 days plus 1 day per 1000 km farther away.
+       3 days plus 1 day per 1000 km farther away, at most ``MAX_GAP_DAYS``.
     4. A run is a trip when it spans a night, or when no place holds
        ``MAIN_SHARE`` of its photos.
     5. A photo between the first and the last photo of a trip joins it when

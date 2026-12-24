@@ -117,7 +117,7 @@ with one entry per result:
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
 | `views` | Number of photos per view: `picks`, `best` and `delete`. |
-| `open` | True while a later run can still add photos: a year or a home until the year ends, a trip until `max_gap_days` + 1 days after its last day. Each result of a year is also open while the index lacks photos of the year. The app shows such a result as "so far". |
+| `open` | True while a later run can still add photos: a year or a home until the year ends, a trip until `max_gap_days` + 1 days after its last day. Each result of a year is also open while the index lacks photos of the year. The app shows such a result as "Still growing". |
 | `place` | Place name, for trips and homes only. For a trip to a country without a home, it is the name of the country. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,

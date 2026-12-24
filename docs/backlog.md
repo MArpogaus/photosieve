@@ -291,7 +291,7 @@ margin of the synthetic taste check moves from +0.167 to +0.183.
 - A photo without an index row drops out; its year keeps its results.
 - The tops of each motive and burst come once per year; each result
   filters them. So one photo has one verdict.
-- The engine marks a result of a period that has not ended "so far"
+- The engine marks a result of a period that has not ended "Still growing"
   (key `open`). A trip stays open until `max_gap_days` + 1 days after
   its last day. The app shows it without Save and Hide until the period
   ends and refuses both on the server. Photo actions still work.

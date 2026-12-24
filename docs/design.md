@@ -310,7 +310,7 @@ year or a home stays open until the year ends. A trip stays open while an away d
 `max_gap_days` + 1 days after its last day. Each result of a year is
 also open while the index lacks a photo of the year that has a preview.
 A preview that the index could not read has a row, so it keeps no result
-open. The app shows an open result as "so far" and offers no
+open. The app shows an open result as "Still growing" and offers no
 save or hide until the next run closes it. Its id stays, so the closed
 result replaces it.
 

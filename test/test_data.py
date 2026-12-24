@@ -16,7 +16,7 @@ def _rel(fileid: int, name: str = "1024-768.jpg") -> str:
 
 ROW = [
     "5", "e1", "2024", "2024-05-01 12:00:00", "1714557600", "4000", "3000",
-    "", "", "f", _rel(5), "0", "0", "", "t", "f",
+    "", "", "f", _rel(5), "0", "0", "", "t", "f", "",
 ]  # fmt: skip
 
 
@@ -32,7 +32,7 @@ class TestReadManifest:
         """Fields get their types; ``t`` is a favorite, ``f`` a shared photo."""
         row = list(ROW)
         row[7:10] = ["47.5", "8.25", "t"]
-        row[13:16] = ["São Miguel", "f", "t"]
+        row[13:] = ["São Miguel", "f", "t", "Portugal"]
         other = [_rel(6) if v == _rel(5) else v for v in ROW]
         other[0] = "6"
         df = data.read_manifest(_write(tmp_path / "m.tsv", [row, other]))
@@ -42,6 +42,7 @@ class TestReadManifest:
         assert df["feed_favorite"].tolist() == [True, False]
         assert df.loc[0, "lat"] == 47.5
         assert df.loc[0, "place"] == "São Miguel"
+        assert df["country"].tolist() == ["Portugal", ""]
         assert df.loc[0, "datetaken"] == pd.Timestamp("2024-05-01 12:00:00")
 
     def test_missing_values(self, tmp_path):

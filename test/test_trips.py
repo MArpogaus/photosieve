@@ -1,4 +1,4 @@
-"""Tests of photosieve.trips and the event selection."""
+"""Tests of photosieve.trips."""
 
 import numpy as np
 import pandas as pd
@@ -6,7 +6,6 @@ import pytest
 import simulations
 
 from photosieve import data, trips
-from photosieve.models import select_events
 
 HOME = (50.0, 10.0)
 AWAY = (41.15, -8.6)
@@ -61,9 +60,9 @@ class TestConfig:
     def test_params_override_the_variant(self):
         """Keys of params.yaml win; the others keep the variant's values."""
         config = {"select": {}, "trips": {"away_km": 50, "min_days": 2}}
-        merged = trips.with_overrides(config, {"trips": {"home": [47.1, 8.2]}})
+        merged = trips.with_overrides(config, {"trips": {"home_months": 4}})
         rule = trips.TripRule.from_config(merged)
-        assert rule == trips.TripRule(away_km=50, min_days=2, home=(47.1, 8.2))
+        assert rule == trips.TripRule(away_km=50, min_days=2, home_months=4)
         assert config["trips"] == {"away_km": 50, "min_days": 2}
 
     def test_no_block_keeps_the_defaults(self):
@@ -86,30 +85,44 @@ class TestHome:
                 ("2024-06-02", AWAY, 20),
             ]
         )
-        lat, lon = trips.home(meta, 0.1)
+        ((lat, lon),) = trips.homes(meta, trips.TripRule())
         assert trips.distance_km(lat, lon, *HOME) < 1
 
     def test_months_beat_a_long_holiday(self):
         """Home photos in 3 months beat 14 holiday days in one month."""
         home_days = [(f"2024-{m:02d}-0{d}", HOME, 1) for m in (1, 5, 9) for d in (1, 2)]
         holiday = [(f"2024-07-{d:02d}", AWAY, 3) for d in range(1, 15)]
-        lat, lon = trips.home(_meta(home_days + holiday), 0.1)
+        ((lat, lon),) = trips.homes(_meta(home_days + holiday), trips.TripRule())
         assert trips.distance_km(lat, lon, *HOME) < 1
 
     def test_tie_goes_to_more_photos(self):
         """Same months and days: the cell with more photos is home."""
         meta = _meta([("2024-01-01", HOME, 2), ("2024-01-02", AWAY, 3)])
-        lat, lon = trips.home(meta, 0.1)
+        ((lat, lon),) = trips.homes(meta, trips.TripRule())
         assert trips.distance_km(lat, lon, *AWAY) < 1
 
     def test_no_gps(self):
         """Without positions there is no home."""
-        assert trips.home(_meta([("2024-01-01", None, 3)]), 0.1) is None
+        assert trips.homes(_meta([("2024-01-01", None, 3)]), trips.TripRule()) == ()
+
+    def test_a_second_home_needs_enough_months(self):
+        """A cell far away is a home with photos in 6 of the 12 months, not in 5."""
+        for months, n in ((5, 1), (6, 2)):
+            days = _monthly(2024, HOME) + _monthly(2024, AWAY, range(1, months + 1), 20)
+            found = trips.homes(_meta(days), trips.TripRule())
+            assert len(found) == n
+            assert trips.distance_km(*found[0], *HOME) < 1
+
+    def test_a_cell_next_to_a_home_is_no_second_home(self):
+        """Photos in 12 months 20 km away belong to the home."""
+        near = (HOME[0] + 0.18, HOME[1])
+        days = _monthly(2024, HOME) + _monthly(2024, near, day=20)
+        assert len(trips.homes(_meta(days), trips.TripRule())) == 1
 
     def test_planted_home(self, planted):
         """The generator's home is found within a few km."""
         meta, truth = planted
-        lat, lon = trips.home(meta, 0.1)
+        ((lat, lon),) = trips.homes(meta, trips.TripRule())
         assert trips.distance_km(lat, lon, *truth["home"]) < 3
 
 
@@ -131,9 +144,9 @@ class TestYearRule:
     def _home(self, manifest, year=2024):
         rule = trips.year_rule(manifest, year, self.RULE)
         assert rule.max_gap_days == 3
-        if rule.home is None:
+        if not rule.homes:
             return None
-        return min((HOME, AWAY), key=lambda p: trips.distance_km(*rule.home, *p))
+        return min((HOME, AWAY), key=lambda p: trips.distance_km(*rule.homes[0], *p))
 
     def test_a_holiday_in_january_is_no_home(self):
         """The photos of the year before outweigh a year that starts away."""
@@ -177,23 +190,18 @@ class TestYearRule:
         manifest = _manifest([*_monthly(2023, HOME), ("2024-02-01", None, 3)])
         assert self._home(manifest) is None
 
-    def test_a_fixed_home_stays(self):
-        """The home of params.yaml wins over the estimate."""
-        rule = trips.TripRule(home=AWAY)
-        assert trips.year_rule(_manifest(_monthly(2024, HOME)), 2024, rule) == rule
-
 
 class TestDetect:
     """Trip detection."""
 
     def test_recovers_planted_trips(self, planted):
-        """Start, end and place of every planted trip, nothing else."""
+        """Start and end of every planted trip, nothing else."""
         meta, truth = planted
         rule = trips.year_rule(meta, 2023, trips.TripRule())
         found = trips.detect(meta, rule)
         days = pd.to_datetime(found["end"]) - pd.to_datetime(found["start"])
-        got = list(zip(found["start"], days.dt.days + 1, found["place"], strict=True))
-        assert got == [(t["start"], t["days"], t["place"]) for t in truth["trips"]]
+        got = list(zip(found["start"], days.dt.days + 1, strict=True))
+        assert got == [(t["start"], t["days"]) for t in truth["trips"]]
 
     def test_gap_without_gps_joins(self):
         """A day without GPS photos between away days stays in the trip."""
@@ -206,9 +214,9 @@ class TestDetect:
                 ("2024-03-10", HOME, 5),
             ]
         )
-        found = trips.detect(meta, trips.TripRule(home=HOME))
+        found = trips.detect(meta, trips.TripRule(homes=(HOME,)))
         assert found.to_dict("records") == [
-            {"start": "2024-03-01", "end": "2024-03-03", "place": "Porto"}
+            {"start": "2024-03-01", "end": "2024-03-03"}
         ]
 
     def test_long_gap_splits(self):
@@ -221,7 +229,7 @@ class TestDetect:
                 ("2024-03-06", AWAY, 2),
             ]
         )
-        found = trips.detect(meta, trips.TripRule(home=HOME))
+        found = trips.detect(meta, trips.TripRule(homes=(HOME,)))
         assert found["start"].tolist() == ["2024-03-01", "2024-03-05"]
 
     def test_home_day_splits(self):
@@ -235,7 +243,7 @@ class TestDetect:
                 ("2024-03-05", AWAY, 2),
             ]
         )
-        found = trips.detect(meta, trips.TripRule(home=HOME))
+        found = trips.detect(meta, trips.TripRule(homes=(HOME,)))
         assert found["end"].tolist() == ["2024-03-02", "2024-03-05"]
 
     def test_day_uses_the_median_distance(self):
@@ -248,29 +256,23 @@ class TestDetect:
                 ("2024-03-03", AWAY, 2),
             ]
         )
-        assert trips.detect(meta, trips.TripRule(home=HOME)).empty
-
-    def test_place_tie_goes_to_the_first_name(self):
-        """Two places with the same count: the first in sort order wins."""
-        meta = _meta([("2024-03-01", AWAY, 2), ("2024-03-02", AWAY, 2)])
-        meta.loc[2:, "place"] = "Braga"
-        assert trips.detect(meta, trips.TripRule(home=HOME)).loc[0, "place"] == "Braga"
+        assert trips.detect(meta, trips.TripRule(homes=(HOME,))).empty
 
     def test_single_day_is_no_trip(self):
         """An outing of one day is shorter than min_days."""
         meta = _meta([("2024-01-01", HOME, 3), ("2024-03-01", AWAY, 9)])
-        assert trips.detect(meta, trips.TripRule(home=HOME)).empty
+        assert trips.detect(meta, trips.TripRule(homes=(HOME,))).empty
 
     def test_no_gps_no_trips(self):
         """Without positions there are no trips."""
         meta = _meta([("2024-03-01", None, 4)])
-        assert trips.detect(meta, trips.TripRule(home=HOME)).empty
+        assert trips.detect(meta, trips.TripRule(homes=(HOME,))).empty
 
     def test_no_home_no_trips(self):
         """Without a home there are no trips, also with positions."""
         meta = _meta([("2024-01-01", HOME, 3), ("2024-03-01", AWAY, 2),
                       ("2024-03-02", AWAY, 2)])  # fmt: skip
-        assert len(trips.detect(meta, trips.TripRule(home=HOME))) == 1
+        assert len(trips.detect(meta, trips.TripRule(homes=(HOME,)))) == 1
         assert trips.detect(meta, trips.TripRule()).empty
 
 
@@ -287,68 +289,67 @@ class TestEvents:
                 ("2024-05-01", None, 1),
             ]
         )
-        found = trips.detect(meta, trips.TripRule(home=HOME))
+        found = trips.detect(meta, trips.TripRule(homes=(HOME,)))
         np.testing.assert_array_equal(trips.events(meta, found), [1, 1, 0, 0, 0, 0, 2])
 
 
-class TestQuotas:
-    """Quotas."""
+class TestSecondHome:
+    """Days at a second home are no trip."""
 
-    def test_quotas_round_the_share_up(self):
-        """Uncapped quotas are the shares rounded up; they cover every slot."""
-        sizes = np.array([1, 3, 10, 50, 200])
-        got = trips.quotas(sizes, 37, 0.6, np.full(5, 100))
-        share = 37 * sizes**0.6 / (sizes**0.6).sum()
-        np.testing.assert_array_equal(got, np.ceil(share))
-        assert got.sum() >= 37
+    RULE = trips.TripRule(homes=(HOME, AWAY))
+    FAR = (13.75, 100.5)
 
-    def test_exponent_zero_is_uniform(self):
-        """With b = 0 every event gets the same share."""
-        got = trips.quotas(np.array([1, 10, 100, 1000]), 8, 0.0, np.full(4, 9))
-        np.testing.assert_array_equal(got, [2, 2, 2, 2])
+    def test_a_trip_ends_at_the_second_home(self):
+        """The days at the second home after a trip do not extend it."""
+        meta = _meta(
+            [
+                ("2024-05-24", HOME, 2),
+                ("2024-05-25", self.FAR, 2),
+                ("2024-05-26", self.FAR, 2),
+                ("2024-05-27", AWAY, 2),
+                ("2024-05-28", AWAY, 2),
+            ]
+        )
+        found = trips.detect(meta, self.RULE)
+        assert found.to_numpy().tolist() == [["2024-05-25", "2024-05-26"]]
+        one = trips.detect(meta, trips.TripRule(homes=(HOME,)))
+        assert one.to_numpy().tolist() == [["2024-05-25", "2024-05-28"]]
 
-    def test_cap(self):
-        """No event gets more than its cap."""
-        got = trips.quotas(np.array([1000, 1]), 10, 1.0, np.array([3, 5]))
-        np.testing.assert_array_equal(got, [3, 1])
+    def _homes(self, days, own=True, homes=(HOME, AWAY)):
+        meta = _meta(days).assign(own=own)
+        trip = trips.trip_of(meta, trips.detect(meta, self.RULE))
+        return trips.home_of(meta, trip, homes).tolist()
 
+    def test_each_day_outside_trips_has_one_home(self):
+        """Trip days have none; a day without GPS takes the home of the day before."""
+        days = [
+            ("2024-05-01", None, 1),
+            ("2024-05-02", AWAY, 1),
+            ("2024-05-03", None, 1),
+            ("2024-05-04", self.FAR, 1),
+            ("2024-05-05", self.FAR, 1),
+            ("2024-05-06", None, 1),
+            ("2024-05-07", HOME, 1),
+        ]
+        assert self._homes(days) == [1, 1, 1, -1, -1, 1, 0]
 
-class TestSelectEvents:
-    """Selection with per-event quotas."""
+    def test_an_outing_and_a_split_day_belong_to_the_nearest_home(self):
+        """A single far day is no trip; most photos decide on a travel day."""
+        outing = (AWAY[0] + 2, AWAY[1])
+        days = [("2024-05-01", outing, 1), ("2024-05-03", HOME, 3)]
+        assert self._homes([*days, ("2024-05-03", AWAY, 2)]) == [1, 0, 0, 0, 0, 0]
 
-    def test_quota_spreads_picks(self):
-        """A big event with high scores does not take every slot."""
-        fileid = np.arange(10)
-        score = np.array([9, 8, 7, 6, 5, 4, 3, 2, 1, 0], dtype=float)
-        moment = np.arange(10)
-        event = np.array([0, 0, 0, 0, 0, 0, 1, 1, 2, 2])
-        got = select_events(fileid, score, moment, event, 4, 0.0)
-        np.testing.assert_array_equal(got, [0, 1, 6, 7])
+    def test_without_own_positions_there_is_no_home(self):
+        """Shared photos and a year without homes give no home."""
+        days = [("2024-05-01", HOME, 1)]
+        assert self._homes(days, own=False) == [-1]
+        assert self._homes(days, homes=()) == [-1]
 
-    def test_fills_slots_left_by_caps(self):
-        """Slots an event cannot use go to the best other moments."""
-        fileid = np.arange(6)
-        score = np.array([6, 5, 4, 3, 2, 1], dtype=float)
-        moment = np.array([0, 1, 2, 3, 4, 4])
-        event = np.array([0, 0, 0, 0, 1, 1])
-        got = select_events(fileid, score, moment, event, 4, 0.0)
-        np.testing.assert_array_equal(got, [0, 1, 2, 4])
-
-    def test_kept_use_their_quota_and_moment(self):
-        """A kept favorite fills its event's quota and blocks its moment."""
-        fileid = np.arange(6)
-        score = np.array([6, 5, 4, 3, 2, 1], dtype=float)
-        moment = np.array([0, 1, 2, 3, 3, 4])
-        event = np.array([0, 0, 0, 1, 1, 1])
-        got = select_events(fileid, score, moment, event, 4, 0.0, keep=[4])
-        np.testing.assert_array_equal(got, [4, 0, 1, 5])
-        assert len(set(moment[got])) == len(got)
-
-    def test_kept_shrink_the_room_of_their_event(self):
-        """A kept photo of a big-score event leaves that event less room."""
-        fileid = np.arange(8)
-        score = np.array([8, 7, 6, 5, 4, 3, 2, 1], dtype=float)
-        moment = np.arange(8)
-        event = np.array([0, 0, 0, 0, 1, 1, 1, 1])
-        got = select_events(fileid, score, moment, event, 4, 0.0, keep=[0])
-        np.testing.assert_array_equal(got, [0, 1, 4, 5])
+    def test_only_trips_with_positions_give_no_home(self):
+        """The photos of a trip do not name the home of the other days."""
+        days = [
+            ("2024-05-01", self.FAR, 1),
+            ("2024-05-02", self.FAR, 1),
+            ("2024-05-09", None, 1),
+        ]
+        assert self._homes(days) == [-1, -1, -1]

@@ -19,10 +19,8 @@ from sklearn.preprocessing import StandardScaler
 
 from photosieve.data import YearData
 from photosieve.features import QUALITY_COLUMNS, hamming
-from photosieve.trips import quotas
 
 # %% Globals
-K_MAX = 500
 ALPHAS = np.logspace(3, -3, 13)
 
 
@@ -79,34 +77,6 @@ def _rank_in_moment(values: np.ndarray, moment: np.ndarray) -> np.ndarray:
     within = np.arange(len(values)) - np.repeat(starts, sizes)
     rank[order] = within / np.maximum(np.repeat(sizes, sizes) - 1, 1)
     return rank
-
-
-def _pick(
-    order: np.ndarray,
-    moment: np.ndarray,
-    event: np.ndarray,
-    room: int,
-    used: set,
-    room_of: np.ndarray | None = None,
-) -> list[int]:
-    """Return up to ``room`` indices in ``order``, one per unused moment.
-
-    The picks add their moments to ``used``. With ``room_of``, each pick
-    takes one place of its event, and an event without a place gets none.
-    """
-    picks = []
-    for i in order:
-        if len(picks) >= room:
-            break
-        if moment[i] in used:
-            continue
-        if room_of is not None:
-            if room_of[event[i]] <= 0:
-                continue
-            room_of[event[i]] -= 1
-        picks.append(int(i))
-        used.add(moment[i])
-    return picks
 
 
 def _labeled(train: list[YearData]) -> list[int]:
@@ -356,7 +326,6 @@ def select(
     moment: np.ndarray,
     k: int,
     per_moment: bool,
-    keep: np.ndarray | None = None,
 ) -> np.ndarray:
     """Pick up to ``k`` photos by score.
 
@@ -369,78 +338,22 @@ def select(
     moment : np.ndarray
         Moment labels.
     k : int
-        Number of photos, kept photos included.
+        Number of photos.
     per_moment : bool
-        Take at most one photo per moment; a kept photo takes its moment.
-    keep : np.ndarray, optional
-        Fileids that stay in the result, by default none.
+        Take at most one photo per moment.
 
     Returns
     -------
     np.ndarray
-        Kept fileids first, then the picks in descending score.
+        The picks in descending score.
     """
-    keep_mask = np.isin(fileid, keep if keep is not None else [])
-    chosen = list(fileid[keep_mask])
-    used = set(moment[keep_mask].tolist())
+    chosen, used = [], set()
     order = np.lexsort((fileid, -score))
     for i in order:
         if len(chosen) >= k:
             break
-        if keep_mask[i] or (per_moment and moment[i] in used):
+        if per_moment and moment[i] in used:
             continue
         chosen.append(fileid[i])
         used.add(moment[i])
     return np.asarray(chosen, dtype=np.int64)
-
-
-def select_events(
-    fileid: np.ndarray,
-    score: np.ndarray,
-    moment: np.ndarray,
-    event: np.ndarray,
-    k: int,
-    exponent: float,
-    keep: np.ndarray | None = None,
-) -> np.ndarray:
-    """Pick up to ``k`` photos, one per moment, within per-event limits.
-
-    Parameters
-    ----------
-    fileid : np.ndarray
-        Fileids.
-    score : np.ndarray
-        Scores, higher is better.
-    moment : np.ndarray
-        Moment labels.
-    event : np.ndarray
-        Event labels 0..E-1 (see :func:`photosieve.trips.events`).
-    k : int
-        Number of photos, kept photos included.
-    exponent : float
-        Exponent of the quotas (see :func:`photosieve.trips.quotas`).
-    keep : np.ndarray, optional
-        Fileids that stay in the result and use their event's quota, by
-        default none.
-
-    Returns
-    -------
-    np.ndarray
-        Kept fileids first, then the picks in descending score. Slots that
-        the limits leave go to the best photos of unused moments.
-    """
-    keep_mask = np.isin(fileid, keep if keep is not None else [])
-    chosen = list(fileid[keep_mask])
-    used = set(moment[keep_mask].tolist())
-    n_events = int(event.max()) + 1 if len(event) else 0
-    pairs = np.unique(np.stack([event, moment]), axis=1)
-    cap = np.bincount(pairs[0], minlength=n_events)
-    quota = quotas(np.bincount(event, minlength=n_events), k, exponent, cap)
-    room_of = quota - np.bincount(event[keep_mask], minlength=n_events)
-    order = np.lexsort((fileid, -score))
-    room = k - len(chosen)
-    strict = _pick(order, moment, event, room, used, room_of)
-    loose = _pick(order, moment, event, room - len(strict), used)
-    picked = np.zeros(len(fileid), dtype=bool)
-    picked[strict + loose] = True
-    return np.asarray(chosen + list(fileid[order][picked[order]]), dtype=np.int64)

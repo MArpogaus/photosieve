@@ -5,11 +5,11 @@
 one key ``scopes`` is optional and falls back to the template of the
 image.
 
-A scope is one entry of ``scopes``: a name, a grouping
-``by``, a minimum of photos ``min_photos`` and the ``size`` and
-``spread`` of its picks. The grouping ``year`` makes one result per year,
-``trip`` one per trip, ``month`` one per month and ``place`` one per place
-of each year. A part with fewer photos than ``min_photos`` makes no result.
+A scope is one entry of ``scopes``: a name, a grouping ``by``, a minimum of
+photos ``min_photos`` and the ``share`` of its picks. The grouping ``year``
+makes one result per year, ``trip`` one per trip and ``home`` one per home
+of each year (see :mod:`photosieve.trips`). The trips and the homes split
+the year. A part with fewer photos than ``min_photos`` makes no result.
 
 Each result has three views of the same scores. ``delete`` holds the own
 photos of each burst except its top own photo, worst first, without
@@ -19,15 +19,15 @@ photo that another user shares is never a delete candidate and never
 keeps an own photo out of the view. A burst is the part of a moment
 inside one motive. ``picks`` and ``best`` come from the pool of the part:
 its photos that are no delete candidates, and the keepers of its
-candidates, also when a keeper lies outside the part. ``picks`` holds the
-favorites of the pool, then the best photo of one motive after the other,
-up to the size. A pool with more favorites than the size gives favorites
-only. The spread ``days`` gives each day an equal share of the size.
-``best`` holds the top photo of each motive among the top photos of its
-bursts. A favorite is the top photo of its motive or burst. Else the
-highest score is the top of a motive. The highest quality score is the
-top of a burst, also when the taste score orders the rest, until the
-burst measure of the taste check passes (see :mod:`photosieve.metrics`).
+candidates, also when a keeper lies outside the part. ``best`` holds the
+top photo of each motive among the top photos of its bursts. ``picks``
+holds ``share`` percent of ``best``, at least ``MIN_PICKS`` and at most
+``K_MAX`` photos, in time order: the favorites first, then for a trip the
+best photo of each day, then the best of the rest. A favorite is the top
+photo of its motive or burst. Else the highest score is the top of a
+motive. The highest quality score is the top of a burst, also when the taste
+score orders the rest, until the burst measure of the taste check passes
+(see :mod:`photosieve.metrics`).
 
 A smaller own copy of another own photo (see :mod:`photosieve.copies`,
 ``copies.cos`` of ``params/feed.yaml``) is never a top or a pick. It is
@@ -52,20 +52,29 @@ import pandas as pd
 
 from photosieve.copies import copies
 from photosieve.data import YearData
-from photosieve.models import K_MAX, MomentRule, moments, select, select_events
+from photosieve.models import MomentRule, moments
 from photosieve.motives import motives
-from photosieve.trips import TripRule, day_of, detect, events, trip_of
+from photosieve.trips import (
+    TripRule,
+    cell_of,
+    day_of,
+    detect,
+    events,
+    home_of,
+    trip_of,
+)
 
 # %% Globals
-FIELDS = ("name", "by", "min_photos", "size", "spread")
+FIELDS = ("name", "by", "min_photos", "share")
 MAX_YEARS = 100
-BYS = ("year", "trip", "month", "place")
-SPREADS = ("top", "days")
+BYS = ("year", "trip", "home")
 VIEWS = ("picks", "best", "delete")
 MAX_SCOPES = 50
 MAX_NAME = 32
 NAME = re.compile(r"[a-z0-9_-]+")
 FACE_BONUS = 0.1
+MIN_PICKS = 10
+K_MAX = 500
 PHOTO_COLUMNS = (
     "result",
     "view",
@@ -89,20 +98,17 @@ class Scope:
     name : str
         Name of the scope, the first part of each result id.
     by : str
-        ``year``, ``trip``, ``month`` or ``place``.
+        ``year``, ``trip`` or ``home``.
     min_photos : int
         Minimum of photos of a part that makes a result.
-    size : int
-        Number of picks per result, favorites included.
-    spread : str
-        ``top`` for the best motives, ``days`` for an equal share per day.
+    share : int
+        Picks per result in percent of its motives.
     """
 
     name: str
     by: str
     min_photos: int
-    size: int
-    spread: str
+    share: int
 
 
 @dataclass(frozen=True)
@@ -128,10 +134,17 @@ class Structure:
         Burst label per row: one label per moment and motive.
     trips : pd.DataFrame
         The trips of the year (see :func:`photosieve.trips.detect`), found
-        from the own photos: a shared photo moves neither home nor a trip.
+        from the own photos: a shared photo moves neither a home nor a trip.
     trip : np.ndarray
         Trip index per row, -1 outside trips. A shared photo joins the trip
         of its date.
+    homes : tuple[tuple[float, float], ...]
+        Positions of the homes of the year.
+    home : np.ndarray
+        Home index per row, -1 in trips (see
+        :func:`photosieve.trips.home_of`).
+    cell_deg : float
+        Grid cell of the homes in degrees, for the key of a home.
     day : np.ndarray
         Local date per row, ``YYYY-MM-DD``.
     keeper : np.ndarray
@@ -148,6 +161,9 @@ class Structure:
     burst: np.ndarray
     trips: pd.DataFrame
     trip: np.ndarray
+    homes: tuple[tuple[float, float], ...]
+    home: np.ndarray
+    cell_deg: float
     day: np.ndarray
     keeper: np.ndarray
 
@@ -160,16 +176,14 @@ def _entry(entry: object) -> Scope:
             f"name of scope {name} must have at most {MAX_NAME} characters"
         )
     if entry["by"] not in BYS:
-        raise ValueError(f"by of scope {name} must be year, trip, month or place")
+        raise ValueError(f"by of scope {name} must be year, trip or home")
     minimum = entry["min_photos"]
     if type(minimum) is not int or minimum < 1:
         raise ValueError(f"min_photos of scope {name} must be 1 or more")
-    size = entry["size"]
-    if type(size) is not int or not 1 <= size <= K_MAX:
-        raise ValueError(f"size of scope {name} must be in 1..{K_MAX}")
-    if entry["spread"] not in SPREADS:
-        raise ValueError(f"spread of scope {name} must be top or days")
-    return Scope(name, entry["by"], minimum, size, entry["spread"])
+    share = entry["share"]
+    if type(share) is not int or not 1 <= share <= 100:
+        raise ValueError(f"share of scope {name} must be in 1..100")
+    return Scope(name, entry["by"], minimum, share)
 
 
 def read_years(value: object, key: str) -> list[int]:
@@ -258,18 +272,43 @@ def _by_score(rows: np.ndarray, s: Structure, worst_first: bool) -> np.ndarray:
     return rows[np.lexsort((s.target.fileid[rows], sign * s.score[rows]))]
 
 
-def _picks(rows: np.ndarray, s: Structure, scope: Scope) -> np.ndarray:
-    fileid, favorite = s.target.fileid, s.target.favorite
-    k = scope.size
-    liked = rows[favorite[rows]]
-    over = len(liked) > k
-    if over:
-        rows = liked
-    keep = np.zeros(0, np.int64) if over else fileid[liked]
-    if scope.spread == "top":
-        return select(fileid[rows], s.score[rows], s.motive[rows], k, True, keep)
-    _, day = np.unique(s.day[rows], return_inverse=True)
-    return select_events(fileid[rows], s.score[rows], s.motive[rows], day, k, 0.0, keep)
+def _picks(best: np.ndarray, s: Structure, scope: Scope) -> np.ndarray:
+    share = -(-scope.share * len(best) // 100)
+    liked = s.target.favorite[best]
+    ranked = best[np.lexsort((s.target.fileid[best], -s.score[best], ~liked))]
+    if scope.by == "trip":
+        first = ~pd.Series(s.day[ranked]).duplicated().to_numpy()
+        ranked = ranked[np.lexsort((~first, ~s.target.favorite[ranked]))]
+    return np.sort(ranked[: min(max(share, MIN_PICKS), K_MAX)])
+
+
+def _mode(values: np.ndarray) -> str:
+    named = pd.Series(values[values != ""])
+    if named.empty:
+        return ""
+    counts = named.value_counts()
+    return str(min(counts[counts == counts.max()].index))
+
+
+def _place(s: Structure, mask: np.ndarray) -> str:
+    meta = s.target.meta
+    country = meta["country"].to_numpy(str)
+    here = _mode(country[mask])
+    known = {_mode(country[s.home == i]) for i in range(len(s.homes))} - {""}
+    if here and known and here not in known:
+        return here
+    return _mode(meta["place"].to_numpy(str)[mask])
+
+
+def _home_parts(s: Structure) -> list[tuple[str, np.ndarray, dict]]:
+    masks = [s.home == i for i in range(len(s.homes))]
+    names = [_place(s, mask) for mask in masks]
+    found = []
+    for position, mask, name in zip(s.homes, masks, names, strict=True):
+        row, col = cell_of(*position, s.cell_deg)
+        key = name if name and names.count(name) == 1 else f"{row},{col}"
+        found.append((f"{s.target.year}-{_digest(key)}", mask, {"place": name}))
+    return found
 
 
 # %% Public functions
@@ -427,7 +466,7 @@ def structure(
     kind : str
         ``taste`` or ``quality``.
     rule : TripRule
-        The trip rule with the home of the year (see
+        The trip rule with the homes of the year (see
         :func:`photosieve.trips.year_rule`).
     feed : dict
         Content of ``params/feed.yaml``: ``burst`` (a moment rule),
@@ -440,7 +479,7 @@ def structure(
     Returns
     -------
     Structure
-        The scores, motives, bursts, trips and days of the year.
+        The scores, motives, bursts, trips, homes and days of the year.
     """
     meta, emb = target.meta, target.emb
     moment = moments(meta, emb, MomentRule(**feed["burst"]))
@@ -450,6 +489,7 @@ def structure(
     quality = quality_score(meta)
     burst = _labels(motive, moment)
     copy_of = _copy_of(target, float(feed["copies"]["cos"]))
+    trip = trip_of(meta, found)
     inner = score if taste_bursts else quality
     return Structure(
         target,
@@ -460,7 +500,10 @@ def structure(
         motive,
         burst,
         found,
-        trip_of(meta, found),
+        trip,
+        rule.homes,
+        home_of(meta, trip, rule.homes),
+        rule.cell_deg,
         day_of(meta),
         _keepers(target, burst, inner, copy_of),
     )
@@ -480,25 +523,19 @@ def parts(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
     -------
     list[tuple[str, np.ndarray, dict]]
         Per part with at least ``min_photos`` photos: its key, its row mask
-        and its extra fields (``place`` for trips and places).
+        and its extra fields (``place`` for trips and homes). The place of a
+        trip is its country when no home lies there.
     """
     year, n = s.target.year, len(s.target.fileid)
     if scope.by == "year":
         found = [(str(year), np.ones(n, dtype=bool), {})]
     elif scope.by == "trip":
         found = [
-            (str(row.start)[:10], s.trip == i, {"place": str(row.place)})
-            for i, row in enumerate(s.trips.itertuples(index=False))
+            (str(start), s.trip == i, {"place": _place(s, s.trip == i)})
+            for i, start in enumerate(s.trips["start"])
         ]
-    elif scope.by == "month":
-        month = np.asarray([day[:7] for day in s.day], dtype=str)
-        found = [(m, month == m, {}) for m in np.unique(month)]
     else:
-        place = s.target.meta["place"].fillna("").astype(str).to_numpy()
-        found = [
-            (f"{year}-{_digest(p)}", place == p, {"place": p})
-            for p in sorted(set(place) - {""})
-        ]
+        found = _home_parts(s)
     return [part for part in found if int(part[1].sum()) >= scope.min_photos]
 
 
@@ -512,12 +549,12 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     mask : np.ndarray
         Row mask of the part.
     scope : Scope
-        The scope, for the size and the spread of the picks.
+        The scope, for the share of the picks.
 
     Returns
     -------
     dict[str, np.ndarray]
-        Fileids per view in the order to show: ``picks`` favorites first,
+        Fileids per view in the order to show: ``picks`` in time order,
         ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
         each photo of ``delete``, the top own photo of its burst or its
         larger copy. ``picks`` and ``best`` can hold a keeper that lies
@@ -529,7 +566,7 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     tops = _top(pool, s.burst, s.target, s.inner)
     best = _top(tops, s.motive, s.target, s.score)
     return {
-        "picks": _picks(pool, s, scope),
+        "picks": fileid[_picks(best, s, scope)],
         "best": fileid[_by_score(best, s, worst_first=False)],
         "delete": fileid[delete],
         "keeper": fileid[s.keeper[delete]],
@@ -539,9 +576,9 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
 def is_open(result: dict, today: date, gap: int) -> bool:
     """Tell whether a later run can still add photos to a result.
 
-    A year and a place stay open until the year ends, a month until the
-    month ends. A trip stays open while an away day can still extend it:
-    until ``gap + 1`` days after its last day (see ``max_gap_days``).
+    A year and a home stay open until the year ends. A trip stays open while
+    an away day can still extend it: until ``gap + 1`` days after its last day
+    (see ``max_gap_days``).
 
     Parameters
     ----------
@@ -559,8 +596,6 @@ def is_open(result: dict, today: date, gap: int) -> bool:
     """
     if result["by"] == "trip":
         return (today - date.fromisoformat(result["end"])).days <= gap + 1
-    if result["by"] == "month":
-        return today.isoformat()[:7] <= result["key"]
     return today.year <= int(result["year"])
 
 

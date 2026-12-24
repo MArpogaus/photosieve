@@ -14,4 +14,4 @@ trips:
   min_days: 2
   max_gap_days: 1
   cell_deg: 0.1
-  home:
+  home_months: 6

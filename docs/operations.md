@@ -34,8 +34,8 @@ ncu podman run --rm --network=none --cap-drop=all --read-only \
 |---|---|
 | `years` | The years that `index` embeds without `--all-years`. A list of 1 to 100 unique 4-digit years, else every target exits 2. |
 | `variant` | Variant of the taste check and of the taste score of the feed. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
-| `window` | Optional, for a run by hand. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The estimate of home takes the photos outside the window too. |
-| `trips` | Optional, for a run by hand. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home` (`[lat, lon]`; empty estimates it per year). |
+| `window` | Optional, for a run by hand. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The estimate of the homes takes the photos outside the window too. |
+| `trips` | Optional, for a run by hand. Overrides the trip thresholds of the variant: `away_km` (50), `min_days` (2), `max_gap_days` (1), `cell_deg` (0.1) and `home_months` (6). |
 
 The nightly run of rueckschau checks `years`, but uses only `variant`. It takes each year of
 the manifest, and the scopes of each user replace `window` and `trips`.
@@ -60,7 +60,7 @@ The target `feed` makes the results of the scopes of one user. It reads
 
 | Key | Meaning |
 |---|---|
-| `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 4 scopes of the template `/opt/photosieve/scopes.yaml`. |
+| `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 3 scopes of the template `/opt/photosieve/scopes.yaml`. |
 
 Any other key stops the run with exit 2. With the file, the `window` and the `trips` block of
 `params.yaml` do not apply. Each scope has exactly these keys:
@@ -68,15 +68,16 @@ Any other key stops the run with exit 2. With the file, the `window` and the `tr
 | Key | Meaning |
 |---|---|
 | `name` | Name of the scope, the first part of each result id. 1 to 32 of the characters `a-z`, `0-9`, `_` and `-`. No two entries share a name. |
-| `by` | `year` makes one result per year, `trip` one per trip, `month` one per month and `place` one per place of each year. |
-| `min_photos` | Minimum of photos of a year, trip, month or place that makes a result: 1 or more. |
-| `size` | Number of picks per result, favorites included: 1 to 500. |
-| `spread` | `top` takes the best motives. `days` gives each day an equal share. |
+| `by` | `year` makes one result per year, `trip` one per trip and `home` one per home of each year. The trips and the homes split the year. |
+| `min_photos` | Minimum of photos of a year, trip or home that makes a result: 1 or more. |
+| `share` | Picks per result in percent of its motives, rounded up: 1 to 100. A result has at least 10 picks, or one per motive when it has fewer motives, and at most 500. |
 
-Each result has 3 views. `picks` holds the favorites, then one photo
-per motive, up to the size. With more favorites than the size, it holds
-favorites only. `best` holds the top photo of each motive
-among the top photos of its bursts. `delete` holds the own photos of
+Each result has 3 views. `best` holds the top photo of each motive
+among the top photos of its bursts, the best first. `picks` holds the
+`share` of `best`, in time order. It takes the favorites first. For a
+trip, it then takes the best photo of each day without one, up to the
+number of picks. The best of
+the rest fill it. `delete` holds the own photos of
 each burst except its top own photo, worst first. It leaves out
 favorites and photos with more pixels than that top photo. It also leaves
 out photos with an unknown size (width or height 0). A shared photo
@@ -87,7 +88,7 @@ taste check passes. A smaller own copy of another own
 photo (`copies.cos` of `params/feed.yaml`) is in `delete` with the larger
 copy as keeper, unless it is a favorite. `picks` and `best` leave out
 each photo of `delete` and take its keeper in, also when the keeper lies
-outside the part. So a place can show a photo without a place.
+outside the part. So a trip can show a photo of the day before it.
 
 When the stored taste check passed, one model trains on the `n_years`
 newest years with at least `taste.min_favorites` favorites. The
@@ -95,14 +96,15 @@ favorites from the feed count here. Each year
 then gets its taste score. Else, or when the fit fails, each year gets
 the quality score. It ranks by sharpness and exposure; a face adds a
 small bonus. The baseline `quality` of the taste check uses the same
-score. Home and trips come from the own photos
+score. Homes and trips come from the own photos
 of the user; a shared photo joins the trip of its date. The field `score` of
 each result names the score.
 
 A result id is the name of the scope, a colon and a key. The key is the
-year, the start date of the trip or the month (`2025-06`). For a place
-it is the year and a hash of the place name. The id of a year, a month
-or a place stays when the photos change. The id of a trip stays while
+year or the start date of the trip. For a home it is the year and a hash
+of its place name. When the name is empty or not unique, the hash takes
+the position. The id of a year always stays. The id of a home stays while its most
+frequent place name stays. The id of a trip stays while
 the first day of the trip keeps its photos. `feed/results.json` holds the key `results`, a list
 with one entry per result:
 
@@ -115,8 +117,8 @@ with one entry per result:
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
 | `views` | Number of photos per view: `picks`, `best` and `delete`. |
-| `open` | True while a later run can still add photos: a year or a place until the year ends, a month until the month ends, a trip until `max_gap_days` + 1 days after its last day. Each result of a year is also open while the index lacks photos of the year. The app shows such a result as "so far". |
-| `place` | Place name, for trips and places only. |
+| `open` | True while a later run can still add photos: a year or a home until the year ends, a trip until `max_gap_days` + 1 days after its last day. Each result of a year is also open while the index lacks photos of the year. The app shows such a result as "so far". |
+| `place` | Place name, for trips and homes only. For a trip to a country without a home, it is the name of the country. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
 `rank`, `fileid`, `score`, `keeper`, `etag` and `keeper_etag`. In a row

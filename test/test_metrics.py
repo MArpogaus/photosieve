@@ -17,7 +17,7 @@ FEED = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
 
 def _check(years, config=None):
     """Run the taste check with a home of its own for each year."""
-    rules = {y: TripRule(home=(50.0, y / 100)) for y in years}
+    rules = {y: TripRule(homes=((50.0, y / 100),)) for y in years}
     return metrics.taste_check(years, config or variant("moment"), FEED, rules)
 
 
@@ -116,6 +116,7 @@ def _structure(target, burst, score, quality):
         target=target, score=np.asarray(score, float), kind="taste",
         quality=np.asarray(quality, float), motive=np.asarray(burst),
         burst=np.asarray(burst), trips=pd.DataFrame(), trip=np.full(n, -1),
+        homes=(), home=np.full(n, -1), cell_deg=0.1,
         day=np.full(n, "2024-01-01"), inner=np.asarray(quality, float),
         keeper=np.full(n, -1),
     )  # fmt: skip
@@ -269,7 +270,7 @@ class TestTasteCheck:
             return recall(chosen, positives)
 
         def structure_spy(target, score, kind, rule, feed_params):
-            assert rule.home == (50.0, target.year / 100)
+            assert rule.homes == ((50.0, target.year / 100),)
             built.update(target.fileid.tolist())
             return structure(target, score, kind, rule, feed_params)
 

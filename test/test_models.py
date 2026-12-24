@@ -78,18 +78,6 @@ class TestSelect:
         got = models.select(self.fileid, self.score, self.moment, 3, True)
         np.testing.assert_array_equal(got, [10, 12, 14])
 
-    def test_kept_photos_count_and_take_their_moment(self):
-        """Kept favorites come first, count toward K and block their moment."""
-        keep = np.array([13])
-        got = models.select(self.fileid, self.score, self.moment, 3, True, keep)
-        np.testing.assert_array_equal(got, [13, 10, 14])
-
-    def test_kept_photos_appear_once(self):
-        """A kept photo is not picked a second time by its score."""
-        keep = np.array([11])
-        got = models.select(self.fileid, self.score, self.moment, 3, False, keep)
-        np.testing.assert_array_equal(got, [11, 10, 12])
-
     def test_ties_by_fileid(self):
         """Equal scores are ordered by fileid."""
         got = models.select(self.fileid[::-1], np.zeros(5), self.moment, 2, False)

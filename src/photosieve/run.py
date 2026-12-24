@@ -46,7 +46,7 @@ from photosieve.models import Ranker, fit
 from photosieve.trips import TripRule, with_overrides, year_rule
 
 # %% Globals
-CONTRACT = 7
+CONTRACT = 8
 MAX_MISSING = 0.05
 
 
@@ -62,7 +62,7 @@ class YearState:
     missing : int
         Those of them without a current index row.
     rule : TripRule
-        The trip rule with the home of the year.
+        The trip rule with the homes of the year.
     """
 
     photos: int

@@ -374,10 +374,9 @@ def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
     assert not (run.state / index.FILE).exists()
     scope = {
         "name": "days",
-        "by": "month",
+        "by": "year",
         "min_photos": 1,
-        "size": 5,
-        "spread": "days",
+        "share": 5,
     }
     (run.state / "scopes.yaml").write_text(yaml.safe_dump({"scopes": [scope]}))
     run("feed")

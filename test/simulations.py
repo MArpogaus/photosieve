@@ -86,6 +86,7 @@ def _plan_trips(rng: np.random.Generator, year: int, n: int) -> list[dict]:
                 "lat": lat,
                 "lon": lon,
                 "place": f"Trip town {year}-{i}",
+                "country": "Homeland" if i % 2 else "Farland",
             }
         )
     return plan
@@ -150,7 +151,12 @@ def _year_moments(
 
 def _trip_record(trip: dict) -> dict:
     day = datetime.fromtimestamp(trip["start"], tz=UTC).date()
-    return {"start": day.isoformat(), "days": trip["days"], "place": trip["place"]}
+    return {
+        "start": day.isoformat(),
+        "days": trip["days"],
+        "place": trip["place"],
+        "country": trip["country"],
+    }
 
 
 def _position(
@@ -160,17 +166,18 @@ def _position(
     gps_share: float,
 ) -> tuple:
     if not plan:
-        return "", "", ""
+        return "", "", "", ""
     trip = _trip_at(plan, local_epoch)
     if trip is not None:
-        lat, lon, place = trip["lat"], trip["lon"], trip["place"]
+        lat, lon = trip["lat"], trip["lon"]
+        place, country = trip["place"], trip["country"]
     elif trip_rng.uniform() < gps_share:
-        lat, lon, place = *HOME, HOME_PLACE
+        (lat, lon), place, country = HOME, HOME_PLACE, "Homeland"
     else:
-        return "", "", ""
+        return "", "", "", ""
     lat = round(lat + trip_rng.normal(0, 0.01), 6)
     lon = round(lon + trip_rng.normal(0, 0.01), 6)
-    return lat, lon, place
+    return lat, lon, place, country
 
 
 def _save_preview(previews: Path, fileid: int, pixels: np.ndarray) -> str:
@@ -192,7 +199,7 @@ def _photo_row(
     rel = _save_preview(previews, fileid, pixels) if u >= missing_share else ""
     epoch = int(t)
     local = datetime.fromtimestamp(epoch + UTC_OFFSET_S, tz=UTC)
-    lat, lon, place = position
+    lat, lon, place, country = position
     return [
         fileid,
         hashlib.md5(f"{seed}:{fileid}".encode()).hexdigest(),
@@ -200,7 +207,7 @@ def _photo_row(
         local.strftime("%Y-%m-%d %H:%M:%S"),
         epoch, 4000, 3000, lat, lon,
         "t" if favorite else "f",
-        rel, 0, 0, place, "t", "f",
+        rel, 0, 0, place, "t", "f", country,
     ]  # fmt: skip
 
 

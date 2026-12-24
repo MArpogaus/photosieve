@@ -7,7 +7,7 @@ research phase). Host commands: `docs/operations.md`.
 ## 1. Problem
 
 The user wants suggestions from the 6,000 to 12,000 photos of each
-year. The feed of each user groups them by year, trip, month or place
+year. The feed of each user groups them by year, trip or home
 (3.3). The user collects the photos of a printed book in an album. The
 user marks the photos that they like as Nextcloud favorites. The
 favorites train the score of the user. A book year is a
@@ -17,7 +17,7 @@ year with enough favorites (4.1).
 
 | ID | Requirement |
 |---|---|
-| R1 | For each year and Nextcloud user U, rank the photos of the year and suggest the size of each result (1 to 500). The time range is the calendar year of `datetaken`. |
+| R1 | For each year and Nextcloud user U, rank the photos of the year and suggest a share of the motives of each result (at most 500). The time range is the calendar year of `datetaken`. |
 | R2 | Learn the user's taste from the favorites of earlier book years. |
 | R3 | Never change favorites. A favorite is a photo that the user likes. |
 | R4 | Run on the existing host: Nextcloud 35 pod, rootless Podman, Ansible, Fedora CoreOS with SELinux, CPU only, memory ceilings. |
@@ -99,12 +99,11 @@ a copy that its export query must match. A change of a column
 changes the golden files in the same commit.
 
 `test/golden/contract.txt` holds the contract number. The number is the
-version of the manifest columns, of the targets, of the names and
-columns of the output files and of the largest `size`. The target
+version of the manifest columns, of the targets and of the keys of a scope.
+It also covers the names and columns of the output files. The target
 `contract` prints it. A change of one of them raises the number in the
 same commit. The adapter keeps a copy and stops before the export when the
-numbers differ. It also caps the size of each scope at the largest
-`size`.
+numbers differ.
 
 `test/golden/scopes.json` holds the cases of the rules of
 `scopes.yaml`. Each case has a name `case`, a content and the verdict
@@ -137,8 +136,8 @@ Python package `photosieve` with a small driver. Layout:
 - `src/photosieve/`: `data.py` (manifest, split, preview loading),
   `features.py` (embedding, quality), `index.py` (the index),
   `models.py` (moments, training, scoring, selection), `motives.py`
-  (motives), `copies.py` (strict copies) and `trips.py` (home, trips and
-  events). Then `feed.py` (the scopes and their results), `metrics.py`
+  (motives), `copies.py` (strict copies) and `trips.py` (homes, trips
+  and events). Then `feed.py` (the scopes and their results), `metrics.py`
   (recall, baseline, report table), and `run.py` (the driver).
 - `params.yaml` (template of the host values), `scopes.yaml` (template
   of the scopes), `params/features.yaml` (image values),
@@ -225,7 +224,7 @@ replaces it.
 
 The target `feed` makes the results of the scopes of one user
 (`docs/backlog.md`, principles and requirements). A scope groups the
-photos of each year of the manifest by year, trip, month or place. Each
+photos of each year of the manifest by year, trip or home. Each
 part with at least `min_photos` photos is one result. The schema is in
 `docs/operations.md`.
 
@@ -233,7 +232,7 @@ part with at least `min_photos` photos is one result. The schema is in
 optional; without it, the user gets the template of the image. Any other
 key is an error. With the file,
 the `window` and the `trips` block of `params.yaml` do not apply:
-they hold values of the host user, such as a home. A state without the
+they hold values of the host user. A state without the
 file keeps the values of `params.yaml`. So each user can
 have an own state directory with an own taste check, and all states
 share one index. A scope name has at most 32 characters.
@@ -242,7 +241,7 @@ The unit is the motive (4.2). The feed always makes motives, with `tau`
 and `copy` of `params/feed.yaml`. A burst is the part of a moment inside one motive.
 `params/feed.yaml` sets the moment rule of the burst, because a quality
 run has no favorites to fit it on. The values of `params/feed.yaml` and
-the sizes and minimums of the template `scopes.yaml` are starting
+the shares and minimums of the template `scopes.yaml` are starting
 values. No test on a real library set them yet.
 
 Each result has 3 views of the same scores. `delete` is every own photo
@@ -264,12 +263,14 @@ there. Inside a motive, a favorite comes first, then the score.
 `picks` and `best` come from the pool of the part. The pool holds the
 photos of the part that are no candidates, and the keepers of its
 candidates. Such a keeper can lie outside the part, for example a photo
-without a place. So a part never loses a motive, and `picks` and `best`
-never share a photo with `delete`. `picks` keeps the favorites of the
-pool. A pool with more favorites than the size gives favorites only. It
-fills the size with one photo per motive (`select`) or with an equal
-share per day (`select_events` with exponent 0). `best` is the top photo
-of each motive among the top photos of its bursts. The counts and the
+of the day before a trip. So a part never loses a motive, and `picks` and `best`
+never share a photo with `delete`. `best` is the top photo
+of each motive among the top photos of its bursts. `picks` is a part of
+`best`: `share` percent of it, at least 10 and at most 500 photos. So a
+short trip gets few picks and a long one many, and a motive never shows
+twice. The favorites come first. Then a trip takes the best photo of each
+day without a pick, the best days first. The rest goes by score. The picks
+stand in time order, because the user reads them as a story. The counts and the
 dates of a result take the photos of the part only.
 
 Strict copies (R8): a photo is a copy of a photo of its year with more
@@ -304,8 +305,7 @@ score, so the check compares the taste with the order that it
 replaces. One fit per night keeps the run of a user short.
 
 A result has `open` set while a later run can still add photos to it. A
-year or a place stays open until the year ends, a month until the month
-ends. A trip stays open while an away day can still extend it, until
+year or a home stays open until the year ends. A trip stays open while an away day can still extend it, until
 `max_gap_days` + 1 days after its last day. Each result of a year is
 also open while the index lacks a photo of the year that has a preview.
 A preview that the index could not read has a row, so it keeps no result
@@ -314,8 +314,9 @@ save or hide until the next run closes it. Its id stays, so the closed
 result replaces it.
 
 A result id holds the scope name and the key of its part. The key of a
-place is a hash of its name, so an id holds only safe characters. The
-key of a year, a month or a place does not depend on the photos of the
+home is a hash of its place name, so an id holds only safe characters.
+Without a name, or when two homes share it, the hash takes the grid cell.
+The key of a year or a home does not depend on single photos of the
 part. So the id stays when photos come or go. The key of a trip is its
 start date, so the id stays while the first day of the trip keeps its
 photos. The files replace the old ones whole. The run makes
@@ -377,8 +378,6 @@ of the scopes or the delete of photos.
   candidates: MMR, Recognize faces, MediaPipe eyes and
   smile, Recognize object tags. Ablation results go into
   `docs/ablation.md`.
-- `select` keeps the favorites of the part in the result, and K counts
-  them. K is the `size` of the scope (3.3), at most 500.
 - Motives (`params/feed.yaml`): a motive is a group of photos that look
   alike. Within one event, complete-linkage clustering on the cosine
   distance makes the groups. Every pair in a motive has cos >= tau, and a pair
@@ -447,38 +446,43 @@ of the scopes or the delete of photos.
 ### 4.4 Trips and events (0.3.0)
 
 - Export: a column `place`, the name of the smallest Memories place of
-  the photo with OSM admin level 2 to 8 (country to town). It stays
+  the photo with OSM admin level 2 to 8 (country to town). A column `country`
+  holds the name of its country. They stay
   empty until the admin runs `occ memories:places-setup`. The list file
-  of a year does not change, so the new column embeds nothing again.
-- Home: the 0.1° cell with GPS photos in the most distinct months of 12
-  months (then days, then photos). Its position is the median position of
+  of a year does not change, so these columns embed nothing again.
+- Homes: a home is a place of everyday life. The 0.1° cell with GPS
+  photos in the most distinct months of 12 months (then days, then photos)
+  is always one. Each other cell with photos in `home_months` (6) months
+  is one too, when it lies farther than `away_km` from each home with more
+  months. So a second flat or the town of the family makes no trips. The
+  position of a home is the median position of
   its photos. The 12 months end at the last own GPS photo of the year. So
-  a year that starts with a holiday keeps the home of the year before.
+  a year that starts with a holiday keeps the homes of the year before.
   The photos come from the manifest of all years, not from the index. The
-  feed and the taste check use the same home for a year. The feed finds
-  home and trips from the own photos of the
-  user only. A shared photo joins the trip of its date, so the photos of
-  a partner move neither home nor a trip.
+  feed and the taste check use the same homes for a year. The feed finds
+  homes and trips from the own photos of the
+  user only. A shared photo joins the trip or the home of its date, so the
+  photos of a partner move neither a home nor a trip.
   Months first, so that a holiday of a few weeks does not beat a home
   with sparse GPS photos. The variant config holds
-  the thresholds. A `trips` block in `params.yaml` overrides them and
-  can fix the home (`trips.home: [lat, lon]`), since the variant files
-  come from the image.
-- A day is away when the median distance of its GPS photos from home
-  exceeds `away_km` (50). A trip is a run of away days. Days without
-  GPS photos inside the run join it while the gap between away days is
-  at most `max_gap_days` (1). A home day ends the run. A trip lasts at
-  least `min_days` (2). All photos of its local dates belong to it,
-  GPS or not. Its place is the most frequent `place` of its photos.
+  the thresholds. A `trips` block in `params.yaml` overrides them.
+- A day is away when the median distance of its GPS photos from the
+  nearest home exceeds `away_km` (50). A trip is a run of away days. Days
+  without GPS photos inside the run join it while the gap between away days
+  is at most `max_gap_days` (1). A day at any home ends the run. A trip
+  lasts at least `min_days` (2). All photos of its local dates belong to it,
+  GPS or not. Its place is the most frequent `place` of its photos. When
+  most photos lie in a country without a home, the place is that country.
+- Each day outside trips belongs to the home that is nearest to most of
+  its own GPS photos, also a single away day. A day without GPS photos
+  takes the home of the day before, else of the day after. So the trips
+  and the homes split the year. A year without own GPS photos has neither.
 - Limits: a trip over New Year splits at the year boundary. The first
   year of a library has no year before, so a holiday at its start can be
-  the home for some days. A move
-  makes the time at the new home one long trip until that home has more
-  months, also in the next year. A home with GPS in
-  fewer months than a long holiday, or without GPS, loses to that
-  holiday. A commute or weekend flat beyond `away_km` gives many short
-  trips. A trip with GPS only every few days falls apart. The rule stays
-  simple: the backlog item "Trips without a home" replaces it.
+  the home for some days. A move makes the time at the new home one long
+  trip until that home has 6 months. A second home with fewer months
+  gives short trips, and its trips go when it reaches them. A trip with GPS
+  only every few days falls apart.
 - An event is a trip or one day outside trips. The motives form inside
   one event (4.2).
 
@@ -512,8 +516,7 @@ slower (estimate):
   new year on the host.
 - Taste check: about a minute per test year on synthetic data. Peak RSS
   on synthetic years of 12k photos: 1.3 GB to fit 4 years, 1.5 GB for a
-  check over 8 years. A feed of 45,000 photos with 50 scopes by
-  place needs 1.8 GB. S4 measures the host.
+  check over 8 years. S4 measures the host.
 - Missing previews: S1 counts them per year with hours and GB; backfill
   per year (`occ preview:generate-all --path`), not for the whole
   library.

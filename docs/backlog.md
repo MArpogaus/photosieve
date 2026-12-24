@@ -26,7 +26,7 @@ production host still runs the old `photobook` names.
    event that look alike. A burst is a group of near-identical shots
    inside one motive.
 3. Scope: a scope groups motives. Examples are a year, a trip (place
-   and time), a person over the years, and a month with enough photos.
+   and time), a home, and a person over the years.
    More scopes can follow.
 4. View: each scope has the same views, from the same score.
    - Picks: the best photos of the scope, by taste and quality, up to a
@@ -64,17 +64,17 @@ Scopes and views:
 
 4. A scope is a config entry of the user: a name, a rule and its
    views. A rule combines building blocks: a time range, a trip, a
-   place, a topic and a minimum of photos.
-5. A time range is a year, a month or a range of dates. A topic is a
+   home, a topic and a minimum of photos.
+5. A time range is a year or a range of dates. A topic is a
    text query to the image model.
 6. A new scope from existing blocks needs no code and no release. A
    new block, for example people, needs code.
-7. Each scope has the same views: the picks (size and spread), the best
+7. Each scope has the same views: the picks (a share of the motives), the best
    of each motive or burst, and the delete candidates.
 8. A new user starts with a default set of scopes. The user edits the
    scopes in a form on the personal settings page. The app checks a
    config when it reads it, and an error names the entry and the key.
-9. The first scopes are year, trips, months, place and topic. People
+9. The first scopes are year, trips, homes and topic. People
    come later.
 
 Results:
@@ -112,7 +112,7 @@ Open:
 | L0 index | per photo: embedding, quality, time, position, place, faces, favorite | a nightly timer, only new or changed photos |
 | L1 structure | moments, motives, scenes, trips, copies, people, places | each run, from the index; people also from a faces table |
 | L2 taste | a model trained on the favorites | each run |
-| L3 result | a part of a scope, a ranking, a size and a spread | each feed run |
+| L3 result | a part of a scope, a ranking and a share | each feed run |
 
 A result is a view of the same data. It never embeds again.
 
@@ -120,8 +120,7 @@ A result is a view of the same data. It never embeds again.
 |---|---|---|
 | Year | one year | yes |
 | Trips | each trip of the year | yes |
-| Month | each month of the year | yes |
-| Place | one place in one year | yes |
+| Homes | each home of the year | yes |
 | Place over time | one place, a few photos per visit | later |
 | Person over time | one named Recognize cluster, a few photos per year | later |
 | Topic | a text query to the SigLIP 2 text tower | later |
@@ -199,11 +198,10 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
 - A new target `feed` runs for one user in the state directory of that
   user. It reads the manifest and `scopes.yaml`, and writes
   `feed/results.json` and `feed/photos.tsv`.
-- A scope has a name, a grouping (`year`, `trip`, `month` or `place`),
+- A scope has a name, a grouping (`year`, `trip` or `home`),
   a minimum of photos and its views. A scope makes one result per
-  year, trip, month or place.
-- There are 3 views. `picks` has a size and a spread, like a
-  collection. `best` is the top photo of each motive. `delete` is the
+  year, trip or home.
+- There are 3 views. `picks` is a share of the motives. `best` is the top photo of each motive. `delete` is the
   other own photos of each burst, without favorites. The top own photo
   of each burst stays, also when a shared photo is better.
 - Each run makes motives, also in the variant `moment`. A burst is the
@@ -211,7 +209,7 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
 - The score is the taste score when the last taste check of the user
   passed. Else it is a quality score from sharpness, exposure and faces.
 - A result id holds the scope and the key of its group, so it stays
-  across runs. The key of a place is a hash of its name.
+  across runs. The key of a home is a hash of its name.
 - The collections `year` and `trips` stay until the follow-up of step 8
   replaces their pages.
 
@@ -243,8 +241,8 @@ The user plans a redesign of the pages (see "Later").
   results per user.
 - A saved result becomes a normal album, and the run never changes it.
 - A form on the personal settings page of each user holds the scopes.
-  Each row is one scope: the name, the grouping, the minimum of photos,
-  the size and the spread. Buttons add and remove a row. The app checks
+  Each row is one scope: the name, the grouping, the minimum of photos
+  and the share. Buttons add and remove a row. The app checks
   the rows with the rules of the engine. The run writes `scopes.yaml`
   from `occ rueckschau:user`. A shared test case covers both checks. A new user
   starts with the default scopes.
@@ -343,9 +341,9 @@ Contract 7.
   waits for the index of its book years. A verdict of another model
   counts as none.
 - A part takes its picks and best photos from its own photos and from the
-  keepers of its candidates. So a place never loses a motive whose top
-  photo has no place.
-- The home of a year comes from the 12 months that end at the last own
+  keepers of its candidates. So a trip never loses a motive whose top
+  photo is from the day before.
+- The homes of a year come from the 12 months that end at the last own
   GPS photo of the year.
 - A photo with an unknown size is no delete candidate and no keeper.
 - `feed/photos.tsv` holds the etags of each candidate and its keeper.
@@ -395,10 +393,10 @@ of `params/feed.yaml`.
 - **Prune the index.** Delete the rows of photos that left the manifests
   of all users. This happens when an admin deletes a user or a user
   turns the feed off. No page shows them, but the host keeps their features.
-- **Trips without a home.** A trip becomes a run of days at one place
-  cluster of the GPS photos, wherever it is. Time at home then also
-  splits into such groups, by a gap without photos or by month. The
-  engine keeps collecting features only; the scopes keep the grouping.
+- **Stops of a trip.** Split a long trip by its towns or countries, and
+  spread the picks over the stops.
+- **Trips over New Year.** Join the two parts of a trip at the year
+  boundary.
 - **Stable trip key.** Today a trip keeps its id while its first day
   keeps its photos. A key that survives the delete of that day keeps
   the saved and hidden state of the trip.
@@ -418,10 +416,10 @@ of `params/feed.yaml`.
 - **A cap for the number of results.** The adapter refuses a
   `photos.tsv` above 256 MiB. A user with 50
   scopes over 60,000 photos can pass it, and the feed then stays old.
-  With 50 scopes by place, 45,000 photos need 1.8 GB of the 2 GB of the unit. Cap
+  Cap
   the number in the engine and say so in the status.
 - **Leftovers of the year run.** `years`, `window`, `variant`, the
-  `trips` block, the quota exponent and some generic helpers serve code
+  `trips` block and some generic helpers serve code
   that is gone. A state needs only the manifest and the scopes. Drop
   `params.yaml` and its checks (`read_years`), and join the manifest with the index in memory in place
   of the files in `split/`.

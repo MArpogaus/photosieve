@@ -20,7 +20,7 @@ import pytest
 import yaml
 from conftest import FEATURES, MODEL, REPO
 
-from photosieve import data, features, index, models, run
+from photosieve import data, features, index, run
 from photosieve.trips import TripRule
 
 WAIT = 60
@@ -117,7 +117,7 @@ class TestBookYears:
 BOOKS = [2022, 2023, 2024]
 TODAY = date(2026, 12, 22)
 TASTE = {"taste": {"min_favorites": 50, "recheck_days": 7}}
-RULE = TripRule(home=(50.0, 10.0))
+RULE = TripRule(homes=((50.0, 10.0),))
 
 
 def _store(state, **changes):
@@ -357,10 +357,6 @@ class TestContract:
         """golden/contract.txt holds the contract that rueckschau checks."""
         golden = REPO / "test" / "golden" / "contract.txt"
         assert golden.read_text() == f"{run.CONTRACT}\n"
-
-    def test_largest_size_is_part_of_the_contract(self):
-        """The largest size of a scope is part of contract 7."""
-        assert (run.CONTRACT, models.K_MAX) == (7, 500)
 
 
 class TestTargets:

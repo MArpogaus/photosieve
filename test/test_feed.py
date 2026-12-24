@@ -19,7 +19,7 @@ from photosieve import data, feed, index, run
 from photosieve.feed import Scope, read_scopes
 from photosieve.trips import TripRule, year_rule
 
-YEAR = {"name": "year", "by": "year", "min_photos": 1, "size": 30, "spread": "top"}
+YEAR = {"name": "year", "by": "year", "min_photos": 1, "share": 30}
 FEED = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
 TEMPLATE = yaml.safe_load((REPO / "scopes.yaml").read_text())
 
@@ -105,13 +105,13 @@ class TestReadScopes:
     """The scopes of a user are checked before any work."""
 
     def test_template_parses(self):
-        """The template scopes.yaml of the repository holds 4 valid scopes."""
+        """The template scopes.yaml of the repository holds 3 valid scopes."""
         found = read_scopes(yaml.safe_load((REPO / "scopes.yaml").read_text()))
-        assert [s.by for s in found] == ["year", "trip", "month", "place"]
+        assert [s.by for s in found] == ["year", "trip", "home"]
 
     def test_entry_parses(self):
         """An entry parses into its fields."""
-        assert read_scopes(_content(YEAR)) == [Scope("year", "year", 1, 30, "top")]
+        assert read_scopes(_content(YEAR)) == [Scope("year", "year", 1, 30)]
 
     def test_long_name_and_large_minimum_parse(self):
         """A name of 32 characters and any minimum of photos pass."""
@@ -121,15 +121,14 @@ class TestReadScopes:
     @pytest.mark.parametrize(
         ("change", "message"),
         [
-            ({"by": "week"}, "by of scope year must be year, trip, month or place"),
-            ({"by": None}, "by of scope year must be year, trip, month or place"),
-            ({"size": 0}, r"size of scope year must be in 1\.\.500"),
-            ({"size": 501}, r"size of scope year must be in 1\.\.500"),
-            ({"size": True}, r"size of scope year must be in 1\.\.500"),
-            ({"size": 2.0}, r"size of scope year must be in 1\.\.500"),
+            ({"by": "week"}, "by of scope year must be year, trip or home"),
+            ({"by": None}, "by of scope year must be year, trip or home"),
+            ({"share": 0}, r"share of scope year must be in 1\.\.100"),
+            ({"share": 101}, r"share of scope year must be in 1\.\.100"),
+            ({"share": True}, r"share of scope year must be in 1\.\.100"),
+            ({"share": 2.0}, r"share of scope year must be in 1\.\.100"),
             ({"min_photos": 0}, "min_photos of scope year must be 1 or more"),
             ({"min_photos": True}, "min_photos of scope year must be 1 or more"),
-            ({"spread": "variant"}, "spread of scope year must be top or days"),
             ({"name": "Year"}, "bad scope name 'Year'"),
             ({"name": "a:b"}, "bad scope name 'a:b'"),
             ({"name": 2024}, "bad scope name 2024"),
@@ -137,20 +136,20 @@ class TestReadScopes:
         ],
     )
     def test_bad_entry_fails(self, change, message):
-        """Each field is checked: name, by, min_photos, size and spread."""
+        """Each field is checked: name, by, min_photos and share."""
         with pytest.raises(ValueError, match=message):
             read_scopes(_content({**YEAR, **change}))
 
     @pytest.mark.parametrize(
         ("entry", "has"),
         [
-            ({**YEAR, "extra": 1}, "by, extra, min_photos, name, size, spread"),
+            ({**YEAR, "extra": 1}, "by, extra, min_photos, name, share"),
             ({"name": "year"}, "name"),
             ("year", "none"),
         ],
     )
     def test_wrong_keys_fail(self, entry, has):
-        """An entry needs exactly the 5 keys."""
+        """An entry needs exactly the 4 keys."""
         with pytest.raises(ValueError, match=f"it has {has}$"):
             read_scopes(_content(entry))
 
@@ -197,7 +196,7 @@ HOST = {
     "years": [2025],
     "variant": "moment",
     "window": {2025: ["2025-06-01", "2025-06-30"]},
-    "trips": {"home": [48.0, 9.0]},
+    "trips": {"away_km": 80},
 }
 
 
@@ -217,7 +216,7 @@ class TestUserParams:
     def test_own_scopes_replace_the_template(self, tmp_path):
         """The user gets the scopes of the own file only."""
         (tmp_path / "scopes.yaml").write_text(json.dumps(_content(YEAR)))
-        assert run._scopes(tmp_path, REPO) == [Scope("year", "year", 1, 30, "top")]
+        assert run._scopes(tmp_path, REPO) == [Scope("year", "year", 1, 30)]
 
     @pytest.mark.parametrize(
         ("text", "message"),
@@ -308,10 +307,8 @@ class TestOpen:
         [
             ({"by": "year", "year": 2026, "key": "2026"}, True),
             ({"by": "year", "year": 2025, "key": "2025"}, False),
-            ({"by": "place", "year": 2026, "key": "2026-ab"}, True),
-            ({"by": "place", "year": 2025, "key": "2025-ab"}, False),
-            ({"by": "month", "year": 2026, "key": "2026-12"}, True),
-            ({"by": "month", "year": 2026, "key": "2026-11"}, False),
+            ({"by": "home", "year": 2026, "key": "2026-ab"}, True),
+            ({"by": "home", "year": 2025, "key": "2025-ab"}, False),
             (
                 {"by": "trip", "year": 2026, "key": "2026-12-15", "end": "2026-12-20"},
                 True,
@@ -340,7 +337,7 @@ class TestStructure:
         """Each photo is a burst top, a favorite or a delete candidate."""
         target = years[max(years)]
         s = _structure(target)
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(s, np.ones(len(target.fileid), dtype=bool), scope)
         delete = set(found["delete"].tolist())
         assert not delete & set(target.fileid[target.favorite].tolist())
@@ -356,7 +353,7 @@ class TestStructure:
         """Best holds one photo per motive; a liked motive shows a favorite."""
         target = years[max(years)]
         s = _structure(target)
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(s, np.ones(len(target.fileid), dtype=bool), scope)
         row = pd.Series(np.arange(len(target.fileid)), index=target.fileid)
         rows = row.loc[found["best"]].to_numpy()
@@ -381,7 +378,7 @@ class TestStructure:
         own = np.ones(len(rows), dtype=bool)
         own[top] = False
         shared = _structure(replace(target, meta=target.meta.assign(own=own)))
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(shared, np.ones(len(rows), dtype=bool), scope)
         burst = set(target.fileid[s.burst == s.burst[top]].tolist())
         kept = burst - set(found["delete"].tolist())
@@ -393,7 +390,7 @@ class TestStructure:
         target = years[max(years)]
         s = _structure(target)
         rows = np.arange(len(target.fileid))
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(s, np.ones(len(rows), dtype=bool), scope)
         assert len(found["keeper"]) == len(found["delete"]) > 0
         row = pd.Series(rows, index=target.fileid)
@@ -435,7 +432,7 @@ class TestStructure:
         target = years[max(years)]
         s = _structure(target)
         rows = np.arange(len(target.fileid))
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         everything = np.ones(len(rows), dtype=bool)
         taste = _structure(target, score=-s.quality)
         found = feed.views(taste, everything, scope)
@@ -452,7 +449,7 @@ class TestStructure:
         s = _structure(target)
         rows = np.arange(len(target.fileid))
         everything = np.ones(len(rows), dtype=bool)
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         reverse = -s.quality
         taste = feed.structure(target, reverse, "taste", _rule(target), FEED, True)
         found = feed.views(taste, everything, scope)
@@ -479,7 +476,7 @@ class TestStructure:
         score = s.quality.copy()
         score[member] = score.max() + 1.0
         taste = _structure(target, score=score)
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(taste, np.ones(len(rows), dtype=bool), scope)
         assert target.fileid[member] in found["delete"]
         assert target.fileid[member] not in found["best"]
@@ -519,7 +516,7 @@ class TestStructure:
         assert s.keeper[keeper] < 0
         pixels = meta["w"].to_numpy() * meta["h"].to_numpy()
         assert pixels[top] < pixels[keeper]
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(s, np.ones(len(s.target.fileid), dtype=bool), scope)
         fileid = s.target.fileid
         delete = dict(
@@ -585,7 +582,7 @@ class TestStructure:
         s = _structure(replace(s.target, favorite=s.target.favorite & ~motive))
         top = feed._top(rows[s.burst == burst], s.burst, s.target, s.quality)[0]
         part = rows != top
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(s, part, scope)
         members = s.target.fileid[(s.burst == burst) & part]
         assert set(members) <= set(found["delete"].tolist())
@@ -600,7 +597,7 @@ class TestStructure:
         """A candidate never has more pixels than its keeper; equal is fine."""
         target = years[max(years)]
         s = _structure(target)
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         everything = np.ones(len(target.fileid), dtype=bool)
         found = feed.views(s, everything, scope)
         row = pd.Series(np.arange(len(target.fileid)), index=target.fileid)
@@ -652,7 +649,7 @@ class TestStructure:
         favorite = target.favorite.copy()
         favorite[members[:2]] = True
         liked = _structure(replace(target, favorite=favorite))
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(liked, np.ones(len(rows), dtype=bool), scope)
         delete = set(found["delete"].tolist())
         assert not delete & set(target.fileid[members[:2]].tolist())
@@ -662,41 +659,75 @@ class TestStructure:
         """The delete view starts with the lowest score."""
         target = years[max(years)]
         s = _structure(target)
-        scope = Scope("year", "year", 1, 30, "top")
+        scope = Scope("year", "year", 1, 30)
         found = feed.views(s, np.ones(len(target.fileid), dtype=bool), scope)
         score = pd.Series(s.score, index=target.fileid).loc[found["delete"]]
         assert (np.diff(score.to_numpy()) >= 0).all()
 
-    @pytest.mark.parametrize("spread", ["top", "days"])
-    def test_picks_keep_favorites_and_the_size(self, years, spread):
-        """The picks hold the favorites first, at most the size."""
-        target = years[max(years)]
-        s = _structure(target)
-        n_liked = int(target.favorite.sum())
-        scope = Scope("year", "year", 1, n_liked + 5, spread)
-        picks = feed.views(s, np.ones(len(target.fileid), dtype=bool), scope)["picks"]
-        assert len(picks) <= scope.size
-        liked = set(target.fileid[target.favorite].tolist())
-        assert set(picks[:n_liked].tolist()) == liked
+    @staticmethod
+    def _bursts(years):
+        """Return a year whose bursts are its motives."""
+        s = _structure(years[max(years)])
+        return replace(s, motive=s.burst)
 
-    @pytest.mark.parametrize("spread", ["top", "days"])
-    def test_more_favorites_than_the_size_pick_favorites_only(self, years, spread):
-        """A part with more favorites than the size picks among its favorites.
+    @staticmethod
+    def _picks(s, share, by="year"):
+        everything = np.ones(len(s.target.fileid), dtype=bool)
+        found = feed.views(s, everything, Scope("s", by, 1, share))
+        row = pd.Series(np.arange(len(everything)), index=s.target.fileid)
+        return row.loc[found["picks"]].to_numpy(), row.loc[found["best"]].to_numpy()
 
-        The favorites get the lowest score, and each burst is a motive, so a
-        pick by score alone would take no favorite.
-        """
+    @pytest.mark.parametrize("by", ["year", "trip"])
+    def test_picks_are_a_share_of_the_motives_in_time_order(self, years, by):
+        """25 percent, rounded up, one photo per motive, each of them in best."""
+        s = self._bursts(years)
+        picks, best = self._picks(s, 25, by)
+        assert len(best) > 4 * feed.MIN_PICKS
+        assert len(picks) == int(np.ceil(len(best) / 4))
+        shares = {len(self._picks(s, p, by)[0]) * 100 - p * len(best) for p in (31, 47)}
+        assert all(0 <= rest < 100 for rest in shares)
+        assert shares != {0}
+        assert set(picks) <= set(best)
+        assert (np.diff(picks) > 0).all()
+
+    def test_a_small_result_has_at_least_10_picks(self, years):
+        """1 percent gives 10 picks, or each motive when there are fewer."""
+        s = self._bursts(years)
+        assert len(self._picks(s, 1)[0]) == feed.MIN_PICKS == 10
+        few = replace(s, motive=s.motive % 3)
+        assert len(self._picks(few, 1)[0]) == 3
+
+    def test_picks_stop_at_the_largest_number(self, years, monkeypatch):
+        """No result has more than K_MAX picks."""
+        monkeypatch.setattr(feed, "K_MAX", 12)
+        assert len(self._picks(self._bursts(years), 100)[0]) == 12
+
+    @pytest.mark.parametrize("by", ["year", "trip"])
+    def test_favorites_are_picks_before_better_photos(self, years, by):
+        """The favorites have the lowest score and win; the best of too many stay."""
         target = years[max(years)]
         base = _structure(target)
-        score = np.where(target.favorite, 0.0, 1.0)
-        s = replace(base, motive=base.burst, score=score)
-        n_liked = int(target.favorite.sum())
-        assert len(np.unique(s.motive[target.favorite])) == n_liked > 3
-        scope = Scope("year", "year", 1, n_liked - 2, spread)
-        picks = feed.views(s, np.ones(len(target.fileid), dtype=bool), scope)["picks"]
-        liked = set(target.fileid[target.favorite].tolist())
-        assert len(picks) == scope.size
-        assert set(picks.tolist()) <= liked
+        score = (
+            np.where(target.favorite, -1.0, 1.0) + np.arange(len(target.fileid)) / 1e6
+        )
+        day = np.where(target.favorite, "2024-05-01", "2024-05-02")
+        s = replace(base, motive=base.burst, score=score, day=day)
+        liked = np.flatnonzero(target.favorite)
+        assert len(liked) > feed.MIN_PICKS
+        picks, _ = self._picks(s, 1, by)
+        np.testing.assert_array_equal(picks, liked[-feed.MIN_PICKS :])
+        assert set(liked) <= set(self._picks(s, 100, by)[0])
+
+    def test_each_day_of_a_trip_has_a_pick(self, years):
+        """One day holds the best scores; a trip still shows its other days."""
+        target = years[max(years)]
+        target = replace(target, favorite=np.zeros(len(target.fileid), dtype=bool))
+        base = _structure(target)
+        n = len(target.fileid)
+        day = np.asarray([f"2024-05-0{1 + i * 5 // n}" for i in range(n)])
+        s = replace(base, motive=base.burst, score=-np.arange(n, dtype=float), day=day)
+        assert set(day[self._picks(s, 1, "trip")[0]]) == set(day)
+        assert set(day[self._picks(s, 1, "year")[0]]) == {day[0]}
 
 
 def _shots(*rows):
@@ -714,6 +745,7 @@ def _shots(*rows):
         faces=0,
         face_max_area=0.0,
         own=True,
+        country="",
         dhash=np.zeros(n, np.uint64),
         dark=0.0,
         bright=0.0,
@@ -723,35 +755,27 @@ def _shots(*rows):
     return data.YearData(2024, meta, emb, liked, liked, none, none)
 
 
-PLACES = Scope("places", "place", 1, 10, "top")
-
-
-def _views(s, scope):
-    """Return the results of a scope and the fileids per part and view."""
-    results, rows = feed.year_results(s, [scope])
-    found = {}
-    for result in results:
-        mine = rows[rows["result"] == result["id"]]
-        found[result.get("place", "")] = {
-            name: mine.loc[mine["view"] == name, "fileid"].tolist()
-            for name in feed.VIEWS
+def _views(s, scope=None):
+    """Return the fileids per view of each place, or of the whole year."""
+    scope = scope or Scope("s", "year", 1, 100)
+    place = s.target.meta["place"].to_numpy(str)
+    return {
+        p: {
+            name: feed.views(s, place == p, scope)[name].tolist() for name in feed.VIEWS
         }
-    return results, found
+        for p in sorted(set(place) - {""})
+    }
 
 
 class TestPool:
     """A part picks among its photos without the candidates, and their keepers."""
 
-    @pytest.mark.parametrize("spread", ["top", "days"])
-    def test_a_keeper_outside_the_part_is_best_and_pick(self, spread):
+    def test_a_keeper_outside_the_part_is_best_and_pick(self):
         """The sharpest shot of a burst has no place; the place still shows it."""
         s = _structure(
             _shots((0, 3, "", 4000), (2, 2, "Rom", 4000), (4, 1, "Rom", 4000))
         )
-        results, found = _views(s, replace(PLACES, spread=spread))
-        assert found == {"Rom": {"picks": [1], "best": [1], "delete": [3, 2]}}
-        assert results[0]["photos"] == 2
-        assert results[0]["views"] == {"picks": 1, "best": 1, "delete": 2}
+        assert _views(s) == {"Rom": {"picks": [1], "best": [1], "delete": [3, 2]}}
 
     def test_a_copy_after_a_shared_photo_names_its_larger_photo(self):
         """The rows of the own photos are not the rows of the year."""
@@ -778,13 +802,14 @@ class TestPool:
         )
         assert len(np.unique(s.motive)) == 1
         assert len(np.unique(s.burst)) == 3
-        _, found = _views(s, PLACES)
+        found = _views(s)
         assert found == {
             "Paris": {"picks": [1], "best": [1], "delete": []},
             "Rom": {"picks": [4], "best": [4], "delete": [2]},
         }
-        _, whole = _views(s, Scope("year", "year", 1, 10, "top"))
-        assert whole == {"": {"picks": [1], "best": [1], "delete": [2]}}
+        whole = feed.views(s, np.ones(4, dtype=bool), Scope("s", "year", 1, 100))
+        assert whole["best"].tolist() == whole["picks"].tolist() == [1]
+        assert whole["delete"].tolist() == [2]
 
     @pytest.mark.parametrize(("taste_bursts", "best"), [(False, 1), (True, 2)])
     def test_the_quality_picks_the_top_of_a_burst_in_the_pool(self, taste_bursts, best):
@@ -793,15 +818,14 @@ class TestPool:
         score = np.array([0.0, 1.0])
         rule = _rule(target)
         s = feed.structure(target, score, "taste", rule, FEED, taste_bursts)
-        _, found = _views(s, PLACES)
-        assert found["Rom"]["best"] == [best]
-        assert found["Rom"]["picks"] == [2]
+        found = _views(s)
+        assert found["Rom"]["best"] == found["Rom"]["picks"] == [best]
 
     def test_the_score_picks_the_top_of_a_motive_in_the_pool(self):
         """Two bursts of a motive: the score, not the quality, ranks their tops."""
         target = _shots((0, 3, "Rom", 4000), (1000, 1, "Rom", 4000))
         s = _structure(target, score=np.array([0.0, 1.0]))
-        _, found = _views(s, PLACES)
+        found = _views(s)
         assert found["Rom"] == {"picks": [2], "best": [2], "delete": []}
 
 
@@ -860,7 +884,7 @@ class TestLastFeed:
         assert _make(root, years) == 0
         before = self._files(root)
         self._forget(root, years[:1])
-        months = [*_scopes(), Scope("m", "month", 1, 5, "top")]
+        months = [*_scopes(), Scope("m", "year", 1, 5)]
         missing, size = {years[0]: lost}, {years[0]: photos}
         assert _make(root, years, months, missing=missing, photos=size) == code
         assert (self._files(root) == before) is bool(code)
@@ -870,7 +894,7 @@ class TestLastFeed:
         root, _, years = home
         self._forget(root, years[:1])
         missing = {years[0]: 100}
-        months = [*_scopes(), Scope("m", "month", 1, 5, "top")]
+        months = [*_scopes(), Scope("m", "year", 1, 5)]
         assert _make(root, years, months, missing=missing) == 0
         before = self._files(root)
         assert _make(root, years, missing=missing) == 0
@@ -895,7 +919,7 @@ class TestLastFeed:
         self._forget(root, years[:3])
         missing = dict.fromkeys(years[:3], 100)
         assert _make(root, years, missing=missing) == 0
-        none = Scope("none", "year", 10**9, 5, "top")
+        none = Scope("none", "year", 10**9, 5)
         assert _make(root, years, [none], missing=missing) == 0
         assert json.loads(self._files(root)[0]) == {"results": []}
 
@@ -926,7 +950,7 @@ class TestLastFeed:
         """With each index row, a feed without a result replaces a full one."""
         root, _, years = home
         assert _make(root, years) == 0
-        none = Scope("none", "year", 10**9, 5, "top")
+        none = Scope("none", "year", 10**9, 5)
         assert _make(root, years, [none]) == 0
         assert json.loads(self._files(root)[0]) == {"results": []}
 
@@ -943,61 +967,71 @@ class TestLastFeed:
 class TestParts:
     """A scope splits a year by its grouping."""
 
-    def test_months_and_the_minimum_of_photos(self, years):
-        """Months are YYYY-MM; a part under min_photos makes no result."""
-        target = years[max(years)]
+    def test_trips_and_homes_split_the_year(self, trip_years):
+        """Each photo lies in one trip or one home; a part under min_photos goes."""
+        target = trip_years[max(trip_years)]
         s = _structure(target)
-        found = feed.parts(s, Scope("months", "month", 1, 10, "days"))
-        assert all(re.fullmatch(rf"{target.year}-\d\d", k) for k, _, _ in found)
-        assert sum(int(m.sum()) for _, m, _ in found) == len(target.fileid)
-        sizes = sorted(int(m.sum()) for _, m, _ in found)
-        cut = Scope("months", "month", sizes[-1], 10, "days")
-        assert len(feed.parts(s, cut)) == sizes.count(sizes[-1])
-
-    def test_a_result_counts_the_favorites_of_its_part(self, years):
-        """The favorites of a month result are those of the month only."""
-        target = years[max(years)]
-        s = _structure(target)
-        results, _ = feed.year_results(s, [Scope("months", "month", 1, 10, "days")])
-        by_key = {
-            key: mask
-            for key, mask, _ in feed.parts(s, Scope("months", "month", 1, 10, "days"))
-        }
-        counts = [r["favorites"] for r in results]
-        assert counts == [
-            int((by_key[r["key"]] & target.favorite).sum()) for r in results
+        found = [
+            p for by in ("trip", "home") for p in feed.parts(s, Scope("s", by, 1, 10))
         ]
+        assert (np.sum([mask for _, mask, _ in found], axis=0) == 1).all()
+        sizes = [int(mask.sum()) for _, mask, _ in found[: len(s.trips)]]
+        cut = Scope("s", "trip", max(sizes), 10)
+        assert len(feed.parts(s, cut)) == sizes.count(max(sizes))
+
+    def test_a_result_counts_the_favorites_of_its_part(self, trip_years):
+        """The favorites of a trip and a home result are those of the part only."""
+        target = trip_years[max(trip_years)]
+        s = _structure(target)
+        scopes = [Scope("trips", "trip", 1, 10), Scope("homes", "home", 1, 10)]
+        counts = [r["favorites"] for r in feed.year_results(s, scopes)[0]]
+        masks = [mask for scope in scopes for _, mask, _ in feed.parts(s, scope)]
+        assert counts == [int((mask & target.favorite).sum()) for mask in masks]
         assert sum(counts) == int(target.favorite.sum()) > max(counts)
 
-    def test_trips_carry_the_start_and_the_place(self, trip_years):
-        """A trip part has its start date as key and its place."""
+    def test_a_trip_abroad_has_the_country_as_place(self, trip_years, trip_library):
+        """A trip in the country of the home keeps the name of its town."""
         target = trip_years[max(trip_years)]
-        s = _structure(target, variant("moment"))
-        found = feed.parts(s, Scope("trips", "trip", 1, 10, "days"))
-        assert len(found) == len(s.trips) > 0
-        for (key, mask, extra), row in zip(found, s.trips.itertuples(), strict=True):
-            assert key == str(row.start)[:10]
-            assert extra == {"place": str(row.place)}
-            assert (s.trip[mask] >= 0).all()
+        s = _structure(target)
+        found = {
+            key: extra["place"]
+            for key, _, extra in feed.parts(s, Scope("trips", "trip", 1, 10))
+        }
+        truth = [
+            t for t in trip_library[1]["trips"] if t["start"][:4] == str(target.year)
+        ]
+        assert {t["country"] for t in truth} == {"Homeland", "Farland"}
+        assert found == {
+            t["start"]: t["place"] if t["country"] == "Homeland" else "Farland"
+            for t in truth
+        }
 
-    @pytest.mark.parametrize("by", ["year", "month", "place"])
+    def test_without_a_known_home_country_a_trip_keeps_its_town(self, trip_years):
+        """An export without the country of the home names no country."""
+        target = trip_years[max(trip_years)]
+        s = _structure(target)
+        meta = target.meta.copy()
+        meta.loc[s.home >= 0, "country"] = ""
+        s = _structure(replace(target, meta=meta))
+        found = feed.parts(s, Scope("trips", "trip", 1, 10))
+        assert all(extra["place"].startswith("Trip town") for _, _, extra in found)
+
+    @pytest.mark.parametrize("by", ["year", "home"])
     def test_keys_stay_when_photos_go(self, trip_years, by):
         """Removing photos of a part keeps the key of the part."""
         target = trip_years[max(trip_years)]
-        scope = Scope("s", by, 1, 10, "top")
-        found = feed.parts(_structure(target, variant("moment")), scope)
-        key, mask, _ = max(found, key=lambda part: int(part[1].sum()))
+        scope = Scope("s", by, 1, 10)
+        ((key, mask, _),) = feed.parts(_structure(target), scope)
         rows = np.flatnonzero(mask)
         keep = np.ones(len(mask), dtype=bool)
         keep[rows[1::2]] = False
-        fewer = _drop(target, keep)
-        after = feed.parts(_structure(fewer, variant("moment")), scope)
-        assert key in {k for k, _, _ in after}
+        after = feed.parts(_structure(_drop(target, keep)), scope)
+        assert [k for k, _, _ in after] == [key]
 
     def test_trip_key_stays_while_its_first_day_stays(self, trip_years):
         """Removing photos after the first day of a trip keeps its key."""
         target = trip_years[max(trip_years)]
-        scope = Scope("s", "trip", 1, 10, "top")
+        scope = Scope("s", "trip", 1, 10)
         s = _structure(target, variant("moment"))
         key, mask, _ = max(feed.parts(s, scope), key=lambda part: int(part[1].sum()))
         later = np.flatnonzero(mask & (s.day != key))
@@ -1006,15 +1040,30 @@ class TestParts:
         after = feed.parts(_structure(_drop(target, keep), variant("moment")), scope)
         assert key in {k for k, _, _ in after}
 
-    def test_places_have_a_hashed_key(self, trip_years):
-        """A place part has the year and a hash of the name as key."""
+    def test_homes_have_a_hashed_key(self, trip_years):
+        """The key holds the year and a hash of the name, else of the cell."""
         target = trip_years[max(trip_years)]
-        s = _structure(target, variant("moment"))
-        found = feed.parts(s, Scope("places", "place", 1, 10, "top"))
-        assert found
-        for key, mask, extra in found:
+        scope = Scope("s", "home", 1, 10)
+        keys = set()
+        for place in ("Rom", "Paris", ""):
+            meta = target.meta.assign(place=place, country="")
+            s = _structure(replace(target, meta=meta))
+            ((key, _, extra),) = feed.parts(s, scope)
             assert re.fullmatch(rf"{target.year}-[0-9a-f]{{12}}", key)
-            assert set(target.meta["place"][mask]) == {extra["place"]}
+            assert extra == {"place": place}
+            keys.add(key)
+        assert len(keys) == 3
+
+    def test_two_homes_with_one_name_have_two_keys(self, trip_years):
+        """Homes with the same place name stay two results."""
+        target = trip_years[max(trip_years)]
+        s = _structure(replace(target, meta=target.meta.assign(place="Rom")))
+        rows = np.flatnonzero(s.home == 0)
+        half = s.home.copy()
+        half[rows[1::2]] = 1
+        s = replace(s, homes=(*s.homes, (10.0, 10.0)), home=half)
+        found = feed.parts(s, Scope("s", "home", 1, 10))
+        assert len({key for key, _, _ in found}) == 2
 
 
 class TestMakeFeed:
@@ -1212,7 +1261,7 @@ class TestMakeFeed:
         """A year without a part leaves the file ids of photos.tsv whole."""
         root, _, years = home
         sizes = {y: len(index.load_year(root, y, MODEL).fileid) for y in years}
-        big = Scope("big", "year", max(sizes.values()), 5, "top")
+        big = Scope("big", "year", max(sizes.values()), 5)
         assert _make(root, years, [big]) == 0
         text = (root / "feed" / "photos.tsv").read_text()
         assert text.startswith("\t".join(feed.PHOTO_COLUMNS) + "\n")
@@ -1244,7 +1293,7 @@ class TestMakeFeed:
     def test_no_result_writes_the_header(self, home):
         """A feed without results still has the columns of photos.tsv."""
         root, _, years = home
-        none = Scope("none", "year", 10**9, 5, "top")
+        none = Scope("none", "year", 10**9, 5)
         assert _make(root, years, [none]) == 0
         text = (root / "feed" / "photos.tsv").read_text()
         assert text == "\t".join(feed.PHOTO_COLUMNS) + "\n"
@@ -1260,32 +1309,22 @@ class TestMakeFeed:
         assert {r["score"] for r in summary["results"]} == {"quality"}
 
     def test_a_result_of_a_period_that_has_not_ended_is_open(self, home):
-        """In June, the year and the months from June on are open; the rest not."""
+        """In June, the result of the year is open; the years before are not."""
         root, _, years = home
         last = max(years)
-        scopes = [
-            Scope("year", "year", 1, 30, "top"),
-            Scope("months", "month", 1, 30, "top"),
-        ]
+        scopes = [Scope("year", "year", 1, 30)]
         assert _make(root, years, scopes, date(last, 6, 15)) == 0
         results = json.loads((root / "feed" / "results.json").read_text())["results"]
-        found = {r["id"] for r in results if r["open"]}
-        months = {r["key"] for r in results if r["year"] == last and r["by"] == "month"}
-        assert found == {f"year:{last}"} | {
-            f"months:{m}" for m in months if m >= f"{last}-06"
-        }
-        assert any(m < f"{last}-06" for m in months)
+        assert [r["year"] for r in results if r["open"]] == [last]
+        assert len(results) == len(years)
 
     def test_a_result_of_a_year_with_missing_index_rows_is_open(self, home):
         """A later run can add the photos that the index lacks; other years stay."""
         root, _, years = home
-        scopes = [
-            Scope("year", "year", 1, 30, "top"),
-            Scope("months", "month", 1, 30, "top"),
-        ]
+        scopes = [Scope("year", "year", 1, 30), Scope("more", "year", 1, 60)]
         assert _make(root, years, scopes, missing={years[1]: 1}) == 0
         results = json.loads((root / "feed" / "results.json").read_text())["results"]
-        assert {r["by"] for r in results if r["year"] == years[1]} == {"year", "month"}
+        assert len(results) == 2 * len(years)
         assert all(r["open"] is (r["year"] == years[1]) for r in results)
 
     def test_open_trips_follow_the_gap_of_the_trip_rule(self, home, monkeypatch):
@@ -1395,7 +1434,8 @@ class TestMakeFeed:
         assert list(built) == [first, second]
         assert checked == {y: built[y] for y in checked} != {}
         for rule in built.values():
-            assert rule.home == pytest.approx(truth["home"], abs=0.1)
+            assert len(rule.homes) == 1
+            assert rule.homes[0] == pytest.approx(truth["home"], abs=0.1)
 
     def test_index_in_another_directory(self, home, library, tmp_path, monkeypatch):
         """PHOTOSIEVE_INDEX_DIR moves the index out of the state directory."""

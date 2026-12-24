@@ -1,3 +1,121 @@
+## v0.5.0 (2026-12-24)
+
+### BREAKING CHANGE
+
+- feed/photos.tsv has the columns etag and keeper_etag
+after keeper. The engine reports contract 7.
+- the engine has no target evaluate. scopes.yaml takes
+only the key scopes; book_years and assisted_years stop the run with
+exit 2. params/feed.yaml needs the block taste. The engine ignores the
+blocks books and assisted of params.yaml.
+- the manifest needs the column feed_favorite after own.
+The engine reports contract 6.
+- contract 5. The adapter needs the release that runs
+only the targets index, feed, evaluate and contract.
+- params/topk.yaml, event.yaml and motive.yaml and the
+key variants of params.yaml go. The modules scenes and surprise, the
+fitted event exponent and the measures of the motive variant go too.
+- the target collection, the select/ files, the modules
+collection and transparency, and the blocks collections and copies of
+params.yaml go.
+- the target import-npz and index.import_npz go. A state
+with old cache files only must run the target index again.
+- contract 4. photos.tsv has the column keeper, so the
+adapter needs the matching release.
+- the manifest has 15 columns and the contract is 3. An
+adapter adds the column own to its export and checks contract 3.
+- the contract number is 2. The new target and its
+output files need an adapter that knows contract 2.
+- the collection entries and the target change. Replace
+the collections in params.yaml with the entries year and trips of the
+template. The files move from select/<year>.* to select/<year>-year.*.
+- the target <year> and the params keys k and embed are
+gone. Run import-npz once, then index, then collection book.
+
+### Feat
+
+- group the photos by place and trip of all years
+- **feed**: give each photo row its local time
+- group the feed by trips and homes with a share of picks
+- add the etags of the delete candidates in contract 7
+- replace evaluate with the taste check of the feed
+- add the manifest column feed_favorite in contract 6
+- engine contract 5
+- drop the variants topk, event and motive, surprise and scenes
+- drop the target collection
+- drop the target import-npz
+- **feed**: strict copies join the view delete
+- **feed**: name the keeper of each delete candidate
+- **feed**: delete only own photos and keep the top own one
+- **feed**: share the scope rules with the adapter as cases
+- **feed**: run the feed for each user on one shared index
+- **feed**: make the results of the scopes of one user
+- print the contract of the targets and files
+- pick each collection for one year, with a trips filter
+- index the photo features and pick collections
+- write the strict copies of a year
+- **metrics**: backtest leaves one year out
+- **select**: cap picks per scene
+- **motives**: merge copies of a photo across events
+
+### Fix
+
+- keep a trip open until its first year is in the index
+- keep the names of places and trips steady
+- **feed**: find the copy of each large shot
+- **feed**: take an export without photos
+- **taste**: leave missing feed favorites out of the check
+- **feed**: keep the last feed only while the index lost a year of it
+- **feed**: train on the newest years with favorites of any kind
+- **taste**: judge the bursts with a paired sign test
+- **trips**: take the home of a year from its last 12 months
+- **feed**: let the taste check wait for the index
+- **feed**: keep the last feed over a thin index
+- **feed**: keep the results open while the index lacks photos
+- **feed**: show each motive of a part in best and picks
+- **feed**: keep a photo with an unknown size out of delete
+- **feed**: one verdict per photo and so-far results
+- **feed**: keep the sharp and the large shot of each burst
+- **feed**: keep the host window and trips out of user runs
+- **feed**: write typed tables and fit one taste model
+- **image**: put the scope template into the build context
+- **collection**: name the template path for an old params.yaml
+- **collection**: name the summary key size, as in the entry
+- **collection**: point an old params.yaml to the template
+- name the collection and its keys when an entry is bad
+- a copy has the capture time of its keeper
+- a copy has fewer pixels than its keeper
+- list only copies that reach the limit
+- reject a copies block that is no mapping
+- no copies for unknown sizes and no code default for copies.cos
+- **metrics**: assisted years later than the test year do not train it
+
+### Refactor
+
+- move the test data generator to the tests
+- **metrics**: drop the baselines that decide nothing
+- **run**: drop the checks of the start script
+- **feed**: drop checks and fields that no run uses
+- **models**: drop the ranker fields of the year run
+- **run**: check the years of params.yaml with the user rule
+- **feed**: drop the cover key that no reader uses
+- **run**: write the extra files directly, share NAME
+- split the ranking of a year out of plan
+- reuse the pixel product of the keeper order
+- name the engine env variables PHOTOSIEVE_*
+- move the Nextcloud app and adapter out
+- rename the engine package to photosieve
+- **run**: drop the dead target argument of _used
+- **run**: pass the target instead of a test flag
+- **run**: share one number check across config checks
+- **select**: make SceneCap a null object without scene keys
+
+### Perf
+
+- **feed**: write photos.tsv without a copy in memory
+- **feed**: check for a lost year before the work
+- **feed**: compare copies only inside a run of photos
+
 ## v0.4.0 (2026-12-13)
 
 ### Feat

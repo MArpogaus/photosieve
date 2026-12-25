@@ -1,8 +1,8 @@
 # photosieve: design
 
-The code and its tests (S5) settle the command-level details, not this
-file. Background research with sources: `docs/research/` (notes of the
-research phase). Host commands: `docs/operations.md`.
+This file describes the engine as it is. The code and its tests settle
+the command-level details. Host commands are in `docs/operations.md`.
+Plans are in `docs/backlog.md`, and history is in `CHANGELOG.md` and git.
 
 ## 1. Problem
 
@@ -29,33 +29,61 @@ year with enough favorites (4.1).
 Non-goals: book layout or export, videos, a face management UI, live
 use.
 
+### Principles
+
+1. One index holds the features of each photo once, also when several
+   users see the photo.
+2. The unit is the motive: a group of photos of one event that look
+   alike. A burst is a group of near-identical shots inside one motive.
+3. A scope groups motives, for example by year, trip, place or people.
+   Each scope has the same three views of the same score.
+4. The favorites of a user train the score of that user. No view trains
+   a model of its own.
+5. A new scope or view is a new grouping or selection of the same data.
+   New data comes only for a missing fact.
+6. The engine only suggests. The user decides about a favorite, an album
+   or the trash. Nothing goes to the trash without a click.
+
+### Glossary
+
+| Term | Meaning | Name in code | Text in the app |
+|---|---|---|---|
+| result | One part of a scope with its three views | `result`, `results.json` | collection |
+| scope | A rule of the user that makes results | `Scope`, `scopes.yaml` | collection type |
+| moment | Photos close in time that look alike | `moment` | scene |
+| motive | Photos of one event that look alike | `motive` | scene |
+| burst | Near-identical shots inside one motive | `burst` | scene |
+| keeper | The top own photo of a burst, or the larger copy | `keeper` | Better photo |
+| weak shots | The view `delete`: own photos that a keeper replaces | `delete` | Weak shots |
+| book year | A year with enough favorites | `book_years` | |
+| link | Cosine bound that joins motives of two events | `motives.link` | |
+
 ## 2. Options
+
+The table lists the options that the design considered.
 
 | Option | Pros | Cons | Verdict |
 |---|---|---|---|
-| A. Fork Recognize | Queues files, reads previews, writes tags. | Node/TF.js only, tags without scores, model list in 4 places, rebase per NC major, per-file classifier without year-level selection. 7 to 15 days for the fork alone. (notes: recognize_fork.md in rueckschau, docs/research) | rejected |
-| B. ExApp (AppAPI, HaRP) | Official path for Python in Nextcloud. | HaRP on rootless Podman only "permitted with a warning", open failure report; about 8 GB RAM. (nextcloud_integration.md in rueckschau, docs/research) | rejected |
-| C. Facet plus glue | Culling with a keeper budget, taste ranker from favorites. | One maintainer; 8 GB of images and models; 0.8 to 2 s per photo, so 11 to 28 h of CPU for the history; no Nextcloud write-back. (photo_platforms.md) | fallback if the taste check fails |
-| D. Immich | Large community. | No quality score, no learning from favorites, favorites stay in Immich; no migrator exists. (photo_platforms.md) | rejected |
-| E. Engine, SQL export, occ script | Cheapest; no PHP and no NC-major upkeep; reuses the one-shot unit pattern of the host; engine without secrets or network. | SQL couples to NC tables; write-back is a shell script; no UI. | **first build** |
-| F. Thin PHP app on top of E | Settings page and status inside Nextcloud. | Second language; app install task; `max-version` bump per NC major or the playbook fails; same tag events as E. | **built second** (0.2.0) |
+| A. Fork Recognize | Queues files, reads previews, writes tags. | Node/TF.js only, tags without scores, model list in 4 places, rebase per NC major, per-file classifier without year-level selection. 7 to 15 days for the fork alone. | rejected |
+| B. ExApp (AppAPI, HaRP) | Official path for Python in Nextcloud. | HaRP on rootless Podman only "permitted with a warning", open failure report; about 8 GB RAM. | rejected |
+| C. Facet plus glue | Culling with a keeper budget, taste ranker from favorites. | One maintainer; 8 GB of images and models; 0.8 to 2 s per photo, so 11 to 28 h of CPU for the history; no Nextcloud write-back. | fallback if the taste check fails |
+| D. Immich | Large community. | No quality score, no learning from favorites, favorites stay in Immich; no migrator exists. | rejected |
+| E. Engine, SQL export, occ script | Cheapest; no PHP and no NC-major upkeep; reuses the one-shot unit pattern of the host; engine without secrets or network. | SQL couples to NC tables; write-back is a shell script; no UI. | built first |
+| F. Thin PHP app on top of E | Settings page and status inside Nextcloud. | Second language; app install task; `max-version` bump per NC major or the playbook fails; same tag events as E. | built second |
 | G. App with the engine inside | One install through `custom_apps`. | 2 GB runtime and models in `custom_apps`, runs with the DB and a writable data directory. | rejected |
-| H. Other tools | `selects` has SigLIP 2, burst pick, taste learning. | `selects`: v0.1.x, writes into the photo folder, learns from XMP keep/reject. `photo-sorter`: 1 star. PhotoPrism, LibrePhotos: no aesthetic score. digiKam: no headless mode. czkawka and imagededup find duplicates without time context. (photo_platforms.md, digikam.md, ml_models.md) | rejected |
+| H. Other tools | `selects` has SigLIP 2, burst pick, taste learning. | `selects`: v0.1.x, writes into the photo folder, learns from XMP keep/reject. `photo-sorter`: 1 star. PhotoPrism, LibrePhotos: no aesthetic score. digiKam: no headless mode. czkawka and imagededup find duplicates without time context. | rejected |
 
-### Answers to the user's questions
+### Choices
 
-- No Nextcloud app culls or ranks photos (Recognize, Memories, Photos
-  checked).
-- Setting tags like Recognize is easy (`occ tag:files:add`). The ML core is the hard part.
-- A Recognize fork is not the cheapest way (row A).
-- Classifiers: SigLIP 2, imagehash, numpy sharpness and exposure; the
-  engine reuses Recognize's face boxes and object tags. MediaPipe,
-  pyiqa, DINO and VLMs only when an ablation shows a gap.
-- digiKam as a tool: no (row H).
-- Better face clusters: no evidence that they help the ranking. Face
-  count and size enter as a candidate variant. A modern face pipeline
-  waits: it costs a second model stack and a UI problem for an unproven
-  gain.
+- No Nextcloud app culls or ranks photos (Recognize, Memories and Photos
+  checked). Setting tags like Recognize is easy with `occ tag:files:add`.
+  The ML core is the hard part.
+- The classifiers are SigLIP 2, a dHash, and sharpness and exposure
+  measures in numpy. The face count of the export adds a small bonus to
+  the quality score.
+- More tools need an ablation that shows a gap: MediaPipe, pyiqa, DINO
+  and VLMs. A modern face pipeline waits, because it costs a second
+  model stack for an unproven gain.
 
 ## 3. Architecture
 
@@ -79,8 +107,8 @@ The engine reads these inputs and writes these outputs in `/state`:
   it with `preview`. The path is `c1/c2/c3/c4/c5/c6/c7/<fileid>/<file>`,
   where `c1`..`c7` are the first 7 hex characters of `md5(fileid)`;
   `read_manifest` rejects any other path.
-- `params.yaml`, the host values, and `scopes.yaml`, the scopes of the
-  user (3.3).
+- `scopes.yaml`, the scopes of the user (3.3). The state directory needs
+  `export/` and this file only.
 - `PHOTOSIEVE_INDEX_DIR`, optional: another directory for
   `index.sqlite`, so that the states of several users share one index.
 - Outputs: `index.sqlite` (3.2). The target `feed` writes
@@ -134,61 +162,44 @@ change the manifest.
 
 Python package `photosieve` with a small driver. Layout:
 
-- `src/photosieve/`: `data.py` (manifest, split, preview loading),
-  `features.py` (embedding, quality), `index.py` (the index),
-  `models.py` (moments, training, scoring, selection), `motives.py`
-  (motives), `copies.py` (strict copies) and `trips.py` (places, trips
-  and events). Then `feed.py` (the scopes and their results), `metrics.py`
-  (recall, baseline, report table), and `run.py` (the driver).
-- `params.yaml` (template of the host values), `scopes.yaml` (template
-  of the scopes), `params/features.yaml` (image values),
-  `params/feed.yaml` (burst rule, motives and taste check of the feed) and
-  `params/<variant>.yaml`.
+- `src/photosieve/`: `data.py` (manifest, preview loading, the data of a
+  year), `features.py` (embedding, quality), `index.py` (the index),
+  `models.py` (moments, training, scoring), `motives.py` (motives),
+  `copies.py` (strict copies) and `trips.py` (places, trips and events).
+  Then `scopes.py` (the rules of `scopes.yaml`), `feed.py` (the results of
+  the scopes), `metrics.py` (recall, baseline, report table, selection),
+  and `run.py` (the driver).
+- `scopes.yaml` (template of the scopes), `params/features.yaml` (image
+  values), `params/feed.yaml` (burst rule, motives and taste check of the
+  feed) and `params/moment.yaml` (model and moment rule).
 
 The image entry point runs `python -m photosieve.run <target>` in
 `/state`. Only the target `contract` runs without a state. The targets are
-`index [--deadline <s>] [--all-years]`, `feed [--check]` and
-`contract`. `contract` prints the contract number (3.1), so that the
-adapter can check it before a run. The driver reads `params/` from the
-image directory and writes into `/state`.
-`/state/params.yaml` holds the host values (template: `params.yaml`):
-`years` and `variant`. `index` embeds the photos of `years`. `feed` and
-`index --all-years` take each year of the manifest.
-`params/features.yaml` comes from the image:
-embedder, `features_version`, `model_sha256`, the weights path and the
-preview mount. A new image therefore brings new weights and their hash
-together.
+`index [--deadline <s>]`, `feed [--check]` and `contract`. `contract`
+prints the contract number (3.1), so that the adapter can check it before
+a run. The driver reads `params/` from the image directory and writes into
+`/state`. `params/features.yaml` comes from the image: embedder,
+`features_version`, `model_sha256`, the weights path and the preview
+mount. A new image therefore brings new weights and their hash together.
 
-Each run first checks that `years` is a list of 1 to 100 unique 4-digit years.
-A `feed` run then checks `scopes.yaml` (3.3) and the name of the
-variant. A bad value stops the run with code 2 and one
-message before any heavy work. Then the driver runs `split` for each
-year of the manifest:
+A `feed` run first checks `scopes.yaml` (3.3). A bad value stops the run
+with code 2 and one message before any heavy work.
 
-| Step | Reads | Writes |
-|---|---|---|
-| index | `export/manifest.tsv`; params `years`, `window`; the previews | `index.sqlite`: one row per photo (fileid, etag, preview, `model_sha256`, `features_version`, float32 SigLIP 2 embedding, dHash, Laplacian, exposure) |
-| split | `export/manifest.tsv`; param `window` | `split/<year>.list.tsv` (fileid, etag, preview; sorted), `split/<year>.meta.feather`, `split/<year>.labels.tsv` (fileid, favorite, feed_favorite) |
-
-The run then reads the features of these years from the index. A
-`feed` run never embeds. A photo with a preview but no current row drops
-out of its year (3.3).
-
-`split` always runs, so the code of a new image applies at once. It
-writes identical files when nothing changed.
+The target `feed` reads each year from the manifest and joins it with
+the index rows in memory. It never embeds. A photo with a preview but no
+current row drops out of its year (3.3).
 
 The target `index` keeps one row per photo in `index.sqlite`, keyed by
-fileid. A row is current when its etag, preview path, `model_sha256`
+fileid: etag, preview, `model_sha256`, `features_version`, the float32
+SigLIP 2 embedding, dHash, Laplacian and exposure. A row is current when its etag, preview path, `model_sha256`
 and `features_version` match. A row holds no data of a user, so the
 states of several users can share one index (`PHOTOSIEVE_INDEX_DIR`).
-`--all-years` indexes each year of the manifest instead of `years`,
-each year whole, without a `window`.
+The target takes every year of the manifest.
 The newest year goes first, then the fileids, so the feed of a new user
 shows the recent years first. The target computes only the photos with
 a preview and no current row with features. A changed etag or preview
 path replaces the row. A photo whose date moves to another year keeps
-its row. A `window` limits the photos of its year, also in the index.
-Rows of photos outside the window or outside the manifest stay.
+its row. Rows of photos outside the manifest stay.
 
 A preview that the index cannot read gets a current row without
 features. Each index run tries such a photo again. The run fails when
@@ -207,7 +218,7 @@ A late upload or a preview backfill costs only the new photos. A full
 year takes 40 to 80 min on the host.
 
 Dependencies: torch and torchvision (CPU index, `explicit = true`),
-timm, safetensors, pillow, numpy, pandas, pyarrow, scikit-learn and
+timm, safetensors, pillow, numpy, pandas, scikit-learn and
 pyyaml. timm loads the SigLIP 2 vision tower
 (`timm/vit_base_patch16_siglip_224.v2_webli`, the same pooled output as
 open_clip's image tower) without the text tower. dHash is a few lines of
@@ -231,10 +242,7 @@ part with at least `min_photos` photos is one result. The schema is in
 
 `scopes.yaml` is the file of one user. Its keys `scopes` and `people` are
 optional. A missing key takes its value from the template of the image.
-Any other key is an error. With the file,
-the `window` of `params.yaml` does not apply:
-it holds a value of the host user. A state without the
-file keeps the values of `params.yaml`. So each user can
+Any other key is an error. So each user can
 have an own state directory with an own taste check, and all states
 share one index. A scope name has at most 32 characters.
 
@@ -358,7 +366,7 @@ of the scopes or the delete of photos.
   manifest, with or without a preview. No list of years sets them.
 - The feed trains on the N newest years with at least
   `taste.min_favorites` favorites of any kind (N is `train.n_years` in
-  the variant, default 4). The favorites from the feed count here, so the
+  `params/moment.yaml`, default 4). The favorites from the feed count here, so the
   model keeps learning from a user who works in the feed. The taste check
   uses the rule of 4.3.
 - A feed favorite is a favorite that the user made with the action
@@ -366,7 +374,7 @@ of the scopes or the delete of photos.
   the order of the feed. So the taste check leaves its row out of every
   year. The fit of the feed keeps it as a positive.
 - Positive = favorite. Negative = other photos of a training year, except
-  moment siblings of a favorite (selection_methods.md).
+  moment siblings of a favorite.
 - A fit fails when fewer than 2 training years have favorites with a
   preview. A failed fit in the taste check is a verdict that does not
   pass. Favorites without a preview drop out of training and recall;
@@ -380,14 +388,8 @@ of the scopes or the delete of photos.
   and (dHash distance at most D or cosine at least c). Thresholds: the
   loosest values for which at most 5 % of the favorites of the training
   years share a moment with another favorite.
-- Variant `moment`: top K by score with at most one photo per moment,
-  the best score inside the moment. Only a variant with one photo per
-  moment can pass.
-- Candidate variants, each a new `params/` file: a pairwise
-  favorite-over-sibling ranker for the pick inside a moment. More
-  candidates: MMR, Recognize faces, MediaPipe eyes and
-  smile, Recognize object tags. Ablation results go into
-  `docs/ablation.md`.
+- Selection: the top K by score with at most one photo per moment, the
+  best score inside the moment.
 - Motives (`params/feed.yaml`): a motive is a group of photos that look
   alike. Within one event, complete-linkage clustering on the cosine
   distance makes the groups. Every pair in a motive has cos >= tau, and a pair
@@ -420,9 +422,8 @@ of the scopes or the delete of photos.
 - K = |favorites of the test year| and 2 × |favorites of the test
   year|, favorites without a preview included. Metrics: recall@K and moment recall@K.
 - Baseline: the quality score of the feed with moment dedupe.
-- Decision: the variant `moment` beats the quality score at
-  recall@2×|fav| by at least 0.10 in the mean over test years. Only a
-  variant with one photo per moment can pass.
+- Decision: the model beats the quality score at recall@2×|fav| by at
+  least 0.10 in the mean over test years.
 - Burst measure: the check builds each test year as the feed does, with
   the out-of-fold taste score. It counts the bursts whose own photos
   hold a favorite and a photo that is no favorite. For each such burst,
@@ -449,11 +450,11 @@ of the scopes or the delete of photos.
   `summary`, `coverage`, `decision` and `burst` (with `p`). Too few book years or
   a failed fit give a verdict with a `reason` that does not pass.
   `feed/taste.txt` is the report for a person: one table of the
-  variant and the baseline, the margin and the burst measure, each
+  model and the baseline, the margin and the burst measure, each
   with "pass" or "fail".
 - Only aggregates leave the host, and only when the user shares them.
 
-### 4.4 Trips and events (0.3.0)
+### 4.4 Trips and events
 
 - Export: a column `place`, the name of the smallest Memories place of
   the photo with OSM admin level 2 to 8 (country to town). A column `country`
@@ -504,7 +505,7 @@ of the scopes or the delete of photos.
   truth beats the baseline. Permuted labels of the test year do not
   change the selection. Without positives the fit fails. The results hold
   only photos of the manifest. Reordered manifest rows index nothing
-  again (S5).
+  again.
 - Each test turns red when a change removes its guard.
 
 ## 6. Efficiency
@@ -527,8 +528,8 @@ slower (estimate):
   new year on the host.
 - Taste check: about a minute per test year on synthetic data. Peak RSS
   on synthetic years of 12k photos: 1.3 GB to fit 4 years, 1.5 GB for a
-  check over 8 years. S4 measures the host.
-- Missing previews: S1 counts them per year with hours and GB; backfill
+  check over 8 years.
+- Missing previews: count them per year with hours and GB. Backfill
   per year (`occ preview:generate-all --path`), not for the whole
   library.
 
@@ -536,8 +537,8 @@ slower (estimate):
 
 | Failure | Handling |
 |---|---|
-| Preview missing | counted per test year in `feed/taste.txt`; backfill (6), re-run |
-| No EXIF date | wrong year; S1 counts |
+| Preview missing | counted per test year in `feed/taste.txt`; backfill (see 6), re-run |
+| No EXIF date | wrong year |
 | Fewer than 3 book years | no taste check; the reason in `feed/taste.json`; quality score |
 | No positives | the fit fails; quality score, and the taste check does not pass |
 | Engine fails, reboot | the next `index` run goes on after the last committed batch |
@@ -556,7 +557,7 @@ slower (estimate):
   provenance. It signs in the environment
   `release` with its secret `SIGNING_SECRET`, the key of `cosign.pub`,
   which other images of the author share. The environment admits only
-  `main`, `dev` and `v*` tags. The step 1 commands pin the image by digest. Only the provenance
+  `main`, `dev` and `v*` tags. Only the provenance
   job gets an OIDC token, because the build job signs with the key. The
   SLSA attester keeps its tag, because verifiers match that tag in its
   certificate identity. Its `watch-jobs` value matches no job of the run,
@@ -566,42 +567,9 @@ slower (estimate):
   takes only a uv archive with a known checksum. `zizmor` checks the
   workflows. Dependabot offers an update only after 7 days. Pip installs
   the Python hooks without hashes, but their job holds no secret.
-
-## 9. Build order and spikes
-
-0. The user's go (given 2026-12-12: "when converged and no open
-   blockers start implementing the MVP").
-1. Step 1: repo `nextcloud-photobook`. First the S1 queries, then the
-   engine and tests on synthetic data, then image and CI.
-   The user creates the GitHub repo and allows pushes. The user adds
-   the secret `SIGNING_SECRET` of the environment `release` and sets
-   the package visibility (Q2). The user runs S1, then the taste check
-   on the host. The agent runs S2 on the test VM.
-2. After a pass in S6: step 2, with the selfhosted cycle. The cycle is
-   a fresh VM, a deploy, a second deploy with `changed=0` and
-   `functional_test.sh`. The test checks that the unit exists and is
-   inactive, that `data/photosieve` is a 0700 subvolume, and the logind
-   session count. A tagged release and a submodule pin follow.
-3. The bridge and the app, 0.2.0: done in rueckschau.
-4. Trips, 0.3.0. Then the feed replaced the year run. The next steps
-   and the feature backlog are in `docs/backlog.md`.
-
-| ID | Question | Who, where |
-|---|---|---|
-| S1 | Favorites per year (gives the book years); photos outside the home storage; 1024 preview coverage incl. pre-NC-33 previews; no EXIF date; production `dbuser` | user, host, read-only SQL from the agent |
-| S2 | `--cgroups=split` limits, SELinux `:Z` with the nested `export:ro` mount, preview permissions, nested `systemd-run`, a stop of the root unit stops the inner unit, journal commands, activity entries; the feed unit and its timer with SELinux, the bridge as `www-data`, the app install | agent on the test VM (user starts it) |
-| S3 | CI build and sign by digest; host pulls; image size | agent (CI), agent on the VM |
-| S4 | Time and peak RSS per photo and of the taste check under load | user, host |
-| S5 | The driver with the production run flags: read-only root, index reuse, unchanged lists compute nothing | agent, sandbox |
-| S6 | Taste check pass or fail | user, host |
-
-## 10. Open questions
-
-- Q1: Development data. Default: synthetic data for the ML tests, an
-  open photo collection only for plumbing and timing; the user's photos
-  only on the host. The user's instruction was cut off.
-- Q2: Package visibility. Default: public (code and Apache-2.0 models,
-  no pull secret). Alternative: private with a pull secret.
-- Q3: Signing key. Default: the existing key, used by
-  `image-builder-action` in the environment `release`. Alternative: a separate key (host policy code and
-  Ignition change).
+- Host policy: `/etc/containers/policy.json` rejects every image that it
+  does not list. `ghcr.io/marpogaus` needs a signature for
+  `marpogaus-cosign.pub`, the key of `cosign.pub`. A host build fails on
+  the unlisted uv and python bases, so the CI image is the only path.
+- `image-builder-action` resolves each `FROM` tag itself and refuses a
+  `tag@digest` reference.

@@ -28,6 +28,14 @@ push, and all tests on a schedule. The Nextcloud app and the host
 scripts, with their tests, are in the
 [rueckschau](https://github.com/MArpogaus/rueckschau) repository.
 
+## Contract with the app
+
+The golden files in `test/golden/` are the contract with the app in the
+repository rueckschau. A change of a column, a key or a scope rule changes
+the golden files and raises the number in `test/golden/contract.txt` in the
+same commit. The app keeps a copy of these files. `docs/design.md`, section
+3.1, has the details.
+
 ## Code conventions
 
 Docstrings follow the numpy convention. The hooks in

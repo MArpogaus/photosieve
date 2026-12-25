@@ -47,7 +47,7 @@ repos:
   - args:
     - -L
     - intoto
-    exclude: ^(uv\.lock|docs/research/.*)$
+    exclude: ^uv\.lock$
     id: codespell
     stages:
     - pre-commit
@@ -92,7 +92,7 @@ repos:
 - repo: https://github.com/errata-ai/vale
   rev: e2d4374b1c66c8a1dd6d912bebc135040d8833fa  # frozen: v3.26.0
   hooks:
-  - exclude: ^(CHANGELOG\.md|docs/research/.*)$
+  - exclude: ^CHANGELOG\.md$
     id: vale
     name: vale (docs prose)
     require_serial: true

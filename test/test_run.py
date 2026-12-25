@@ -117,6 +117,7 @@ BOOKS = [2022, 2023, 2024]
 TODAY = date(2026, 12, 22)
 TASTE = {"taste": {"min_favorites": 50, "recheck_days": 7}}
 WHERE = pd.DataFrame()
+MANIFEST = pd.DataFrame({"year": [2021, *BOOKS]})
 
 
 def _store(state, **changes):
@@ -138,7 +139,7 @@ def _taste(state, check, books=BOOKS, days=7, missing=None):
     missing = missing or {}
     years = {y: run.YearState(100, missing.get(y, 0)) for y in [2021, *BOOKS]}
     return run.taste(
-        state, "moment", {}, feed, years, WHERE, books, MODEL, TODAY, check
+        state, MANIFEST, "moment", {}, feed, years, WHERE, books, MODEL, TODAY, check
     )
 
 
@@ -157,7 +158,9 @@ class TestTaste:
 
         monkeypatch.setattr(run, "taste_check", check)
         monkeypatch.setattr(run, "report", lambda name, result: f"report {name}")
-        monkeypatch.setattr(index, "load_year", lambda state, y, model: y)
+        monkeypatch.setattr(
+            index, "load_year", lambda state, rows, model: int(rows["year"].iloc[0])
+        )
         return calls
 
     def test_a_check_without_a_file_writes_both_files(self, tmp_path, checks, capsys):
@@ -274,7 +277,9 @@ class TestTaste:
 
     def test_too_few_book_years_give_a_reason(self, tmp_path, monkeypatch):
         """Fewer than 3 book years fail the check with the reason in both files."""
-        monkeypatch.setattr(index, "load_year", lambda state, y, model: y)
+        monkeypatch.setattr(
+            index, "load_year", lambda state, rows, model: int(rows["year"].iloc[0])
+        )
         verdict = _taste(tmp_path, True, BOOKS[1:])
         reason = "need at least 3 book years, have [2023, 2024]"
         assert verdict["reason"] == reason
@@ -298,11 +303,11 @@ class TestTaste:
         assert not run._passes(verdict, "decision")
 
 
-class TestSplit:
-    """The split step with the window of the params file."""
+class TestWindow:
+    """The window of a year in the params file."""
 
-    def test_window_from_params(self, library, tmp_path, capsys):
-        """A window of the year in the params file limits the split."""
+    def test_window_from_params(self, library):
+        """A window of the year in the params file becomes a pair of days."""
         lib, truth = library
         manifest = data.read_manifest(lib / "manifest.tsv")
         year = truth["years"][1]
@@ -311,17 +316,8 @@ class TestSplit:
         )
         first, last = sorted(days.unique())[1:3]
         params = yaml.safe_load(f"window:\n  {year}: [{first}, {last}]\n")
-        window = run._window(params["window"], year)
-        assert window == (first, last)
+        assert run._window(params["window"], year) == (first, last)
         assert run._window(params["window"], year + 1) is None
-        run.split(manifest, year, tmp_path, window)
-        n = int(((days >= first) & (days <= last)).sum())
-        assert 0 < n < len(days)
-        assert (
-            capsys.readouterr().out
-            == f"split {year}: {n} photos from {first} to {last}\n"
-        )
-        assert len(data.read_list(tmp_path / "split" / f"{year}.list.tsv")) == n
 
 
 class TestIndexOrder:

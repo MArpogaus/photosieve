@@ -128,12 +128,11 @@ def test_rerun_reuses_every_row(run):
 def test_reordered_rows_keep_features(run):
     """Reordered manifest rows index nothing again and give the same files."""
     _index_and_feed(run)
-    split, feed = _files(run.state, "split"), _files(run.state, "feed")
+    feed = _files(run.state, "feed")
     manifest = run.state / "export" / "manifest.tsv"
     lines = manifest.read_text().splitlines(keepends=True)
     manifest.write_text("".join(reversed(lines)))
     assert _to_do(_index_and_feed(run)) == [0]
-    assert _files(run.state, "split") == split
     assert _files(run.state, "feed") == feed
 
 
@@ -178,13 +177,12 @@ def test_an_empty_export_replaces_the_last_feed(library, tmp_path):
     ],
 )
 def test_bad_config_stops_before_any_work(library, tmp_path, target, changes, message):
-    """A config that does not fit the target exits 2 before split or index."""
+    """A config that does not fit the target exits 2 before the index."""
     run = _setup(tmp_path, library, **changes)
     proc = run(*target, check=False)
     assert proc.returncode == 2
     assert message in proc.stderr
     assert "Traceback" not in proc.stderr
-    assert not (run.state / "split").exists()
     assert not (run.state / index.FILE).exists()
 
 
@@ -307,9 +305,6 @@ def test_window_run_then_full_run(library, tmp_path):
     assert 0 < len(cut) < len(full)
 
     out = _index_and_feed(run)
-    assert (
-        f"split {year}: {len(inside)} photos from {window[0]} to {window[1]}\n" in out
-    )
     assert _to_do(out) == [len(others) + len(cut)]
     assert _indexed(run.state) == others | cut
     ids = _feed_ids(run.state) & set(rows["fileid"])
@@ -319,7 +314,6 @@ def test_window_run_then_full_run(library, tmp_path):
 
     _edit_params(run.state, window={})
     out = _index_and_feed(run)
-    assert f"split {year}: {len(rows)} photos\n" in out
     assert _to_do(out) == [len(full) - len(cut)]
     assert _indexed(run.state) == others | full
 

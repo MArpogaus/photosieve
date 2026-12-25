@@ -93,46 +93,19 @@ class TestReadManifest:
         assert list(df.columns) == list(data.MANIFEST_COLUMNS)
 
 
-class TestSplitYear:
-    """The per-year files of the split step."""
+class TestYearRows:
+    """The rows of one year."""
 
-    def test_row_order_gives_same_bytes(self, library, tmp_path):
-        """Reordered manifest rows must not rerun the expensive steps (S5)."""
-        lib, truth = library
-        manifest = data.read_manifest(lib / "manifest.tsv")
-        year = truth["years"][0]
-        data.split_year(manifest, year, tmp_path / "a")
-        data.split_year(manifest.iloc[::-1], year, tmp_path / "b")
-        for name in (".list.tsv", ".meta.feather", ".labels.tsv"):
-            a = (tmp_path / "a" / f"{year}{name}").read_bytes()
-            assert a == (tmp_path / "b" / f"{year}{name}").read_bytes()
-
-    def test_labels_hold_both_flags(self, library, tmp_path):
-        """The labels hold the favorites and the feed favorites, by fileid."""
-        lib, truth = library
-        manifest = data.read_manifest(lib / "manifest.tsv")
-        year = truth["years"][0]
-        rows = manifest[manifest["year"] == year]
-        liked = rows.loc[rows["favorite"], "fileid"].to_numpy()
-        manifest.loc[manifest["fileid"] == liked[1], "feed_favorite"] = True
-        data.split_year(manifest, year, tmp_path)
-        labels = pd.read_csv(tmp_path / f"{year}.labels.tsv", sep="\t")
-        assert list(labels.columns) == ["fileid", "favorite", "feed_favorite"]
-        assert labels["fileid"].tolist() == sorted(rows["fileid"])
-        assert labels.loc[labels["favorite"] == 1, "fileid"].tolist() == sorted(liked)
-        assert labels.loc[labels["feed_favorite"] == 1, "fileid"].tolist() == [liked[1]]
-
-    def test_only_the_year(self, library, tmp_path):
-        """The list holds the photos of the year, sorted by fileid."""
+    def test_only_the_year(self, library):
+        """The rows are those of the year."""
         lib, truth = library
         manifest = data.read_manifest(lib / "manifest.tsv")
         year = truth["years"][1]
-        n = data.split_year(manifest, year, tmp_path)
-        files = data.read_list(tmp_path / f"{year}.list.tsv")
-        assert n == len(files) == int((manifest["year"] == year).sum())
-        assert files["fileid"].is_monotonic_increasing
+        rows = data.year_rows(manifest, year)
+        assert len(rows) == int((manifest["year"] == year).sum()) > 0
+        assert set(rows["year"]) == {year}
 
-    def test_window_keeps_the_days(self, library, tmp_path):
+    def test_window_keeps_the_days(self, library):
         """A window keeps the photos of its days, both ends included."""
         lib, truth = library
         manifest = data.read_manifest(lib / "manifest.tsv")
@@ -141,12 +114,10 @@ class TestSplitYear:
             "%Y-%m-%d"
         )
         first, last = sorted(days.unique())[1:3]
-        n = data.split_year(manifest, year, tmp_path, (first, last))
-        assert n == int(((days >= first) & (days <= last)).sum()) > 0
-        meta = pd.read_feather(tmp_path / f"{year}.meta.feather")
-        kept = meta["datetaken"].dt.strftime("%Y-%m-%d")
-        assert kept.min() == first
-        assert kept.max() == last
+        rows = data.year_rows(manifest, year, (first, last))
+        assert len(rows) == int(((days >= first) & (days <= last)).sum()) > 0
+        kept = rows["datetaken"].dt.strftime("%Y-%m-%d")
+        assert (kept.min(), kept.max()) == (first, last)
 
 
 class TestLoadPreview:

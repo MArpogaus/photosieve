@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from photosieve.data import YearData, read_list
+from photosieve.data import YearData
 from photosieve.features import (
     BATCH_SIZE,
     QUALITY_COLUMNS,
@@ -282,15 +282,15 @@ def update(
     return left
 
 
-def unindexed(state: Path, year: int, model: Model) -> int:
-    """Count the photos of a split year with a preview but no current row.
+def unindexed(state: Path, rows: pd.DataFrame, model: Model) -> int:
+    """Count the photos of a year with a preview but no current row.
 
     Parameters
     ----------
     state : Path
-        State directory with ``split/<year>.list.tsv`` and the index.
-    year : int
-        Calendar year.
+        State directory with the index.
+    rows : pd.DataFrame
+        The manifest rows of the year.
     model : Model
         The current version of the features.
 
@@ -299,21 +299,20 @@ def unindexed(state: Path, year: int, model: Model) -> int:
     int
         Photos that the target ``index`` has not indexed yet.
     """
-    files = read_list(state / "split" / f"{year}.list.tsv")
     with closing(connect(state)) as con:
-        have = status(con, files, model)
-    return int(((have == ABSENT) & (files["preview"] != "")).to_numpy().sum())
+        have = status(con, rows, model)
+    return int(((have == ABSENT) & (rows["preview"] != "")).to_numpy().sum())
 
 
-def load_year(state: Path, year: int, model: Model) -> YearData:
-    """Join the split files of one year with its index rows.
+def load_year(state: Path, rows: pd.DataFrame, model: Model) -> YearData:
+    """Join the manifest rows of one year with its index rows.
 
     Parameters
     ----------
     state : Path
-        State directory with ``split/`` and the index.
-    year : int
-        Calendar year.
+        State directory with the index.
+    rows : pd.DataFrame
+        The manifest rows of one year, at least one.
     model : Model
         The current version of the features.
 
@@ -325,27 +324,24 @@ def load_year(state: Path, year: int, model: Model) -> YearData:
         could not read. A year without features keeps the embedding width of
         the index.
     """
-    split = state / "split"
-    files = read_list(split / f"{year}.list.tsv")
+    meta = rows.sort_values("fileid").reset_index(drop=True)
     with closing(connect(state)) as con:
-        have = status(con, files, model)
-        table, emb = _features(con, files.loc[have == READY, "fileid"])
+        have = status(con, meta, model)
+        table, emb = _features(con, meta.loc[have == READY, "fileid"])
         if not len(emb):
             emb = np.zeros((0, _width(con, model)), np.float32)
-    meta = pd.read_feather(split / f"{year}.meta.feather")
-    labels = pd.read_csv(split / f"{year}.labels.tsv", sep="\t")
-    df = meta.merge(labels, on="fileid", validate="1:1")
-    df = df.merge(table.assign(_row=np.arange(len(table))), on="fileid", validate="1:1")
+    df = meta.merge(
+        table.assign(_row=np.arange(len(table))), on="fileid", validate="1:1"
+    )
     df = df.sort_values(["epoch", "fileid"], kind="stable").reset_index(drop=True)
     missing = np.setdiff1d(meta["fileid"].to_numpy(), df["fileid"].to_numpy())
-    liked = labels["favorite"].astype(bool) & ~labels["feed_favorite"].astype(bool)
-    favorites = labels.loc[liked, "fileid"].to_numpy()
+    liked = meta["favorite"] & ~meta["feed_favorite"]
     return YearData(
-        year=year,
-        meta=df.drop(columns=["favorite", "feed_favorite", "_row"]),
+        year=int(meta["year"].iloc[0]),
+        meta=df.drop(columns=["year", "preview", "favorite", "feed_favorite", "_row"]),
         emb=emb[df["_row"].to_numpy()].astype(np.float32),
-        favorite=df["favorite"].to_numpy().astype(bool),
-        feed_favorite=df["feed_favorite"].to_numpy().astype(bool),
+        favorite=df["favorite"].to_numpy(),
+        feed_favorite=df["feed_favorite"].to_numpy(),
         missing=missing,
-        missing_favorites=np.intersect1d(missing, favorites),
+        missing_favorites=np.intersect1d(missing, meta.loc[liked, "fileid"]),
     )

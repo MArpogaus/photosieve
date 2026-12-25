@@ -188,12 +188,8 @@ class TestConnect:
         np.testing.assert_array_equal(vectors, emb)
 
 
-def _split(state, manifest, year, window=None):
-    data.split_year(manifest, year, state / "split", window)
-
-
 class TestLoadYear:
-    """Year targets read the split files and the index."""
+    """Year targets read the manifest rows and the index."""
 
     def test_feed_favorites_load_with_their_rows(self, lib):
         """Each row carries its feed favorite flag; the meta has no labels."""
@@ -207,12 +203,22 @@ class TestLoadYear:
             "fileid",
         ].to_numpy()
         edited = manifest.assign(feed_favorite=manifest["fileid"].isin(liked[:2]))
-        _split(state, edited, year)
-        loaded = index.load_year(state, year, MODEL)
+        loaded = index.load_year(state, data.year_rows(edited, year), MODEL)
         assert set(loaded.fileid[loaded.feed_favorite]) == set(liked[:2])
         assert loaded.favorite[loaded.feed_favorite].all()
         assert len(loaded.feed_favorite) == len(loaded.fileid)
         assert not {"favorite", "feed_favorite"} & set(loaded.meta.columns)
+
+    def test_row_order_does_not_matter(self, lib):
+        """Reordered manifest rows give the same year."""
+        files, root, manifest, state = lib
+        _update(state, files, root)
+        year = int(manifest["year"][manifest["fileid"] == files["fileid"][0]].iloc[0])
+        rows = data.year_rows(manifest, year)
+        first = index.load_year(state, rows, MODEL)
+        second = index.load_year(state, rows.iloc[::-1], MODEL)
+        pd.testing.assert_frame_equal(first.meta, second.meta)
+        np.testing.assert_array_equal(first.emb, second.emb)
 
     def test_missing_favorites_leave_out_the_feed_favorites(self, lib):
         """The taste check counts only the missing favorites from outside the feed."""
@@ -221,9 +227,11 @@ class TestLoadYear:
         year = int(shown.loc[shown["favorite"], "year"].iloc[0])
         liked = shown.loc[shown["favorite"] & (shown["year"] == year), "fileid"]
         fed, book = liked.to_numpy()[:2]
-        _split(state, manifest.assign(feed_favorite=manifest["fileid"] == fed), year)
+        rows = data.year_rows(
+            manifest.assign(feed_favorite=manifest["fileid"] == fed), year
+        )
         _update(state, files[~files["fileid"].isin([fed, book])], root)
-        loaded = index.load_year(state, year, MODEL)
+        loaded = index.load_year(state, rows, MODEL)
         assert {fed, book} <= set(loaded.missing)
         assert book in loaded.missing_favorites
         assert fed not in loaded.missing_favorites
@@ -233,10 +241,10 @@ class TestLoadYear:
         files, root, manifest, state = lib
         fileid = files["fileid"][0]
         year = int(manifest.loc[manifest["fileid"] == fileid, "year"].iloc[0])
-        _split(state, manifest, year)
+        rows = data.year_rows(manifest, year)
         _update(state, files.iloc[1:], root)
-        assert index.unindexed(state, year, MODEL) == 1
-        loaded = index.load_year(state, year, MODEL)
+        assert index.unindexed(state, rows, MODEL) == 1
+        loaded = index.load_year(state, rows, MODEL)
         assert fileid in loaded.missing
         assert fileid not in loaded.fileid
         assert len(loaded.fileid) > 0
@@ -252,11 +260,11 @@ class TestLoadYear:
         _update(state, broken, root)
         edited = manifest.copy()
         edited.loc[edited["fileid"] == fileid, "preview"] = MISSING
-        _split(state, edited, year)
-        loaded = index.load_year(state, year, MODEL)
+        rows = data.year_rows(edited, year)
+        loaded = index.load_year(state, rows, MODEL)
         assert fileid in loaded.missing
         assert fileid not in loaded.fileid
-        assert index.unindexed(state, year, MODEL) == 0
+        assert index.unindexed(state, rows, MODEL) == 0
 
     def test_year_without_features_keeps_the_width(self, lib):
         """A year without any preview loads embeddings of the index width."""
@@ -264,8 +272,7 @@ class TestLoadYear:
         _update(state, files, root)
         year = int(manifest["year"][manifest["fileid"] == files["fileid"][0]].iloc[0])
         blank = manifest.assign(preview="")
-        _split(state, blank, year)
-        loaded = index.load_year(state, year, MODEL)
+        loaded = index.load_year(state, data.year_rows(blank, year), MODEL)
         assert loaded.emb.shape == (0, features.ThumbEmbedder.dim)
         assert len(loaded.missing) == int((manifest["year"] == year).sum())
 
@@ -283,20 +290,19 @@ class TestLoadYear:
         edited.loc[target, "datetaken"] = edited.loc[target, "datetaken"].map(
             lambda t: t.replace(year=second)
         )
-        _split(state, edited, second)
-        assert index.unindexed(state, second, MODEL) == 0
-        assert fileid in index.load_year(state, second, MODEL).fileid
+        rows = data.year_rows(edited, second)
+        assert index.unindexed(state, rows, MODEL) == 0
+        assert fileid in index.load_year(state, rows, MODEL).fileid
 
     def test_window_loads_only_its_rows(self, lib):
-        """The index holds the whole year; a windowed split loads the window only."""
+        """The index holds the whole year; the window rows load only themselves."""
         files, root, manifest, state = lib
         _update(state, files, root)
         year = int(manifest["year"][manifest["fileid"] == files["fileid"][0]].iloc[0])
         days = manifest.loc[manifest["year"] == year, "datetaken"]
         first, last = sorted(days.dt.strftime("%Y-%m-%d").unique())[1:3]
-        _split(state, manifest, year, (first, last))
-        windowed = data.read_list(state / "split" / f"{year}.list.tsv")
-        loaded = index.load_year(state, year, MODEL)
+        windowed = data.year_rows(manifest, year, (first, last))
+        loaded = index.load_year(state, windowed, MODEL)
         want = set(windowed.loc[windowed["preview"] != "", "fileid"])
         assert 0 < len(want) < len(days)
         assert set(loaded.fileid) == want

@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
-from conftest import MODEL, REPO, variant
+from conftest import MODEL, REPO, load_years, variant
 
 from photosieve import data, feed, index, run
 from photosieve.feed import Scope, read_scopes
@@ -74,15 +74,27 @@ def _states(years, missing=None, photos=None):
 
 
 def _make(
-    root, years, scopes=None, today=TODAY, verdict=None, missing=None, photos=None
-):
+    root, years, scopes=None, today=TODAY, verdict=None, missing=None, photos=None,
+    manifest=None,
+):  # fmt: skip
     config = variant("moment")
     scopes = _scopes() if scopes is None else scopes
     states, training = _states(years, missing, photos), list(years[:-1])
-    metas = [pd.read_feather(root / "split" / f"{y}.meta.feather") for y in years]
-    where = locate(pd.concat(metas).assign(preview="p"), 20)
+    if manifest is None:
+        manifest = data.read_manifest(root / "export" / "manifest.tsv")
+    where = locate(manifest, 20)
     return run.make_feed(
-        root, config, FEED, states, where, training, MODEL, scopes, today, verdict
+        root,
+        manifest,
+        config,
+        FEED,
+        states,
+        where,
+        training,
+        MODEL,
+        scopes,
+        today,
+        verdict,
     )
 
 
@@ -256,8 +268,6 @@ class TestUserParams:
         host = {**params, "window": window}
         (root / "params.yaml").write_text(yaml.safe_dump(host))
         (root / "scopes.yaml").write_text("")
-        (root / "export").mkdir()
-        shutil.copy(library[0] / "manifest.tsv", root / "export" / "manifest.tsv")
         monkeypatch.setattr(run, "_feed", lambda *args: args[1])
         args = SimpleNamespace(target="feed", check=False)
         assert run.run(args, REPO, root) == {**params, "window": {}}
@@ -818,9 +828,10 @@ class TestLastFeed:
     @staticmethod
     def _forget(root, years):
         """Drop the index rows of some years."""
+        manifest = data.read_manifest(root / "export" / "manifest.tsv")
         with closing(sqlite3.connect(root / index.FILE)) as con:
             for year in years:
-                fileids = data.read_list(root / "split" / f"{year}.list.tsv")["fileid"]
+                fileids = data.year_rows(manifest, year)["fileid"]
                 con.executemany(
                     "DELETE FROM photo WHERE fileid = ?", [(int(f),) for f in fileids]
                 )
@@ -836,8 +847,6 @@ class TestLastFeed:
         capsys.readouterr()
         (root / index.FILE).unlink()
         (root / "params.yaml").write_text(yaml.safe_dump(params))
-        (root / "export").mkdir()
-        shutil.copy(library[0] / "manifest.tsv", root / "export" / "manifest.tsv")
         assert run.run(SimpleNamespace(target="feed", check=False), REPO, root) == 1
         out, err = capsys.readouterr()
         n = int((manifest["preview"] != "").sum())
@@ -1105,10 +1114,12 @@ class TestPeople:
     def test_a_run_makes_an_open_result_of_a_person(self, home):
         """The feed of the driver holds the people of the metadata."""
         root, _, years = home
-        path = root / "split" / f"{years[0]}.meta.feather"
-        pd.read_feather(path).assign(people='["Ada"]').to_feather(path)
+        manifest = data.read_manifest(root / "export" / "manifest.tsv")
+        manifest.loc[manifest["year"] == years[0], "people"] = '["Ada"]'
         scope = Scope("people", "people", 1, 10, (("Ada",),))
-        assert _make(root, years, [scope], missing={years[1]: 1}) == 0
+        assert (
+            _make(root, years, [scope], missing={years[1]: 1}, manifest=manifest) == 0
+        )
         text = (root / "feed" / "results.json").read_text()
         (result,) = json.loads(text)["results"]
         assert (result["people"], result["open"]) == ("Ada", True)
@@ -1272,7 +1283,7 @@ class TestMakeFeed:
         manifest = manifest.assign(feed_favorite=fed)
         tested, trained = [], []
 
-        def verdict(state, name, config, feed, years, where, books, *rest):
+        def verdict(state, manifest, name, config, feed, years, where, books, *rest):
             tested.append(books)
             return PASS
 
@@ -1296,7 +1307,7 @@ class TestMakeFeed:
         root, params, years = home
         seen, trained = [], []
 
-        def spy(state, name, config, feed, years, where, books, *rest):
+        def spy(state, manifest, name, config, feed, years, where, books, *rest):
             seen.append((name, books, rest[-1]))
             return PASS
 
@@ -1327,22 +1338,24 @@ class TestMakeFeed:
 
         monkeypatch.setattr(run, "taste_check", check)
         monkeypatch.setattr(run, "report", lambda name, result: "report")
-        target = index.load_year(root, years[0], MODEL)
+        manifest = data.read_manifest(root / "export" / "manifest.tsv")
+        target = index.load_year(root, data.year_rows(manifest, years[0]), MODEL)
         with closing(sqlite3.connect(root / index.FILE)) as con:
             con.execute("DELETE FROM photo WHERE fileid = ?", (int(target.fileid[0]),))
             con.commit()
         states = _states(years, {years[0]: 1})
         where = pd.DataFrame()
         run.taste(
-            root, "moment", {}, FEED, states, where, years[:3], MODEL, TODAY, True
-        )
+            root, manifest, "moment", {}, FEED, states, where, years[:3], MODEL,
+            TODAY, True,
+        )  # fmt: skip
         assert [y.year for y in loaded] == years[:3]
         assert target.fileid[0] in loaded[0].missing
 
     def test_years_without_results_keep_the_types(self, home):
         """A year without a part leaves the file ids of photos.tsv whole."""
         root, _, years = home
-        sizes = {y: len(index.load_year(root, y, MODEL).fileid) for y in years}
+        sizes = {y: len(f.fileid) for y, f in load_years(root).items()}
         big = Scope("big", "year", max(sizes.values()), 5)
         assert _make(root, years, [big]) == 0
         text = (root / "feed" / "photos.tsv").read_text()
@@ -1434,8 +1447,8 @@ class TestMakeFeed:
         _make(root, years)
         assert (root / "feed" / "results.json").read_text() == first
 
-    def test_driver_splits_and_checks_the_index(self, home, library):
-        """The driver step splits the years with photos, then makes the feed."""
+    def test_driver_checks_the_index(self, home, library):
+        """The driver counts the photos without an index row, then makes the feed."""
         root, params, years = home
         manifest = data.read_manifest(library[0] / "manifest.tsv")
         params = {**params, "years": [years[-1]]}

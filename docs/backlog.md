@@ -122,7 +122,7 @@ A result is a view of the same data. It never embeds again.
 | Trips | each trip, also over New Year | yes |
 | Places | each place of the year, outside trips | yes |
 | Place over time | one place, a few photos per visit | later |
-| Person over time | one named Recognize cluster, a few photos per year | later |
+| People | each person or group that the user chose, over all years | next release |
 | Topic | a text query to the SigLIP 2 text tower | later |
 | Day out | each day outside the trips with many photos | later |
 | Range of dates | the photos between two dates | later |
@@ -251,7 +251,8 @@ The user plans a redesign of the pages (see "Later").
   stays until then.
 
 Next: the run on the real library, then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
-people (the faces of Recognize per user) and a hook in Memories.
+a hook in Memories. The face backend of Recognize (`recognize_backend`)
+finds more faces. Look at it again after a release with its new grouping.
 
 ## Plan: after the architecture review (2026-12-22)
 

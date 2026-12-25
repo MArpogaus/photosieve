@@ -1,5 +1,5 @@
 # %% Description
-"""Moments, the taste model and the selection of suggestions.
+"""Moments and the taste model.
 
 A moment is a run of photos taken close together that look alike: a burst
 or a series of near-duplicates. The model learns from the favorites. In the
@@ -318,42 +318,3 @@ def fit(train: list[YearData], config: dict) -> Ranker:
     )
     pipeline = make_pipeline(StandardScaler(), clf).fit(x, target)
     return Ranker(rule=rule, pipeline=pipeline)
-
-
-def select(
-    fileid: np.ndarray,
-    score: np.ndarray,
-    moment: np.ndarray,
-    k: int,
-    per_moment: bool,
-) -> np.ndarray:
-    """Pick up to ``k`` photos by score.
-
-    Parameters
-    ----------
-    fileid : np.ndarray
-        Fileids.
-    score : np.ndarray
-        Scores, higher is better.
-    moment : np.ndarray
-        Moment labels.
-    k : int
-        Number of photos.
-    per_moment : bool
-        Take at most one photo per moment.
-
-    Returns
-    -------
-    np.ndarray
-        The picks in descending score.
-    """
-    chosen, used = [], set()
-    order = np.lexsort((fileid, -score))
-    for i in order:
-        if len(chosen) >= k:
-            break
-        if per_moment and moment[i] in used:
-            continue
-        chosen.append(fileid[i])
-        used.add(moment[i])
-    return np.asarray(chosen, dtype=np.int64)

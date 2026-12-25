@@ -17,7 +17,7 @@ import pandas as pd
 
 from photosieve.data import YearData
 from photosieve.feed import Structure, quality_score, structure
-from photosieve.models import Ranker, fit, select
+from photosieve.models import Ranker, fit
 
 # %% Globals
 PASS_MARGIN = 0.10
@@ -113,6 +113,32 @@ def moment_recall(
     return float(np.isin(fav_moments, hit).mean())
 
 
+def select(
+    fileid: np.ndarray, score: np.ndarray, moment: np.ndarray, k: int
+) -> np.ndarray:
+    """Pick the best photo of each moment and keep the ``k`` best of them.
+
+    Parameters
+    ----------
+    fileid : np.ndarray
+        Fileids.
+    score : np.ndarray
+        Scores, higher is better; equal scores go by fileid.
+    moment : np.ndarray
+        Moment labels.
+    k : int
+        Number of photos.
+
+    Returns
+    -------
+    np.ndarray
+        The picks in descending score.
+    """
+    tops = _firsts(np.arange(len(fileid)), moment, fileid, score)
+    best = tops[np.lexsort((fileid[tops], -score[tops]))]
+    return fileid[best[:k]]
+
+
 def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarray:
     """Pick the photos with the best quality score, at most one per moment.
 
@@ -134,7 +160,7 @@ def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarr
         Selected fileids.
     """
     score = quality_score(meta)
-    return select(meta["fileid"].to_numpy(), score, moment, k, per_moment=True)
+    return select(meta["fileid"].to_numpy(), score, moment, k)
 
 
 def training_years(year: int, book_years: list[int], n_years: int) -> list[int]:
@@ -294,7 +320,6 @@ def taste_check(
     if len(books) < MIN_BOOK_YEARS:
         raise ValueError(f"need at least {MIN_BOOK_YEARS} book years, have {books}")
     years = {y: _without_feed(d) for y, d in years.items()}
-    per_moment = bool(config["select"]["per_moment"])
     rows, coverage, counts = [], {}, []
     for year in books:
         _, moment, score = blind_rank(years, year, books, config)
@@ -311,7 +336,7 @@ def taste_check(
         for mult in (1, 2):
             k = mult * book
             picks = {
-                "model": select(fileid, score, moment, k, per_moment),
+                "model": select(fileid, score, moment, k),
                 "quality": baseline_quality(target.meta, moment, k),
             }
             for method, chosen in picks.items():
@@ -339,10 +364,9 @@ def taste_check(
         "coverage": coverage,
         "decision": {
             "metric": DECISION,
-            "per_moment": per_moment,
             "margin": margin,
             "required": PASS_MARGIN,
-            "pass": bool(per_moment and margin >= PASS_MARGIN),
+            "pass": bool(margin >= PASS_MARGIN),
         },
         "burst": burst_measure(counts),
     }
@@ -369,8 +393,6 @@ def report(name: str, result: dict) -> str:
     table = pd.DataFrame.from_dict(result["summary"], orient="index")
     table = table[sorted(table.columns, key=_column_order)]
     verdict = _verdict(d["pass"])
-    if not d["per_moment"]:
-        verdict += " (only a per-moment variant can pass)"
     lines = [f"variant {name}, test years {result['book_years']}"]
     for year, c in result["coverage"].items():
         lines.append(

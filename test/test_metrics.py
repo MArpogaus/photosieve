@@ -8,7 +8,7 @@ import pytest
 import yaml
 from conftest import REPO, variant
 
-from photosieve import feed, metrics, models
+from photosieve import feed, metrics
 from photosieve.data import YearData
 from photosieve.trips import PLACE_COLUMNS
 
@@ -39,6 +39,29 @@ class TestRecall:
         moment = np.array([0, 0, 1, 1, 2])
         got = metrics.moment_recall(np.array([2, 5]), np.array([1, 3]), fileid, moment)
         assert got == 0.5
+
+
+class TestSelect:
+    """Selection by score."""
+
+    fileid = np.array([10, 11, 12, 13, 14])
+    score = np.array([5.0, 4.0, 3.0, 2.0, 1.0])
+    moment = np.array([0, 0, 1, 1, 2])
+
+    def test_one_per_moment(self):
+        """At most one photo per moment, the best ones first."""
+        got = metrics.select(self.fileid, self.score, self.moment, 3)
+        np.testing.assert_array_equal(got, [10, 12, 14])
+
+    def test_k_stops_the_list(self):
+        """Only the K best moments give a photo."""
+        got = metrics.select(self.fileid, self.score, self.moment, 2)
+        np.testing.assert_array_equal(got, [10, 12])
+
+    def test_ties_by_fileid(self):
+        """Equal scores are ordered by fileid."""
+        got = metrics.select(self.fileid[::-1], np.zeros(5), np.arange(5), 2)
+        np.testing.assert_array_equal(got, [10, 11])
 
 
 class TestBaseline:
@@ -206,8 +229,8 @@ class TestTasteCheck:
         np.testing.assert_array_equal(s1, s2)
         fileid = years[year].fileid
         np.testing.assert_array_equal(
-            models.select(fileid, s1, m1, 40, True),
-            models.select(fileid, s2, m2, 40, True),
+            metrics.select(fileid, s1, m1, 40),
+            metrics.select(fileid, s2, m2, 40),
         )
 
     def test_the_test_year_never_trains_its_own_model(
@@ -261,9 +284,9 @@ class TestTasteCheck:
             liked.update(int(f) for y in train for f in y.fileid[y.favorite])
             return fit(train, config)
 
-        def select_spy(fileid, score, moment, k, per_moment, *rest):
+        def select_spy(fileid, score, moment, k):
             ranked.update(fileid.tolist())
-            return select(fileid, score, moment, k, per_moment, *rest)
+            return select(fileid, score, moment, k)
 
         def recall_spy(chosen, positives):
             liked.update(positives.tolist())
@@ -298,14 +321,6 @@ class TestTasteCheck:
             summary["model"]["recall@2fav"], abs=1e-4
         )
 
-    def test_only_one_photo_per_moment_can_pass(self, years):
-        """A variant without one photo per moment fails also with the margin."""
-        config = variant("moment")
-        config = {**config, "select": {**config["select"], "per_moment": False}}
-        decision = _check(years, config)["decision"]
-        assert decision["margin"] >= metrics.PASS_MARGIN
-        assert (decision["per_moment"], decision["pass"]) == (False, False)
-
     def test_the_bursts_use_the_test_year_and_its_score(self, years, monkeypatch):
         """Each test year gives its bursts with the out-of-fold score."""
         found, hits = [], []
@@ -339,10 +354,10 @@ class TestTasteCheck:
         )
         ks = []
 
-        def spy(fileid, score, moment, k, per_moment, *rest):
+        def spy(fileid, score, moment, k):
             if np.array_equal(fileid, target.fileid):
                 ks.append(k)
-            return select(fileid, score, moment, k, per_moment, *rest)
+            return select(fileid, score, moment, k)
 
         select = metrics.select
         monkeypatch.setattr(metrics, "select", spy)
@@ -362,7 +377,7 @@ class TestTasteCheck:
                                variant("moment"))  # fmt: skip
 
 
-def _result(per_moment: bool = True, passed: bool = True, bursts: bool = False):
+def _result(passed: bool = True, bursts: bool = False):
     return {
         "book_years": [2022, 2023, 2024],
         "coverage": {},
@@ -370,8 +385,8 @@ def _result(per_moment: bool = True, passed: bool = True, bursts: bool = False):
             "model": {"mrecall@fav": 0.1, "recall@fav": 0.2,
                       "mrecall@2fav": 0.3, "recall@2fav": 0.4},
         },
-        "decision": {"metric": "recall@2fav", "per_moment": per_moment,
-                     "margin": 0.2, "required": 0.1, "pass": passed},
+        "decision": {"metric": "recall@2fav", "margin": 0.2, "required": 0.1,
+                     "pass": passed},
         "burst": {"bursts": 125, "taste": 0.8, "quality": 0.7, "p": 0.0312,
                   "pass": bursts},
     }  # fmt: skip
@@ -380,12 +395,10 @@ def _result(per_moment: bool = True, passed: bool = True, bursts: bool = False):
 class TestReport:
     """The report of the taste check for a person."""
 
-    @pytest.mark.parametrize(
-        ("per_moment", "passed"), [(True, True), (True, False), (False, False)]
-    )
-    def test_margin_line_ends_with_the_verdict(self, per_moment, passed):
+    @pytest.mark.parametrize("passed", [True, False])
+    def test_margin_line_ends_with_the_verdict(self, passed):
         """The margin line names the quality score and ends with the verdict."""
-        line = metrics.report("v", _result(per_moment, passed)).splitlines()[-2]
+        line = metrics.report("v", _result(passed)).splitlines()[-2]
         assert line.startswith("margin recall@2fav: +0.200 over the quality score")
         assert line.endswith(": pass") == passed
 

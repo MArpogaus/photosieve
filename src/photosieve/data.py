@@ -10,7 +10,7 @@ writes: one row per photo of one Nextcloud user, without a header,
 import csv
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -194,3 +194,24 @@ class YearData:
     def fileid(self) -> np.ndarray:
         """Fileids in row order."""
         return self.meta["fileid"].to_numpy()
+
+    def take(self, keep: np.ndarray) -> "YearData":
+        """Return the rows where ``keep`` is true.
+
+        Parameters
+        ----------
+        keep : np.ndarray
+            Boolean mask, one value per row.
+
+        Returns
+        -------
+        YearData
+            The same year without the other rows. ``missing`` stays.
+        """
+        return replace(
+            self,
+            meta=self.meta[keep].reset_index(drop=True),
+            emb=self.emb[keep],
+            favorite=self.favorite[keep],
+            feed_favorite=self.feed_favorite[keep],
+        )

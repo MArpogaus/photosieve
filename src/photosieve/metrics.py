@@ -9,7 +9,6 @@ the order of the feed.
 """
 
 # %% Imports
-from dataclasses import replace
 from math import comb
 
 import numpy as np
@@ -37,19 +36,6 @@ LEGEND = (
 def _column_order(metric: str) -> tuple[bool, bool]:
     family, k = metric.split("@")
     return family != "recall", k != "2fav"
-
-
-def _without_feed(target: YearData) -> YearData:
-    if not target.feed_favorite.any():
-        return target
-    keep = ~target.feed_favorite
-    return replace(
-        target,
-        meta=target.meta[keep].reset_index(drop=True),
-        emb=target.emb[keep],
-        favorite=target.favorite[keep],
-        feed_favorite=target.feed_favorite[keep],
-    )
 
 
 def _firsts(
@@ -319,7 +305,7 @@ def taste_check(
     books = sorted(years)
     if len(books) < MIN_BOOK_YEARS:
         raise ValueError(f"need at least {MIN_BOOK_YEARS} book years, have {books}")
-    years = {y: _without_feed(d) for y, d in years.items()}
+    years = {y: d.take(~d.feed_favorite) for y, d in years.items()}
     rows, coverage, counts = [], {}, []
     for year in books:
         _, moment, score = blind_rank(years, year, books, config)

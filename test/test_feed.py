@@ -89,16 +89,6 @@ def _make(
 PASS = {"decision": {"pass": True}}
 
 
-def _drop(target, keep):
-    return replace(
-        target,
-        meta=target.meta[keep].reset_index(drop=True),
-        emb=target.emb[keep],
-        favorite=target.favorite[keep],
-        feed_favorite=target.feed_favorite[keep],
-    )
-
-
 class TestReadScopes:
     """The scopes of a user are checked before any work."""
 
@@ -941,7 +931,7 @@ class TestParts:
         rows = np.flatnonzero(mask)
         keep = np.ones(len(mask), dtype=bool)
         keep[rows[1::2]] = False
-        after = feed.parts(_structure(_drop(target, keep)), scope)
+        after = feed.parts(_structure(target.take(keep)), scope)
         assert [k for k, _, _ in after] == [key]
 
     def test_places_have_a_hashed_key(self, trip_years):

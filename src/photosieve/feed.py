@@ -1,15 +1,17 @@
 # %% Description
 """Feed: the results of the scopes of one user, each with three views.
 
-``scopes.yaml`` in the state directory holds the scopes of one user. Its
-one key ``scopes`` is optional and falls back to the template of the
-image.
+``scopes.yaml`` in the state directory holds the settings of one user. Its
+keys ``scopes`` and ``people`` are optional and fall back to the template
+of the image.
 
 A scope is one entry of ``scopes``: a name, a grouping ``by``, a minimum of
 photos ``min_photos`` and the ``share`` of its picks. The grouping ``year``
 makes one result per year, ``trip`` one per trip and ``place`` one per place
-and year for the photos outside trips (see :mod:`photosieve.trips`). A trip
-can span years. A part with fewer photos than ``min_photos`` makes no result.
+and year for the photos outside trips (see :mod:`photosieve.trips`). The
+grouping ``people`` makes one per group of ``people``: the photos of all
+years that show each person of the group. A trip can span years. A part
+with fewer photos than ``min_photos`` makes no result.
 
 Each result has three views of the same scores. ``delete`` holds the own
 photos of each burst except its top own photo, worst first, without
@@ -23,8 +25,9 @@ candidates, also when a keeper lies outside the part. ``best`` holds the
 top photo of each motive among the top photos of its bursts. ``picks``
 holds ``share`` percent of ``best``, at least ``MIN_PICKS`` and at most
 ``K_MAX`` photos, in time order: the favorites first, then for a trip the
-best photo of each day, then the best of the rest. A favorite is the top
-photo of its motive or burst. Else the highest score is the top of a
+best photo of each day, then the best of the rest. For people the years
+take turns, each with its favorites first. A favorite is the top photo
+of its motive or burst. Else the highest score is the top of a
 motive. The highest quality score is the top of a burst, also when the taste
 score orders the rest, until the burst measure of the taste check passes
 (see :mod:`photosieve.metrics`).
@@ -35,7 +38,9 @@ a delete candidate, also in another burst, unless it is a favorite. Its
 keeper is the larger copy, or the keeper of the larger copy when that is
 a candidate too. The run finds the candidates and keepers once per year,
 and each result shows those of its part. So one photo has one verdict in
-all results, and ``picks`` and ``best`` never hold a delete candidate.
+all results, and ``picks`` and ``best`` never hold a delete candidate. The
+one exception is people: a candidate stands in for a keeper that does not
+show the group.
 
 All years of a user get the same kind of score: the taste score when the
 driver has a model, else the quality score.
@@ -43,6 +48,7 @@ driver has a model, else the quality score.
 
 # %% Imports
 import hashlib
+import json
 import re
 from dataclasses import dataclass, replace
 from datetime import date
@@ -59,9 +65,10 @@ from photosieve.trips import events
 # %% Globals
 FIELDS = ("name", "by", "min_photos", "share")
 MAX_YEARS = 100
-BYS = ("year", "trip", "place")
+BYS = ("year", "trip", "place", "people")
 VIEWS = ("picks", "best", "delete")
 MAX_SCOPES = 50
+MAX_GROUPS = 100
 MAX_NAME = 32
 NAME = re.compile(r"[a-z0-9_-]+")
 FACE_BONUS = 0.1
@@ -102,17 +109,21 @@ class Scope:
     name : str
         Name of the scope, the first part of each result id.
     by : str
-        ``year``, ``trip`` or ``place``.
+        ``year``, ``trip``, ``place`` or ``people``.
     min_photos : int
         Minimum of photos of a part that makes a result.
     share : int
         Picks per result in percent of its motives.
+    people : tuple[tuple[str, ...], ...]
+        The groups of the user for ``people``, else empty. A group holds the
+        names of the people that must all be in a photo.
     """
 
     name: str
     by: str
     min_photos: int
     share: int
+    people: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -166,7 +177,7 @@ def _entry(entry: object) -> Scope:
             f"name of scope {name} must have at most {MAX_NAME} characters"
         )
     if entry["by"] not in BYS:
-        raise ValueError(f"by of scope {name} must be year, trip or place")
+        raise ValueError(f"by of scope {name} must be year, trip, place or people")
     minimum = entry["min_photos"]
     if type(minimum) is not int or minimum < 1:
         raise ValueError(f"min_photos of scope {name} must be 1 or more")
@@ -174,6 +185,22 @@ def _entry(entry: object) -> Scope:
     if type(share) is not int or not 1 <= share <= 100:
         raise ValueError(f"share of scope {name} must be in 1..100")
     return Scope(name, entry["by"], minimum, share)
+
+
+def _people(block: object) -> tuple[tuple[str, ...], ...]:
+    if not isinstance(block, list) or len(block) > MAX_GROUPS:
+        raise ValueError(f"people must be a list of at most {MAX_GROUPS} groups")
+    for group in block:
+        if (
+            not isinstance(group, list)
+            or not group
+            or any(not isinstance(name, str) or not name for name in group)
+            or len(set(group)) != len(group)
+        ):
+            raise ValueError("a group of people must be a list of different names")
+    if len({frozenset(group) for group in block}) != len(block):
+        raise ValueError("two groups hold the same people")
+    return tuple(tuple(group) for group in block)
 
 
 def read_years(value: object, key: str) -> list[int]:
@@ -269,7 +296,22 @@ def _picks(best: np.ndarray, s: Structure, scope: Scope) -> np.ndarray:
     if scope.by == "trip":
         first = ~pd.Series(s.day[ranked]).duplicated().to_numpy()
         ranked = ranked[np.lexsort((~first, ~s.target.favorite[ranked]))]
+    if scope.by == "people":
+        year = pd.Series(s.day[ranked]).str[:4]
+        turn = year.groupby(year).cumcount().to_numpy()
+        ranked = ranked[np.argsort(turn, kind="stable")]
     return np.sort(ranked[: min(max(share, MIN_PICKS), K_MAX)])
+
+
+def _groups(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
+    inside = [frozenset(json.loads(names)) for names in s.target.meta["people"]]
+    found = []
+    for group in scope.people:
+        mask = np.array([names.issuperset(group) for names in inside], dtype=bool)
+        if mask.sum() >= scope.min_photos:
+            key = _digest(json.dumps(sorted(group)))
+            found.append((key, mask, {"people": ", ".join(group)}))
+    return found
 
 
 # %% Public functions
@@ -335,7 +377,7 @@ def read_scopes(content: object) -> list[Scope]:
     Parameters
     ----------
     content : object
-        The parsed YAML.
+        The parsed YAML: ``scopes`` and the optional ``people``.
 
     Returns
     -------
@@ -345,16 +387,20 @@ def read_scopes(content: object) -> list[Scope]:
     Raises
     ------
     ValueError
-        If the content is no mapping with the one key ``scopes``, the list
-        is empty or too long, an entry is malformed, or two entries share a
-        name.
+        If the content is no mapping of these keys, a list is too long,
+        ``scopes`` is empty, an entry is malformed, two entries are equal by
+        their name or their people, or no scope takes the people.
     """
-    if not isinstance(content, dict) or sorted(map(str, content)) != ["scopes"]:
-        raise ValueError("scopes.yaml must hold exactly the key scopes")
+    if not isinstance(content, dict) or content.keys() - {"people"} != {"scopes"}:
+        raise ValueError("scopes.yaml takes only the keys scopes and people")
     block = content["scopes"]
     if not isinstance(block, list) or not 1 <= len(block) <= MAX_SCOPES:
         raise ValueError(f"scopes must be a list of 1 to {MAX_SCOPES} entries")
+    people = _people(content.get("people", []))
     found = [_entry(entry) for entry in block]
+    if people and all(scope.by != "people" for scope in found):
+        raise ValueError("people needs a scope by people")
+    found = [replace(s, people=people) if s.by == "people" else s for s in found]
     check_unique([scope.name for scope in found], "scope")
     return found
 
@@ -525,9 +571,13 @@ def parts(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
     -------
     list[tuple[str, np.ndarray, dict]]
         Per part with at least ``min_photos`` photos: its key, its row mask
-        and its extra fields (``place`` for trips and places), in the order
-        of the keys. The key of a place holds its year and a hash of its town.
+        and its extra fields (``place`` for trips and places, ``people`` for
+        people), in the order of the keys or of the groups. The key of a place
+        holds its year and a hash of its town, the key of a group a hash of
+        its names.
     """
+    if scope.by == "people":
+        return _groups(s, scope)
     year = pd.Series(s.day).str[:4]
     trip, town, name = (s.where[c].reset_index(drop=True) for c in s.where)
     if scope.by == "year":
@@ -565,11 +615,17 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
         ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
         each photo of ``delete``, the top own photo of its burst or its
         larger copy. ``picks`` and ``best`` can hold a keeper that lies
-        outside the part.
+        outside the part. For people each photo shows the group, also when a
+        better shot does not, and ``delete`` is empty: the other results show
+        these photos.
     """
     fileid = s.target.fileid
     delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)
-    pool = np.union1d(np.flatnonzero(mask & (s.keeper < 0)), s.keeper[delete])
+    stands_in = s.keeper[delete]
+    if scope.by == "people":
+        stands_in = delete[~mask[stands_in]]
+        delete = delete[:0]
+    pool = np.union1d(np.flatnonzero(mask & (s.keeper < 0)), stands_in)
     tops = _top(pool, s.burst, s.target, s.inner)
     best = _top(tops, s.motive, s.target, s.score)
     return {
@@ -584,7 +640,7 @@ def is_open(result: dict, today: date) -> bool:
     """Tell whether a later run can still add photos to a result.
 
     A year and a place stay open until the year ends. A trip stays open until
-    ``OPEN_DAYS`` days after its last day.
+    ``OPEN_DAYS`` days after its last day. People stay open.
 
     Parameters
     ----------
@@ -598,6 +654,8 @@ def is_open(result: dict, today: date) -> bool:
     bool
         True while the period of the result has not ended.
     """
+    if result["by"] == "people":
+        return True
     if result["by"] == "trip":
         return (today - date.fromisoformat(result["end"])).days <= OPEN_DAYS
     return today.year <= int(result["year"])

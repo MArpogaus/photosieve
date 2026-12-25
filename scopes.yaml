@@ -11,3 +11,8 @@ scopes:
   by: place
   min_photos: 20
   share: 25
+- name: people
+  by: people
+  min_photos: 20
+  share: 10
+people: []

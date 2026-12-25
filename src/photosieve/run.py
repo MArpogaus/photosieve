@@ -48,7 +48,7 @@ from photosieve.models import Ranker, fit
 from photosieve.trips import locate
 
 # %% Globals
-CONTRACT = 10
+CONTRACT = 11
 MAX_MISSING = 0.05
 
 
@@ -88,10 +88,11 @@ def _check_years(params: dict) -> None:
 def _scopes(state: Path, src: Path) -> list[Scope]:
     path = state / "scopes.yaml"
     try:
-        content = yaml.safe_load(path.read_text()) if path.is_file() else None
-        if content in (None, {}):
-            content = yaml.safe_load((src / "scopes.yaml").read_text())
-        return read_scopes(content)
+        content = yaml.safe_load((src / "scopes.yaml").read_text())
+        own = yaml.safe_load(path.read_text()) if path.is_file() else None
+        if own is not None and not isinstance(own, dict):
+            raise ValueError("must hold a mapping")
+        return read_scopes({**content, **(own or {})})
     except (yaml.YAMLError, ValueError) as err:
         raise ValueError(f"scopes.yaml: {err}") from err
 
@@ -346,6 +347,8 @@ def taste(
 
 
 def _years_of(result: dict) -> range:
+    if result["by"] == "people":
+        return range(0)
     return range(int(result["key"][:4]), int(result["end"][:4]) + 1)
 
 

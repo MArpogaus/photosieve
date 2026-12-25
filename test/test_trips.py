@@ -252,6 +252,18 @@ class TestLocate:
         stops = [_span("2023-05-10", 2, ZOO), _span("2023-05-12", 3, PARTNER)]
         assert _found(_daily(), *stops)[0][0][2] == "Partner"
 
+    def test_a_trip_has_the_name_of_each_country_with_a_fair_share(self):
+        """The order is that of the visit; a stopover and the home stay out."""
+        north = _span("2023-05-11", 6, _town("Port", 1900, "Northland"))
+        spans = [
+            _span("2023-05-10", 1, _town("Hub", 1200, "Midland")),
+            north[:20],
+            _span("2023-05-15", 7, CITY),
+        ]
+        assert _found(_daily(), *spans)[0][0][2] == "Northland, Farland"
+        spans[0] = _span("2023-05-08", 3, ZOO)
+        assert _found(_daily(), *spans)[0][0][2] == "Northland, Farland"
+
     def test_a_trip_without_a_town_has_its_country(self):
         """Memories knows no town for a remote position."""
         rows = _span("2023-05-10", 5, CITY)

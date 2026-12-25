@@ -19,6 +19,7 @@ CELL_DEG = 0.02
 RADIUS_KM = 10.0
 REGULAR_MONTHS = 6
 MAIN_SHARE = 0.8
+COUNTRY_SHARE = 0.2
 NIGHT_END_H = 5
 NEAR_KM = 50.0
 MAX_GAP_DAYS = 14.0
@@ -89,10 +90,12 @@ def _trip_name(
     known = run.loc[run["country"] != "", "country"]
     country = known.value_counts().sort_index().idxmax() if len(known) else ""
     months = regular[:, run["month"].min() : run["month"].max() + 1]
-    everyday = countries.reindex(np.flatnonzero(months.any(axis=1)))
-    if share.max() >= MAIN_SHARE or country in set(everyday):
+    everyday = set(countries.reindex(np.flatnonzero(months.any(axis=1))))
+    if share.max() >= MAIN_SHARE or country in everyday:
         return town or country
-    return country or town
+    part = known.map(known.value_counts(normalize=True))
+    visited = known[part >= COUNTRY_SHARE].unique()
+    return ", ".join(c for c in visited if c not in everyday) or town
 
 
 def _add_trips(
@@ -187,8 +190,9 @@ def locate(manifest: pd.DataFrame, min_photos: int | None) -> pd.DataFrame:
         second trip of that date. ``town`` is the name of the place of a
         photo outside trips, the most frequent one of its year. ``name`` is
         the name of the trip: the town with ``MAIN_SHARE`` of its photos,
-        else its country, or its main town when a regular place lies in that
-        country. Each is empty when there is none.
+        else each country with ``COUNTRY_SHARE`` of them in the order of the
+        visit, without a country of a regular place. When the most photos lie
+        in such a country, it is the main town. Each is empty when there is none.
     """
     photos = manifest.sort_values(["datetaken", "fileid"]).reset_index(drop=True)
     found = pd.DataFrame("", index=photos.index, columns=list(PLACE_COLUMNS))

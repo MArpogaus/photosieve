@@ -74,7 +74,7 @@ Scopes and views:
 8. A new user starts with a default set of scopes. The user edits the
    scopes in a form on the personal settings page. The app checks a
    config when it reads it, and an error names the entry and the key.
-9. The first scopes are year, trips, places and topic. People
+9. The first scopes are year, trips, places and people. Topics
    come later.
 
 Results:
@@ -110,7 +110,7 @@ Open:
 | Level | Holds | Built |
 |---|---|---|
 | L0 index | per photo: embedding, quality, time, position, place, faces, favorite | a nightly timer, only new or changed photos |
-| L1 structure | moments, motives, scenes, trips, copies, people, places | each run, from the index; people also from a faces table |
+| L1 structure | moments, motives, scenes, trips, copies, people, places | each run, from the index; people from the names in the export |
 | L2 taste | a model trained on the favorites | each run |
 | L3 result | a part of a scope, a ranking and a share | each feed run |
 
@@ -122,7 +122,7 @@ A result is a view of the same data. It never embeds again.
 | Trips | each trip, also over New Year | yes |
 | Places | each place of the year, outside trips | yes |
 | Place over time | one place, a few photos per visit | later |
-| Person over time | one named Recognize cluster, a few photos per year | later |
+| People | each person or group that the user chose, over all years | yes |
 | Topic | a text query to the SigLIP 2 text tower | later |
 | Day out | each day outside the trips with many photos | later |
 | Range of dates | the photos between two dates | later |
@@ -198,9 +198,9 @@ Done 2026-12-16, in the pull request `cloud/feed-engine`. `docs/design.md`
 - A new target `feed` runs for one user in the state directory of that
   user. It reads the manifest and `scopes.yaml`, and writes
   `feed/results.json` and `feed/photos.tsv`.
-- A scope has a name, a grouping (`year`, `trip` or `place`),
+- A scope has a name, a grouping (`year`, `trip`, `place` or `people`),
   a minimum of photos and its views. A scope makes one result per
-  year, trip or place.
+  year, trip, place or group of people.
 - There are 3 views. `picks` is a share of the motives. `best` is the top photo of each motive. `delete` is the
   other own photos of each burst, without favorites. The top own photo
   of each burst stays, also when a shared photo is better.
@@ -251,7 +251,8 @@ The user plans a redesign of the pages (see "Later").
   stays until then.
 
 Next: the run on the real library, then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
-people (the faces of Recognize per user) and a hook in Memories.
+a hook in Memories. The face backend of Recognize (`recognize_backend`)
+finds more faces. Look at it again when a release groups the faces better.
 
 ## Plan: after the architecture review (2026-12-22)
 

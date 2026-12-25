@@ -7,7 +7,7 @@ research phase). Host commands: `docs/operations.md`.
 ## 1. Problem
 
 The user wants suggestions from the 6,000 to 12,000 photos of each
-year. The feed of each user groups them by year, trip or place
+year. The feed of each user groups them by year, trip, place or people
 (3.3). The user collects the photos of a printed book in an album. The
 user marks the photos that they like as Nextcloud favorites. The
 favorites train the score of the user. A book year is a
@@ -225,13 +225,13 @@ replaces it.
 
 The target `feed` makes the results of the scopes of one user
 (`docs/backlog.md`, principles and requirements). A scope groups the
-photos of the manifest by year, trip or place. Each
+photos of the manifest by year, trip, place or people. Each
 part with at least `min_photos` photos is one result. The schema is in
 `docs/operations.md`.
 
-`scopes.yaml` is the file of one user. Its one key `scopes` is
-optional; without it, the user gets the template of the image. Any other
-key is an error. With the file,
+`scopes.yaml` is the file of one user. Its keys `scopes` and `people` are
+optional. A missing key takes its value from the template of the image.
+Any other key is an error. With the file,
 the `window` of `params.yaml` does not apply:
 it holds a value of the host user. A state without the
 file keeps the values of `params.yaml`. So each user can
@@ -265,12 +265,17 @@ there. Inside a motive, a favorite comes first, then the score.
 photos of the part that are no candidates, and the keepers of its
 candidates. Such a keeper can lie outside the part, for example a photo
 of the day before a trip. So a part never loses a motive, and `picks` and `best`
-never share a photo with `delete`. `best` is the top photo
+never share a photo with `delete`. For people, a keeper that does not show
+the group stays out, and its candidate takes its place. The view `delete` is
+empty there, because the other results show these photos. `best` is the top photo
 of each motive among the top photos of its bursts. `picks` is a part of
 `best`: `share` percent of it, at least 10 and at most 500 photos. So a
 short trip gets few picks and a long one many, and a motive never shows
 twice. The favorites come first. Then a trip takes the best photo of each
-day without a pick, the best days first. The rest goes by score. The picks
+day without a pick, the best days first. The rest goes by score. For
+people, the years take turns instead, each with its favorites first. The
+photos of a person can span many years, and one long trip would take
+most picks. The picks
 stand in time order, because the user reads them as a story. The counts and the
 dates of a result take the photos of the part only.
 
@@ -307,7 +312,8 @@ replaces. One fit per night keeps the run of a user short.
 
 A result has `open` set while a later run can still add photos to it. A
 year or a place stays open until the year ends. A trip stays open until 3
-days after its last day. A result is also open while the index
+days after its last day. People stay open, because each new photo can show
+them. A result is also open while the index
 lacks a photo with a preview of one of its years.
 A preview that the index could not read has a row, so it keeps no result
 open. The app shows an open result as "Still growing" and offers no
@@ -317,7 +323,9 @@ result replaces it.
 A result id holds the scope name and the key of its part. The key of a
 place is a hash of the name of its town, so an id holds only safe characters.
 The key of a year or a place does not depend on single photos of the
-part. So the id stays when photos come or go. The key of a trip is its
+part. So the id stays when photos come or go. The key of a group of people
+is a hash of its sorted names. The names come from the user, so they stay
+when Recognize scans the faces again. The key of a trip is its
 start date, so the id stays while the first day of the trip keeps its
 photos. The files replace the old ones whole. The run makes
 each year in turn and loads only that year and the training years. Then
@@ -452,6 +460,8 @@ of the scopes or the delete of photos.
   holds the name of its country. They stay
   empty until the admin runs `occ memories:places-setup`. The list file
   of a year does not change, so these columns embed nothing again.
+- Export: a column `people`, the JSON list of the names of the people in
+  the photo, `[]` without one.
 - A place is a cluster of positions. The cells of 0.02° with own GPS
   photos on the most days become the centres. A cell within 10 km of
   a centre joins it. All years make the places together.

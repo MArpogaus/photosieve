@@ -1,3 +1,15 @@
+## v0.6.0 (2026-12-25)
+
+### Feat
+
+- name a trip after each country it visits
+- add collections of people and groups
+
+### Fix
+
+- show only photos of the group in its collection
+- refuse people without a scope that takes them
+
 ## v0.5.1 (2026-12-24)
 
 ### Fix

@@ -15,3 +15,4 @@ place
 own
 feed_favorite
 country
+people

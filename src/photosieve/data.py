@@ -36,6 +36,7 @@ MANIFEST_COLUMNS = (
     "own",
     "feed_favorite",
     "country",
+    "people",
 )
 META_COLUMNS = (
     "fileid",
@@ -51,6 +52,7 @@ META_COLUMNS = (
     "place",
     "own",
     "country",
+    "people",
 )
 PREVIEW_RE = re.compile(r"^(?:[0-9a-f]/){7}([0-9]+)/[0-9]+-[0-9]+\.(?:jpg|png|webp)$")
 _BOOL = {"t": True, "f": False}
@@ -132,6 +134,7 @@ def read_manifest(path: Path) -> pd.DataFrame:
             "own": raw["own"].map(_BOOL).astype(bool),
             "feed_favorite": raw["feed_favorite"].map(_BOOL).astype(bool),
             "country": raw["country"],
+            "people": raw["people"],
         }
     )
     if df["fileid"].duplicated().any():

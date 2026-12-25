@@ -10,4 +10,5 @@ favorites
 score
 views
 place
+people
 open

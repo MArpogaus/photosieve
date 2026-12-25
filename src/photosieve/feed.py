@@ -613,16 +613,19 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
         ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
         each photo of ``delete``, the top own photo of its burst or its
         larger copy. ``picks`` and ``best`` can hold a keeper that lies
-        outside the part. For people ``delete`` is empty: the other results
-        show these photos.
+        outside the part. For people each photo shows the group, also when a
+        better shot does not, and ``delete`` is empty: the other results show
+        these photos.
     """
     fileid = s.target.fileid
     delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)
     pool = np.union1d(np.flatnonzero(mask & (s.keeper < 0)), s.keeper[delete])
+    if scope.by == "people":
+        shown = mask[s.keeper[delete]]
+        pool = np.union1d(pool[mask[pool]], delete[~shown])
+        delete = delete[:0]
     tops = _top(pool, s.burst, s.target, s.inner)
     best = _top(tops, s.motive, s.target, s.score)
-    if scope.by == "people":
-        delete = delete[:0]
     return {
         "picks": fileid[_picks(best, s, scope)],
         "best": fileid[_by_score(best, s, worst_first=False)],

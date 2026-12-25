@@ -91,7 +91,8 @@ photo (`copies.cos` of `params/feed.yaml`) is in `delete` with the larger
 copy as keeper, unless it is a favorite. `picks` and `best` leave out
 each photo of `delete` and take its keeper in, also when the keeper lies
 outside the part. So a trip can show a photo of the day before it.
-For people, `delete` is empty: the other results show these photos.
+For people, each photo shows the group. A weak shot takes the place of a
+keeper that does not. `delete` is empty: the other results show these photos.
 
 When the stored taste check passed, one model trains on the `n_years`
 newest years with at least `taste.min_favorites` favorites. The

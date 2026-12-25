@@ -7,7 +7,7 @@ research phase). Host commands: `docs/operations.md`.
 ## 1. Problem
 
 The user wants suggestions from the 6,000 to 12,000 photos of each
-year. The feed of each user groups them by year, trip or place
+year. The feed of each user groups them by year, trip, place or people
 (3.3). The user collects the photos of a printed book in an album. The
 user marks the photos that they like as Nextcloud favorites. The
 favorites train the score of the user. A book year is a
@@ -230,7 +230,7 @@ part with at least `min_photos` photos is one result. The schema is in
 `docs/operations.md`.
 
 `scopes.yaml` is the file of one user. Its keys `scopes` and `people` are
-optional; without one, the user gets that of the template of the image.
+optional. A missing key takes its value from the template of the image.
 Any other key is an error. With the file,
 the `window` of `params.yaml` does not apply:
 it holds a value of the host user. A state without the
@@ -265,7 +265,9 @@ there. Inside a motive, a favorite comes first, then the score.
 photos of the part that are no candidates, and the keepers of its
 candidates. Such a keeper can lie outside the part, for example a photo
 of the day before a trip. So a part never loses a motive, and `picks` and `best`
-never share a photo with `delete`. `best` is the top photo
+never share a photo with `delete`. For people, a keeper that does not show
+the group stays out, and its candidate takes its place. The view `delete` is
+empty there, because the other results show these photos. `best` is the top photo
 of each motive among the top photos of its bursts. `picks` is a part of
 `best`: `share` percent of it, at least 10 and at most 500 photos. So a
 short trip gets few picks and a long one many, and a motive never shows
@@ -458,6 +460,8 @@ of the scopes or the delete of photos.
   holds the name of its country. They stay
   empty until the admin runs `occ memories:places-setup`. The list file
   of a year does not change, so these columns embed nothing again.
+- Export: a column `people`, the JSON list of the names of the people in
+  the photo, `[]` without one.
 - A place is a cluster of positions. The cells of 0.02° with own GPS
   photos on the most days become the centres. A cell within 10 km of
   a centre joins it. All years make the places together.

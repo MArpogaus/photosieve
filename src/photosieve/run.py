@@ -347,14 +347,15 @@ def taste(
 
 
 def _years_of(result: dict) -> range:
+    if result["by"] == "people":
+        return range(0)
     return range(int(result["key"][:4]), int(result["end"][:4]) + 1)
 
 
 def _last_years(state: Path) -> set[int]:
     try:
         last = json.loads((state / "feed" / "results.json").read_text())
-        found = [r for r in last["results"] if r["by"] != "people"]
-        return {y for r in found for y in _years_of(r)}
+        return {y for r in last["results"] for y in _years_of(r)}
     except (OSError, ValueError, KeyError, TypeError):
         return set()
 
@@ -450,9 +451,8 @@ def make_feed(
         held.append(replace(s, target=replace(target, emb=np.zeros((0, 0)))))
     results, table = make_results(join(held), scopes) if held else ([], photo_table([]))
     for result in results:
-        result["open"] = is_open(result, today) or any(
-            y in years and years[y].missing for y in _years_of(result)
-        )
+        waits = any(y in years and years[y].missing for y in _years_of(result))
+        result["open"] = waits or is_open(result, today)
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
     table.to_csv(out / "photos.tsv", sep="\t", index=False)

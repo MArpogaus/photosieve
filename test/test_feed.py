@@ -1053,13 +1053,41 @@ class TestPeople:
 
     def test_people_stay_open_and_hold_no_year_of_the_last_feed(self, tmp_path):
         """People can always grow, and their span names years without photos."""
-        result = {"by": "people", "key": "ab", "start": "2001-01-01"}
+        result = {"by": "people", "key": "a1b2c3d4e5f6", "start": "2001-01-01"}
         result |= {"end": "2009-01-01", "year": 2009}
+        year = {"by": "year", "key": "2020", "end": "2020-12-31"}
         assert feed.is_open(result, TODAY)
         (tmp_path / "feed").mkdir()
         path = tmp_path / "feed" / "results.json"
-        path.write_text(json.dumps({"results": [result]}))
-        assert run._last_years(tmp_path) == set()
+        path.write_text(json.dumps({"results": [result, year]}))
+        assert run._last_years(tmp_path) == {2020}
+
+    def test_each_photo_shows_the_group(self, years):
+        """A better shot without the person does not take the place of a photo."""
+        s = _structure(next(iter(years.values())))
+        weak = int(np.flatnonzero(s.keeper >= 0)[0])
+        people = np.full(len(s.score), "[]", dtype=object)
+        people[weak] = '["Ada"]'
+        scope = Scope("people", "people", 1, 100, (("Ada",),))
+        for names, shown in (("[]", weak), ('["Ada"]', int(s.keeper[weak]))):
+            people[s.keeper[weak]] = names
+            meta = s.target.meta.assign(people=people)
+            alone = replace(s, target=replace(s.target, meta=meta))
+            ((_, mask, _),) = feed.parts(alone, scope)
+            found = feed.views(alone, mask, scope)
+            assert found["best"].tolist() == [s.target.fileid[shown]]
+            assert found["picks"].tolist() == found["best"].tolist()
+
+    def test_a_run_makes_an_open_result_of_a_person(self, home):
+        """The feed of the driver holds the people of the metadata."""
+        root, _, years = home
+        path = root / "split" / f"{years[0]}.meta.feather"
+        pd.read_feather(path).assign(people='["Ada"]').to_feather(path)
+        scope = Scope("people", "people", 1, 10, (("Ada",),))
+        assert _make(root, years, [scope], missing={years[1]: 1}) == 0
+        text = (root / "feed" / "results.json").read_text()
+        (result,) = json.loads(text)["results"]
+        assert (result["people"], result["open"]) == ("Ada", True)
 
 
 class TestJoin:

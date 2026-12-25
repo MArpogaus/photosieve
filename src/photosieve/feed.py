@@ -3,9 +3,10 @@
 
 A scope groups the photos by year, trip, place or people (see
 :mod:`photosieve.scopes`). Each part with enough photos is one result with
-the views ``picks``, ``best`` and ``delete`` of the same scores. The run
-finds the bursts, the keepers and the delete candidates once per year, so
-one photo has one verdict in all results. The rules of the views live in
+the views ``picks`` and ``best``. The result of the scope ``LIBRARY`` holds
+all photos and is the only one with the view ``delete``. The run finds the
+bursts, the keepers and the delete candidates once per year, so one photo
+has one verdict in all results. The rules of the views live in
 ``docs/design.md``, section 3.3.
 """
 
@@ -22,7 +23,7 @@ from photosieve.copies import copies
 from photosieve.data import YearData
 from photosieve.models import MomentRule, moments
 from photosieve.motives import motives
-from photosieve.scopes import Scope
+from photosieve.scopes import ROLLING, Scope
 from photosieve.trips import events
 
 # %% Globals
@@ -155,18 +156,17 @@ def _by_score(rows: np.ndarray, s: Structure, worst_first: bool) -> np.ndarray:
     return rows[np.lexsort((s.target.fileid[rows], sign * s.score[rows]))]
 
 
-def _picks(best: np.ndarray, s: Structure, scope: Scope) -> np.ndarray:
-    share = -(-scope.share * len(best) // 100)
+def _ranked(best: np.ndarray, s: Structure, scope: Scope) -> np.ndarray:
     liked = s.target.favorite[best]
     ranked = best[np.lexsort((s.target.fileid[best], -s.score[best], ~liked))]
     if scope.by == "trip":
         first = ~pd.Series(s.day[ranked]).duplicated().to_numpy()
         ranked = ranked[np.lexsort((~first, ~s.target.favorite[ranked]))]
-    if scope.by == "people":
+    if scope.by in ROLLING:
         year = pd.Series(s.day[ranked]).str[:4]
         turn = year.groupby(year).cumcount().to_numpy()
         ranked = ranked[np.argsort(turn, kind="stable")]
-    return np.sort(ranked[: min(max(share, MIN_PICKS), K_MAX)])
+    return ranked
 
 
 def _groups(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
@@ -300,6 +300,9 @@ def parts(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
     """
     if scope.by == "people":
         return _groups(s, scope)
+    if scope.by == "library":
+        whole = np.ones(len(s.day), dtype=bool)
+        return [("all", whole, {})] if len(whole) >= scope.min_photos else []
     year = pd.Series(s.day).str[:4]
     trip, town, name = (s.where[c].reset_index(drop=True) for c in s.where)
     if scope.by == "year":
@@ -322,22 +325,24 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     """Compute the 3 views of one part.
 
     Returns the fileids per view in the order to show: ``picks`` in time
-    order, ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
-    each photo of ``delete``, its keeper. The rules are in ``docs/design.md``
-    (3.3).
+    order, ``best`` best first, ``delete`` worst first. For the library, the
+    years take turns in ``best``. ``keeper`` holds, for each photo of
+    ``delete``, its keeper. The rules are in ``docs/design.md`` (3.3).
     """
     fileid = s.target.fileid
     delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)
     stands_in = s.keeper[delete]
     if scope.by == "people":
         stands_in = delete[~mask[stands_in]]
-        delete = delete[:0]
     pool = np.union1d(np.flatnonzero(mask & (s.keeper < 0)), stands_in)
     tops = _top(pool, s.burst, s.target, s.inner)
     best = _top(tops, s.motive, s.target, s.score)
+    ranked = _ranked(best, s, scope)
+    share = -(-scope.share * len(best) // 100)
+    whole = scope.by == "library"
     return {
-        "picks": fileid[_picks(best, s, scope)],
-        "best": fileid[_by_score(best, s, worst_first=False)],
+        "picks": fileid[np.sort(ranked[: min(max(share, MIN_PICKS), K_MAX)])],
+        "best": fileid[ranked if whole else _by_score(best, s, worst_first=False)],
         "delete": fileid[delete],
         "keeper": fileid[s.keeper[delete]],
     }
@@ -347,9 +352,9 @@ def is_open(result: dict, today: date) -> bool:
     """Tell whether a later run can still add photos to a result.
 
     A year and a place stay open until the year ends. A trip stays open until
-    ``OPEN_DAYS`` days after its last day. People stay open.
+    ``OPEN_DAYS`` days after its last day. People and the library stay open.
     """
-    if result["by"] == "people":
+    if result["by"] in ROLLING:
         return True
     if result["by"] == "trip":
         return (today - date.fromisoformat(result["end"])).days <= OPEN_DAYS
@@ -370,6 +375,7 @@ def make_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
     favorite = s.target.favorite
     results, tables = [], []
     for scope in scopes:
+        names = VIEWS if scope.by == "library" else ("picks", "best")
         for key, mask, extra in parts(s, scope):
             rid = f"{scope.name}:{key}"
             found = views(s, mask, scope)
@@ -386,11 +392,11 @@ def make_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
                     "photos": int(mask.sum()),
                     "favorites": int((mask & favorite).sum()),
                     "score": s.kind,
-                    "views": {name: len(found[name]) for name in VIEWS},
+                    "views": {n: len(found[n]) if n in names else 0 for n in VIEWS},
                     **extra,
                 }
             )
-            for name in VIEWS:
+            for name in names:
                 ids = found[name]
                 table = pd.DataFrame(
                     {

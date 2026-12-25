@@ -40,7 +40,7 @@ from photosieve.feed import (
 )
 from photosieve.metrics import report, taste_check
 from photosieve.models import Ranker, fit
-from photosieve.scopes import Scope, read_scopes
+from photosieve.scopes import LIBRARY, ROLLING, Scope, read_scopes
 from photosieve.trips import locate
 
 # %% Globals
@@ -273,7 +273,7 @@ def taste(ctx: Context, books: list[int], check: bool) -> object:
 
 
 def _years_of(result: dict) -> range:
-    if result["by"] == "people":
+    if result["by"] in ROLLING:
         return range(0)
     return range(int(result["key"][:4]), int(result["end"][:4]) + 1)
 
@@ -410,7 +410,7 @@ def _feed(
     training = [y for y in book_years(manifest, minimum, feed=True) if y in years]
     today = datetime.now(UTC).astimezone().date()
     ctx = Context(state, manifest, config, feed, years, where, model, today)
-    return make_feed(ctx, training, scopes, taste(ctx, books, check))
+    return make_feed(ctx, training, [*scopes, LIBRARY], taste(ctx, books, check))
 
 
 def run(args: argparse.Namespace, src: Path, state: Path) -> int:

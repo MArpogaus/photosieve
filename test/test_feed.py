@@ -12,7 +12,7 @@ import yaml
 from conftest import REPO
 
 from photosieve import data, feed
-from photosieve.scopes import Scope
+from photosieve.scopes import LIBRARY, Scope
 from photosieve.trips import locate
 
 FEED = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
@@ -681,6 +681,36 @@ class TestPeople:
         }
         assert result["views"]["delete"] == 0
         assert set(table["view"]) == {"picks", "best"}
+
+    def test_the_library_holds_the_weak_shots_of_all_years(self, years):
+        """The library has each weak shot once; the results of years have none."""
+        single = {y: _structure(t) for y, t in years.items()}
+        weak = sum(int((s.keeper >= 0).sum()) for s in single.values())
+        scopes = [Scope("year", "year", 1, 30), LIBRARY]
+        results, table = feed.make_results(feed.join(list(single.values())), scopes)
+        delete = table[table["view"] == "delete"]
+        assert set(delete["result"]) == {"library:all"}
+        assert len(delete) == delete["fileid"].nunique() == weak > 0
+        assert not set(delete["keeper"]) & set(delete["fileid"])
+        assert [r["views"]["delete"] for r in results] == [0] * len(years) + [weak]
+        assert results[-1]["photos"] == sum(len(t.fileid) for t in years.values())
+        assert feed.is_open(results[-1], date(2099, 1, 1))
+
+    def test_the_years_take_turns_in_the_library(self, years):
+        """Each round of the best photos has one photo of each year."""
+        s = feed.join([_structure(t) for t in years.values()])
+        _, table = feed.make_results(replace(s, motive=s.burst), [LIBRARY])
+        best = table[table["view"] == "best"]
+        rounds = best["taken"].str[:4].head(3 * len(years))
+        assert rounds.value_counts().to_dict() == {str(y): 3 for y in years}
+        picks = table.loc[table["view"] == "picks", "fileid"]
+        assert set(picks) == set(best["fileid"].head(feed.K_MAX))
+
+    def test_an_empty_library_makes_no_result(self, years):
+        """Years without an indexed photo give no result."""
+        target = next(iter(years.values()))
+        s = _structure(target.take(np.zeros(len(target.meta), dtype=bool)))
+        assert feed.make_results(s, [LIBRARY])[0] == []
 
     def test_favorites_come_first_in_each_year(self, years):
         """Each year gives its favorite, then its best photos, in equal turns."""

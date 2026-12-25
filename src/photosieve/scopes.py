@@ -4,7 +4,8 @@
 A scope is one entry of ``scopes``: a name, a grouping ``by``, a minimum of
 photos ``min_photos`` and the ``share`` of its picks. The file may hold a
 list ``people`` of groups of names too. The app and the engine read the same
-cases (``test/golden/scopes.json``).
+cases (``test/golden/scopes.json``). Each run adds the scope ``LIBRARY``,
+which holds all photos; ``scopes.yaml`` cannot name this grouping.
 """
 
 # %% Imports
@@ -18,6 +19,7 @@ MAX_SCOPES = 50
 MAX_GROUPS = 100
 MAX_NAME = 32
 NAME = re.compile(r"[a-z0-9_-]+")
+ROLLING = ("people", "library")
 
 
 # %% Classes
@@ -30,7 +32,8 @@ class Scope:
     name : str
         Name of the scope, the first part of each result id.
     by : str
-        ``year``, ``trip``, ``place`` or ``people``.
+        ``year``, ``trip``, ``place``, ``people`` or, for ``LIBRARY`` only,
+        ``library``.
     min_photos : int
         Minimum of photos of a part that makes a result.
     share : int
@@ -45,6 +48,9 @@ class Scope:
     min_photos: int
     share: int
     people: tuple[tuple[str, ...], ...] = ()
+
+
+LIBRARY = Scope("library", "library", min_photos=1, share=100)
 
 
 # %% Private helpers

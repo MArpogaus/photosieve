@@ -22,7 +22,7 @@ import yaml
 from conftest import FEATURES, MODEL, REPO, load_years, variant
 
 from photosieve import data, features, feed, index, run
-from photosieve.scopes import Scope, read_scopes
+from photosieve.scopes import LIBRARY, Scope, read_scopes
 from photosieve.trips import locate
 
 WAIT = 60
@@ -858,7 +858,7 @@ class TestMakeFeed:
         root, years = home
         sizes = {y: len(f.fileid) for y, f in load_years(root).items()}
         big = Scope("big", "year", max(sizes.values()), 5)
-        assert _make(root, years, [big]) == 0
+        assert _make(root, years, [big, LIBRARY]) == 0
         text = (root / "feed" / "photos.tsv").read_text()
         assert text.startswith("\t".join(feed.PHOTO_COLUMNS) + "\n")
         photos = pd.read_csv(root / "feed" / "photos.tsv", sep="\t")
@@ -874,13 +874,13 @@ class TestMakeFeed:
     def test_a_delete_row_holds_the_etags_of_the_manifest(self, home, library):
         """A row of delete holds the etags of the photo and its keeper; others none."""
         root, years = home
-        assert _make(root, years) == 0
+        assert _make(root, years, [Scope("year", "year", 1, 30), LIBRARY]) == 0
         manifest = data.read_manifest(library[0] / "manifest.tsv")
         etag = manifest.set_index("fileid")["etag"]
         path = root / "feed" / "photos.tsv"
         photos = pd.read_csv(path, sep="\t", keep_default_na=False)
         delete = photos[photos["view"] == "delete"]
-        assert len(delete)
+        assert set(delete["result"]) == {"library:all"}
         assert delete["etag"].tolist() == etag.loc[delete["fileid"]].tolist()
         assert delete["keeper_etag"].tolist() == etag.loc[delete["keeper"]].tolist()
         rest = photos.loc[photos["view"] != "delete", ["etag", "keeper_etag"]]
@@ -971,7 +971,10 @@ class TestMakeFeed:
         )
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert {r["year"] for r in summary["results"]} == set(years)
-        assert {r["year"] for r in summary["results"] if r["open"]} == {years[0]}
+        still = {
+            r["id"].split(":")[0]: r["year"] for r in summary["results"] if r["open"]
+        }
+        assert still == {_scopes()[0].name: years[0], "library": years[-1]}
         photos = pd.read_csv(root / "feed" / "photos.tsv", sep="\t")
         assert int(first[0]) not in set(photos["fileid"])
         assert set(first[1:]) & set(photos["fileid"])
@@ -987,7 +990,7 @@ class TestMakeFeed:
         assert run._feed(manifest, REPO, root, MODEL, _scopes(), False) == 0
         assert "without an index row" not in capsys.readouterr().out
         summary = json.loads((root / "feed" / "results.json").read_text())
-        assert not any(r["open"] for r in summary["results"])
+        assert [r["id"] for r in summary["results"] if r["open"]] == ["library:all"]
 
     def test_the_feed_and_the_check_share_the_trips_of_the_manifest(
         self, trip_library, src, tmp_path, monkeypatch

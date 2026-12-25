@@ -280,7 +280,7 @@ def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
     run("feed")
     summary = json.loads((run.state / "feed" / "results.json").read_text())
     assert list(summary) == ["results"]
-    assert {r["scope"] for r in summary["results"]} == {"days"}
+    assert {r["scope"] for r in summary["results"]} == {"days", "library"}
     assert {r["year"] for r in summary["results"]} == set(run.truth["years"])
     (run.state / "scopes.yaml").write_text("topics: []")
     proc = run("feed", check=False)

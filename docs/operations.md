@@ -55,11 +55,12 @@ the index of each book year.
 
 The target `feed` makes the results of the scopes of one user. It reads
 `scopes.yaml` in the state directory and writes `feed/results.json` and
-`feed/photos.tsv`. The one key of `scopes.yaml` is optional:
+`feed/photos.tsv`. The keys of `scopes.yaml` are optional:
 
 | Key | Meaning |
 |---|---|
-| `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 3 scopes of the template `/opt/photosieve/scopes.yaml`. |
+| `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 4 scopes of the template `/opt/photosieve/scopes.yaml`. |
+| `people` | A list of at most 100 groups for the scopes by `people`, by default none. A group is a list of names, such as `[Ada, Bo]`. A photo belongs to it when it shows each of these people. |
 
 Any other key stops the run with exit 2. With the file, the `window` of
 `params.yaml` does not apply. Each scope has exactly these keys:
@@ -67,8 +68,8 @@ Any other key stops the run with exit 2. With the file, the `window` of
 | Key | Meaning |
 |---|---|
 | `name` | Name of the scope, the first part of each result id. 1 to 32 of the characters `a-z`, `0-9`, `_` and `-`. No two entries share a name. |
-| `by` | `year` makes one result per year, `trip` one per trip, and `place` one per place and year for the photos outside trips. A trip can span years. |
-| `min_photos` | Minimum of photos of a year, trip or place that makes a result: 1 or more. |
+| `by` | `year` makes one result per year, `trip` one per trip, and `place` one per place and year for the photos outside trips. A trip can span years. `people` makes one per group of `people` over all years. |
+| `min_photos` | Minimum of photos of a part that makes a result: 1 or more. |
 | `share` | Picks per result in percent of its motives, rounded up: 1 to 100. A result has at least 10 picks, or one per motive when it has fewer motives, and at most 500. |
 
 Each result has 3 views. `best` holds the top photo of each motive
@@ -76,7 +77,9 @@ among the top photos of its bursts, the best first. `picks` holds the
 `share` of `best`, in time order. It takes the favorites first. For a
 trip, it then takes the best photo of each day without one, up to the
 number of picks. The best of
-the rest fill it. `delete` holds the own photos of
+the rest fill it. For people, the years take turns, each with its
+favorites first. So a year with many photos does not take all picks.
+`delete` holds the own photos of
 each burst except its top own photo, worst first. It leaves out
 favorites and photos with more pixels than that top photo. It also leaves
 out photos with an unknown size (width or height 0). A shared photo
@@ -88,6 +91,7 @@ photo (`copies.cos` of `params/feed.yaml`) is in `delete` with the larger
 copy as keeper, unless it is a favorite. `picks` and `best` leave out
 each photo of `delete` and take its keeper in, also when the keeper lies
 outside the part. So a trip can show a photo of the day before it.
+For people, `delete` is empty: the other results show these photos.
 
 When the stored taste check passed, one model trains on the `n_years`
 newest years with at least `taste.min_favorites` favorites. The
@@ -101,7 +105,8 @@ each result names the score.
 
 A result id is the name of the scope, a colon and a key. The key is the
 year or the start date of the trip. A second trip of one date gets the suffix
-`-2`. For a place it is the year and a hash of the name of its town. The
+`-2`. For a place it is the year and a hash of the name of its town. For
+people it is a hash of their names, so another name gives another id. The
 id of a year always stays. The id of a place stays while its most
 frequent name stays. The id of a trip stays while
 the first day of the trip keeps its photos. `feed/results.json` holds the key `results`, a list
@@ -116,8 +121,9 @@ with one entry per result:
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
 | `views` | Number of photos per view: `picks`, `best` and `delete`. |
-| `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
+| `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day, people always. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
 | `place` | Name, for trips and places only. A trip has the name of the town with 80 % of its photos, else of its country. In a country with a place of everyday life, it has the name of its main town. |
+| `people` | Names of the group, for people only, such as `Ada, Bo`. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
 `rank`, `fileid`, `score`, `keeper`, `etag`, `keeper_etag` and `taken`. In a row

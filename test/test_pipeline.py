@@ -383,7 +383,7 @@ def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
     assert list(summary) == ["results"]
     assert {r["scope"] for r in summary["results"]} == {"days"}
     assert {r["year"] for r in summary["results"]} == set(run.truth["years"])
-    (run.state / "scopes.yaml").write_text("people: []")
+    (run.state / "scopes.yaml").write_text("topics: []")
     proc = run("feed", check=False)
     assert proc.returncode == 2
-    assert "scopes.yaml must hold exactly the key scopes" in proc.stderr
+    assert "scopes.yaml takes only the keys scopes and people" in proc.stderr

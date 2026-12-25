@@ -225,13 +225,13 @@ replaces it.
 
 The target `feed` makes the results of the scopes of one user
 (`docs/backlog.md`, principles and requirements). A scope groups the
-photos of the manifest by year, trip or place. Each
+photos of the manifest by year, trip, place or people. Each
 part with at least `min_photos` photos is one result. The schema is in
 `docs/operations.md`.
 
-`scopes.yaml` is the file of one user. Its one key `scopes` is
-optional; without it, the user gets the template of the image. Any other
-key is an error. With the file,
+`scopes.yaml` is the file of one user. Its keys `scopes` and `people` are
+optional; without one, the user gets that of the template of the image.
+Any other key is an error. With the file,
 the `window` of `params.yaml` does not apply:
 it holds a value of the host user. A state without the
 file keeps the values of `params.yaml`. So each user can
@@ -270,7 +270,10 @@ of each motive among the top photos of its bursts. `picks` is a part of
 `best`: `share` percent of it, at least 10 and at most 500 photos. So a
 short trip gets few picks and a long one many, and a motive never shows
 twice. The favorites come first. Then a trip takes the best photo of each
-day without a pick, the best days first. The rest goes by score. The picks
+day without a pick, the best days first. The rest goes by score. For
+people, the years take turns instead, each with its favorites first. The
+photos of a person can span many years, and one long trip would take
+most picks. The picks
 stand in time order, because the user reads them as a story. The counts and the
 dates of a result take the photos of the part only.
 
@@ -307,7 +310,8 @@ replaces. One fit per night keeps the run of a user short.
 
 A result has `open` set while a later run can still add photos to it. A
 year or a place stays open until the year ends. A trip stays open until 3
-days after its last day. A result is also open while the index
+days after its last day. People stay open, because each new photo can show
+them. A result is also open while the index
 lacks a photo with a preview of one of its years.
 A preview that the index could not read has a row, so it keeps no result
 open. The app shows an open result as "Still growing" and offers no
@@ -317,7 +321,9 @@ result replaces it.
 A result id holds the scope name and the key of its part. The key of a
 place is a hash of the name of its town, so an id holds only safe characters.
 The key of a year or a place does not depend on single photos of the
-part. So the id stays when photos come or go. The key of a trip is its
+part. So the id stays when photos come or go. The key of a group of people
+is a hash of its sorted names. The names come from the user, so they stay
+when Recognize scans the faces again. The key of a trip is its
 start date, so the id stays while the first day of the trip keeps its
 photos. The files replace the old ones whole. The run makes
 each year in turn and loads only that year and the training years. Then

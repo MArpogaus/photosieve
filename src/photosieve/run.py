@@ -48,7 +48,7 @@ from photosieve.models import Ranker, fit
 from photosieve.trips import locate
 
 # %% Globals
-CONTRACT = 10
+CONTRACT = 11
 MAX_MISSING = 0.05
 
 
@@ -88,10 +88,11 @@ def _check_years(params: dict) -> None:
 def _scopes(state: Path, src: Path) -> list[Scope]:
     path = state / "scopes.yaml"
     try:
-        content = yaml.safe_load(path.read_text()) if path.is_file() else None
-        if content in (None, {}):
-            content = yaml.safe_load((src / "scopes.yaml").read_text())
-        return read_scopes(content)
+        content = yaml.safe_load((src / "scopes.yaml").read_text())
+        own = yaml.safe_load(path.read_text()) if path.is_file() else None
+        if own is not None and not isinstance(own, dict):
+            raise ValueError("must hold a mapping")
+        return read_scopes({**content, **(own or {})})
     except (yaml.YAMLError, ValueError) as err:
         raise ValueError(f"scopes.yaml: {err}") from err
 
@@ -352,7 +353,8 @@ def _years_of(result: dict) -> range:
 def _last_years(state: Path) -> set[int]:
     try:
         last = json.loads((state / "feed" / "results.json").read_text())
-        return {y for r in last["results"] for y in _years_of(r)}
+        found = [r for r in last["results"] if r["by"] != "people"]
+        return {y for r in found for y in _years_of(r)}
     except (OSError, ValueError, KeyError, TypeError):
         return set()
 
@@ -448,8 +450,9 @@ def make_feed(
         held.append(replace(s, target=replace(target, emb=np.zeros((0, 0)))))
     results, table = make_results(join(held), scopes) if held else ([], photo_table([]))
     for result in results:
-        waits = any(y in years and years[y].missing for y in _years_of(result))
-        result["open"] = waits or is_open(result, today)
+        result["open"] = is_open(result, today) or any(
+            y in years and years[y].missing for y in _years_of(result)
+        )
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
     table.to_csv(out / "photos.tsv", sep="\t", index=False)

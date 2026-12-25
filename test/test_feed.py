@@ -103,9 +103,9 @@ class TestReadScopes:
     """The scopes of a user are checked before any work."""
 
     def test_template_parses(self):
-        """The template scopes.yaml of the repository holds 3 valid scopes."""
+        """The template scopes.yaml of the repository holds 4 valid scopes."""
         found = read_scopes(yaml.safe_load((REPO / "scopes.yaml").read_text()))
-        assert [s.by for s in found] == ["year", "trip", "place"]
+        assert [s.by for s in found] == ["year", "trip", "place", "people"]
 
     def test_entry_parses(self):
         """An entry parses into its fields."""
@@ -119,8 +119,8 @@ class TestReadScopes:
     @pytest.mark.parametrize(
         ("change", "message"),
         [
-            ({"by": "week"}, "by of scope year must be year, trip or place"),
-            ({"by": None}, "by of scope year must be year, trip or place"),
+            ({"by": "week"}, "by of scope year must be year, trip, place or"),
+            ({"by": None}, "by of scope year must be year, trip, place or"),
             ({"share": 0}, r"share of scope year must be in 1\.\.100"),
             ({"share": 101}, r"share of scope year must be in 1\.\.100"),
             ({"share": True}, r"share of scope year must be in 1\.\.100"),
@@ -154,9 +154,9 @@ class TestReadScopes:
     @pytest.mark.parametrize(
         ("content", "message"),
         [
-            (None, "scopes.yaml must hold exactly the key scopes"),
-            ([YEAR], "scopes.yaml must hold exactly the key scopes"),
-            ({"scopes": [YEAR], "x": 1}, "scopes.yaml must hold exactly the key"),
+            (None, "scopes.yaml takes only the keys"),
+            ([YEAR], "scopes.yaml takes only the keys"),
+            ({"scopes": [YEAR], "x": 1}, "scopes.yaml takes only the keys"),
             ({"scopes": []}, "scopes must be a list of 1 to 50 entries"),
             ({"scopes": YEAR}, "scopes must be a list of 1 to 50 entries"),
             ({"scopes": [YEAR] * 51}, "scopes must be a list of 1 to 50 entries"),
@@ -215,9 +215,17 @@ class TestUserParams:
         (tmp_path / "scopes.yaml").write_text(json.dumps(_content(YEAR)))
         assert run._scopes(tmp_path, REPO) == [Scope("year", "year", 1, 30)]
 
+    def test_own_people_keep_the_template_scopes(self, tmp_path):
+        """Only the scope people of the template gets the groups of the user."""
+        (tmp_path / "scopes.yaml").write_text("people: [[Ada, Bo], [Ada]]")
+        found = {s.by: s.people for s in run._scopes(tmp_path, REPO)}
+        assert found.pop("people") == (("Ada", "Bo"), ("Ada",))
+        assert found == {"year": (), "trip": (), "place": ()}
+
     @pytest.mark.parametrize(
         ("text", "message"),
         [
+            ("[1]", "scopes.yaml: must hold a mapping"),
             ("scopes: [", "scopes.yaml: while parsing"),
             ("scopes: []", "scopes.yaml: scopes must be a list"),
         ],
@@ -987,6 +995,73 @@ class TestParts:
         assert len(keys) == 2
 
 
+def _with_people(target, every, names):
+    """Say that every n-th photo of the year shows these people."""
+    people = np.full(len(target.meta), "[]", dtype=object)
+    people[::every] = json.dumps(names)
+    return replace(target, meta=target.meta.assign(people=people))
+
+
+class TestPeople:
+    """The scope people takes the photos of all years that show a group."""
+
+    def _joined(self, years, shows):
+        return feed.join(
+            [
+                _structure(_with_people(t, *shows.get(y, (1, []))))
+                for y, t in years.items()
+            ]
+        )
+
+    def test_a_group_needs_each_of_its_people(self, years):
+        """A photo of Ada alone counts for Ada and not for Ada and Bo."""
+        first, second = sorted(years)[:2]
+        s = self._joined(years, {first: (1, ["Ada"]), second: (2, ["Bo", "Ada"])})
+        groups = (("Ada",), ("Ada", "Bo"), ("Cy",))
+        found = feed.parts(s, Scope("people", "people", 1, 10, groups))
+        assert [extra["people"] for _, _, extra in found] == ["Ada", "Ada, Bo"]
+        both = (len(years[second].meta) + 1) // 2
+        counts = [int(mask.sum()) for _, mask, _ in found]
+        assert counts == [len(years[first].meta) + both, both]
+        cut = Scope("people", "people", both + 1, 10, groups)
+        assert len(feed.parts(s, cut)) == 1
+
+    def test_the_key_does_not_depend_on_the_order(self, years):
+        """The same people give the same id."""
+        s = self._joined(years, {min(years): (1, ["Ada", "Bo"])})
+        keys = {
+            feed.parts(s, Scope("people", "people", 1, 10, (group,)))[0][0]
+            for group in (("Ada", "Bo"), ("Bo", "Ada"))
+        }
+        assert len(keys) == 1
+        assert re.fullmatch("[0-9a-f]{12}", keys.pop())
+
+    def test_the_years_share_the_picks(self, years):
+        """A year with few photos gets as many picks as one with many."""
+        few, many = sorted(years)[:2]
+        s = self._joined(years, {few: (8, ["Ada"]), many: (1, ["Ada"])})
+        s = replace(s, motive=s.burst)
+        scope = Scope("people", "people", 1, 1, (("Ada",),))
+        ((result,), table) = feed.make_results(s, [scope])
+        picks = table[table["view"] == "picks"]
+        assert picks["taken"].str[:4].value_counts().to_dict() == {
+            str(few): feed.MIN_PICKS // 2,
+            str(many): feed.MIN_PICKS // 2,
+        }
+        assert result["views"]["delete"] == 0
+        assert set(table["view"]) == {"picks", "best"}
+
+    def test_people_stay_open_and_hold_no_year_of_the_last_feed(self, tmp_path):
+        """People can always grow, and their span names years without photos."""
+        result = {"by": "people", "key": "ab", "start": "2001-01-01"}
+        result |= {"end": "2009-01-01", "year": 2009}
+        assert feed.is_open(result, TODAY)
+        (tmp_path / "feed").mkdir()
+        path = tmp_path / "feed" / "results.json"
+        path.write_text(json.dumps({"results": [result]}))
+        assert run._last_years(tmp_path) == set()
+
+
 class TestJoin:
     """The years of a library in one structure."""
 
@@ -1296,7 +1371,7 @@ class TestMakeFeed:
         results = json.loads((root / "feed" / "results.json").read_text())["results"]
         assert results
         for result in results:
-            assert keys - {"place"} <= set(result) <= keys
+            assert keys - {"place", "people"} <= set(result) <= keys
             assert list(result["views"]) == list(feed.VIEWS)
 
     def test_ids_stay_across_runs(self, home):

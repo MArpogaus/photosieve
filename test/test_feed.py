@@ -82,19 +82,8 @@ def _make(
     if manifest is None:
         manifest = data.read_manifest(root / "export" / "manifest.tsv")
     where = locate(manifest, 20)
-    return run.make_feed(
-        root,
-        manifest,
-        config,
-        FEED,
-        states,
-        where,
-        training,
-        MODEL,
-        scopes,
-        today,
-        verdict,
-    )
+    ctx = run.Context(root, manifest, config, FEED, states, where, MODEL, today)
+    return run.make_feed(ctx, training, scopes, verdict)
 
 
 PASS = {"decision": {"pass": True}}
@@ -1250,7 +1239,7 @@ class TestMakeFeed:
         manifest = manifest.assign(feed_favorite=fed)
         tested, trained = [], []
 
-        def verdict(state, manifest, config, feed, years, where, books, *rest):
+        def verdict(ctx, books, check):
             tested.append(books)
             return PASS
 
@@ -1287,10 +1276,8 @@ class TestMakeFeed:
             con.commit()
         states = _states(years, {years[0]: 1})
         where = pd.DataFrame()
-        run.taste(
-            root, manifest, {}, FEED, states, where, years[:3], MODEL,
-            TODAY, True,
-        )  # fmt: skip
+        ctx = run.Context(root, manifest, {}, FEED, states, where, MODEL, TODAY)
+        run.taste(ctx, years[:3], True)
         assert [y.year for y in loaded] == years[:3]
         assert target.fileid[0] in loaded[0].missing
 

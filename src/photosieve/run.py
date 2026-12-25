@@ -66,12 +66,41 @@ class YearState:
     missing: int
 
 
+@dataclass(frozen=True)
+class Context:
+    """What the taste check and the feed of one run share.
+
+    Attributes
+    ----------
+    state : Path
+        State directory with the index.
+    manifest : pd.DataFrame
+        Output of :func:`photosieve.data.read_manifest`.
+    config : dict
+        Content of ``params/moment.yaml``.
+    feed : dict
+        Content of ``params/feed.yaml``.
+    years : dict[int, YearState]
+        Years with photos, the oldest first.
+    where : pd.DataFrame
+        Output of :func:`photosieve.trips.locate` for the manifest.
+    model : index.Model
+        The current version of the features.
+    today : date
+        The date of the run.
+    """
+
+    state: Path
+    manifest: pd.DataFrame
+    config: dict
+    feed: dict
+    years: dict[int, YearState]
+    where: pd.DataFrame
+    model: index.Model
+    today: date
+
+
 # %% Private helpers
-def _fail(err: Exception) -> int:
-    print(f"photosieve: {err}", file=sys.stderr)
-    return 2
-
-
 def _scopes(state: Path, src: Path) -> list[Scope]:
     path = state / "scopes.yaml"
     try:
@@ -220,11 +249,7 @@ def _due(stored: object, books: list[int], today: date, days: int) -> bool:
         return True
 
 
-def taste(
-    state: Path, manifest: pd.DataFrame, config: dict, feed: dict,
-    years: dict[int, YearState], where: pd.DataFrame, books: list[int],
-    model: index.Model, today: date, check: bool,
-) -> object:  # fmt: skip
+def taste(ctx: Context, books: list[int], check: bool) -> object:
     """Return the verdict of the taste check, after a new check when it is due.
 
     The check is due without ``feed/taste.json``, for other book years,
@@ -238,24 +263,10 @@ def taste(
 
     Parameters
     ----------
-    state : Path
-        State directory with the index.
-    manifest : pd.DataFrame
-        Output of :func:`photosieve.data.read_manifest`.
-    config : dict
-        Content of ``params/moment.yaml``.
-    feed : dict
-        Content of ``params/feed.yaml``.
-    years : dict[int, YearState]
-        Years with photos.
-    where : pd.DataFrame
-        Output of :func:`photosieve.trips.locate` for the manifest.
+    ctx : Context
+        The run.
     books : list[int]
-        The book years among ``years``, see :func:`book_years`.
-    model : index.Model
-        The current version of the features.
-    today : date
-        The date of the run.
+        The book years among ``ctx.years``, see :func:`book_years`.
     check : bool
         Run a due check.
 
@@ -266,8 +277,10 @@ def taste(
         ``date``, ``model`` and ``book_years``. It is the content of
         ``feed/taste.json``, or ``None`` without a verdict for ``model``.
     """
+    state, model, today = ctx.state, ctx.model, ctx.today
+    years = ctx.years
     stored = _stored(state, model)
-    if not _due(stored, books, today, int(feed["taste"]["recheck_days"])):
+    if not _due(stored, books, today, int(ctx.feed["taste"]["recheck_days"])):
         return stored
     if not check:
         print("feed: the taste check is due and waits for --check")
@@ -275,10 +288,10 @@ def taste(
     if any(years[y].missing > MAX_MISSING * years[y].photos for y in books):
         print("feed: the taste check is due and waits for the index")
         return stored
-    loaded = {y: index.load_year(state, manifest, y, model) for y in books}
+    loaded = {y: index.load_year(state, ctx.manifest, y, model) for y in books}
     verdict = {"date": today.isoformat(), "model": asdict(model), "book_years": books}
     try:
-        verdict |= taste_check(loaded, config, feed, where)
+        verdict |= taste_check(loaded, ctx.config, ctx.feed, ctx.where)
     except ValueError as err:
         verdict["reason"] = str(err)
         text = f"book years {books}: no taste check: {err}"
@@ -306,27 +319,19 @@ def _last_years(state: Path) -> set[int]:
         return set()
 
 
-def _ranker(
-    state: Path,
-    manifest: pd.DataFrame,
-    names: list[int],
-    config: dict,
-    model: index.Model,
-) -> Ranker | None:
+def _ranker(ctx: Context, names: list[int]) -> Ranker | None:
     if not names:
         return None
-    train = [index.load_year(state, manifest, n, model) for n in names]
+    train = [index.load_year(ctx.state, ctx.manifest, n, ctx.model) for n in names]
     try:
-        return fit(train, config)
+        return fit(train, ctx.config)
     except ValueError:
         return None
 
 
 def make_feed(
-    state: Path, manifest: pd.DataFrame, config: dict, feed: dict,
-    years: dict[int, YearState], where: pd.DataFrame, training: list[int],
-    model: index.Model, scopes: list[Scope], today: date, verdict: object,
-) -> int:  # fmt: skip
+    ctx: Context, training: list[int], scopes: list[Scope], verdict: object
+) -> int:
     """Make the results of the scopes and write the files of ``feed/``.
 
     When the taste check passed, one model trains on the ``n_years``
@@ -344,30 +349,16 @@ def make_feed(
 
     Parameters
     ----------
-    state : Path
-        State directory with the index.
-    manifest : pd.DataFrame
-        Output of :func:`photosieve.data.read_manifest`.
-    config : dict
-        Content of ``params/moment.yaml``.
-    feed : dict
-        Content of ``params/feed.yaml``.
-    years : dict[int, YearState]
-        Years with photos, the oldest first. A photo without an
-        index row drops out of its year, and each result with days of the
-        year is ``open``.
-    where : pd.DataFrame
-        Output of :func:`photosieve.trips.locate` for the manifest.
+    ctx : Context
+        The run. A photo without an index row drops out of its year, and each
+        result with days of a year with such a photo is ``open``. A result
+        whose period has not ended on ``ctx.today`` is ``open`` too (see
+        :func:`photosieve.feed.is_open`).
     training : list[int]
-        The years among ``years`` with enough favorites of any kind, the
+        The years among ``ctx.years`` with enough favorites of any kind, the
         oldest first (see :func:`book_years` with ``feed``).
-    model : index.Model
-        The current version of the features.
     scopes : list[Scope]
         The scopes of the user.
-    today : date
-        The date of the run; a result whose period has not ended is
-        ``open`` (see :func:`photosieve.feed.is_open`).
     verdict : object
         The verdict of the taste check (see :func:`taste`).
 
@@ -376,6 +367,7 @@ def make_feed(
     int
         0, or 1 when the last feed stays.
     """
+    state, years, config = ctx.state, ctx.years, ctx.config
     missing = sum(held.missing for held in years.values())
     photos = sum(held.photos for held in years.values())
     bare = {year for year, held in years.items() if held.photos == held.missing > 0}
@@ -389,22 +381,22 @@ def make_feed(
         return 1
     n_years = int(config["train"]["n_years"])
     names = training[-n_years:] if _passes(verdict, "decision") else []
-    ranker = _ranker(state, manifest, names, config, model)
+    ranker = _ranker(ctx, names)
     kind = "quality" if ranker is None else "taste"
     bursts = ranker is not None and _passes(verdict, "burst")
     held = []
     for year in years:
-        target = index.load_year(state, manifest, year, model)
+        target = index.load_year(state, ctx.manifest, year, ctx.model)
         if ranker is None:
             score = quality_score(target.meta)
         else:
             score = ranker.score(target.meta, target.emb)[1]
-        s = structure(target, score, kind, where, feed, bursts)
+        s = structure(target, score, kind, ctx.where, ctx.feed, bursts)
         held.append(replace(s, target=replace(target, emb=np.zeros((0, 0)))))
     results, table = make_results(join(held), scopes) if held else ([], photo_table([]))
     for result in results:
         waits = any(y in years and years[y].missing for y in _years_of(result))
-        result["open"] = waits or is_open(result, today)
+        result["open"] = waits or is_open(result, ctx.today)
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
     table.to_csv(out / "photos.tsv", sep="\t", index=False)
@@ -450,13 +442,8 @@ def _feed(
     books = [y for y in book_years(manifest, minimum) if y in years]
     training = [y for y in book_years(manifest, minimum, feed=True) if y in years]
     today = datetime.now(UTC).astimezone().date()
-    verdict = taste(
-        state, manifest, config, feed, years, where, books, model, today, check
-    )
-    return make_feed(
-        state, manifest, config, feed, years, where, training, model, scopes, today,
-        verdict,
-    )  # fmt: skip
+    ctx = Context(state, manifest, config, feed, years, where, model, today)
+    return make_feed(ctx, training, scopes, taste(ctx, books, check))
 
 
 def run(args: argparse.Namespace, src: Path, state: Path) -> int:
@@ -488,7 +475,8 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
     try:
         scopes = _scopes(state, src)
     except ValueError as err:
-        return _fail(err)
+        print(f"photosieve: {err}", file=sys.stderr)
+        return 2
     return _feed(manifest, src, state, model, scopes, args.check)
 
 

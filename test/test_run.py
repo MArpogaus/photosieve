@@ -113,9 +113,8 @@ def _taste(state, check, books=BOOKS, days=7, missing=None):
     feed = {"taste": {**TASTE["taste"], "recheck_days": days}}
     missing = missing or {}
     years = {y: run.YearState(100, missing.get(y, 0)) for y in [2021, *BOOKS]}
-    return run.taste(
-        state, MANIFEST, {}, feed, years, WHERE, books, MODEL, TODAY, check
-    )
+    ctx = run.Context(state, MANIFEST, {}, feed, years, WHERE, MODEL, TODAY)
+    return run.taste(ctx, books, check)
 
 
 class TestTaste:

@@ -31,18 +31,8 @@ def regenerated(tmp_path_factory):
     manifest = data.read_manifest(lib / "manifest.tsv")
     states = run._year_states(manifest, state, MODEL)
     where = locate(manifest, 20)
-    run.taste(
-        state,
-        manifest,
-        config,
-        feed,
-        states,
-        where,
-        books,
-        MODEL,
-        today,
-        True,
-    )
+    ctx = run.Context(state, manifest, config, feed, states, where, MODEL, today)
+    run.taste(ctx, books, True)
     out = root / "new"
     out.mkdir()
     shutil.copy(state / "feed" / "taste.txt", out / "report-moment.txt")

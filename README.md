@@ -11,7 +11,7 @@ The engine never changes a favorite.
 
 - The engine (`src/photosieve`) runs in a
   container without network or capabilities. It embeds the 1024 previews
-  with the SigLIP 2 vision tower and groups bursts into moments. After a
+  with the SigLIP 2 vision tower and groups the shots of one moment into bursts. After a
   passed taste check, it trains a logistic regression on earlier favorites.
   It also finds the trips and places from the GPS positions.
 - The target `feed` makes the results of the scopes of one user, each

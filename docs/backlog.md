@@ -82,8 +82,8 @@ the app rueckschau shows it.
 - **A steady taste check.** Near the margin, the feed can change between
   taste and quality from week to week. After a pass, fall back only when
   the margin drops below half of the required margin.
-- **PHP tests in CI.** The CI of rueckschau runs no test of the PHP code.
-  Set up PHPUnit with a server and PostgreSQL before step 4.
+- **PHP tests in CI.** The CI of rueckschau runs only the PHP classes that
+  need no server. Set up a server and PostgreSQL for the other tests.
 - **Small points of the app.** The two feed files change in two moves,
   not in one step. After a database error, the list of favorites is empty instead of
   unreadable. The settings do not say that the files of group folders and

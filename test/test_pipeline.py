@@ -1,6 +1,5 @@
 """S5: the driver through the image entry point."""
 
-import csv
 import json
 import os
 import re
@@ -11,7 +10,6 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-import pandas as pd
 import pytest
 import yaml
 from conftest import REPO
@@ -71,17 +69,6 @@ def run(library, tmp_path_factory):
     return _setup(tmp_path_factory.mktemp("pipeline"), library)
 
 
-def _edit_manifest(state, edit):
-    """Apply ``edit`` to the manifest of a state, one string column each."""
-    path = state / "export" / "manifest.tsv"
-    table = pd.read_csv(
-        path, sep="\t", header=None, names=data.MANIFEST_COLUMNS, dtype=str,
-        keep_default_na=False, quoting=csv.QUOTE_NONE,
-    )  # fmt: skip
-    edit(table)
-    table.to_csv(path, sep="\t", header=False, index=False, quoting=csv.QUOTE_NONE)
-
-
 def _to_do(stdout):
     """Return the count of photos that an index run had to index."""
     return [int(n) for n in re.findall(r"(\d+) to index", stdout)]
@@ -100,10 +87,6 @@ def _with_preview(manifest, years):
 
 def _files(state, name):
     return {p.name: p.read_bytes() for p in sorted((state / name).iterdir())}
-
-
-def _feed_ids(state):
-    return set(pd.read_csv(state / "feed" / "photos.tsv", sep="\t")["fileid"])
 
 
 def test_rerun_reuses_every_row(run):

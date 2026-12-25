@@ -64,7 +64,6 @@ from photosieve.trips import events
 
 # %% Globals
 FIELDS = ("name", "by", "min_photos", "share")
-MAX_YEARS = 100
 BYS = ("year", "trip", "place", "people")
 VIEWS = ("picks", "best", "delete")
 MAX_SCOPES = 50
@@ -80,7 +79,6 @@ PHOTO_COLUMNS = (
     "view",
     "rank",
     "fileid",
-    "score",
     "keeper",
     "etag",
     "keeper_etag",
@@ -91,7 +89,6 @@ PHOTO_TYPES = (
     "str",
     "int64",
     "int64",
-    "float64",
     "int64",
     "str",
     "str",
@@ -210,39 +207,6 @@ def _people(block: object) -> tuple[tuple[str, ...], ...]:
     if len({frozenset(group) for group in block}) != len(block):
         raise ValueError("two groups hold the same people")
     return tuple(tuple(group) for group in block)
-
-
-def read_years(value: object, key: str) -> list[int]:
-    """Check a list of years and return it sorted.
-
-    Parameters
-    ----------
-    value : object
-        The value of ``key``.
-    key : str
-        The name of the value, for the error.
-
-    Returns
-    -------
-    list[int]
-        The years, sorted; empty for an empty list.
-
-    Raises
-    ------
-    ValueError
-        If the value is no list of at most ``MAX_YEARS`` unique 4-digit
-        years.
-    """
-    if (
-        not isinstance(value, list)
-        or len(value) > MAX_YEARS
-        or any(type(y) is not int or not 1000 <= y <= 9999 for y in value)
-        or len(set(value)) != len(value)
-    ):
-        raise ValueError(
-            f"{key} must be a list of at most {MAX_YEARS} unique 4-digit years"
-        )
-    return sorted(value)
 
 
 def _digest(text: str) -> str:
@@ -636,7 +600,6 @@ def make_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
         other rows hold empty text there. Each row holds the local time of
         its photo in ``taken``.
     """
-    score_of = pd.Series(s.score, index=s.target.fileid)
     meta = s.target.meta.set_index("fileid")
     etag_of = meta["etag"]
     taken_of = meta["datetaken"].dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -671,7 +634,6 @@ def make_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.Data
                         "view": name,
                         "rank": np.arange(1, len(ids) + 1),
                         "fileid": ids,
-                        "score": score_of.loc[ids].to_numpy().round(4),
                         "keeper": 0,
                         "etag": "",
                         "keeper_etag": "",

@@ -282,15 +282,17 @@ def update(
     return left
 
 
-def unindexed(state: Path, rows: pd.DataFrame, model: Model) -> int:
+def unindexed(state: Path, manifest: pd.DataFrame, year: int, model: Model) -> int:
     """Count the photos of a year with a preview but no current row.
 
     Parameters
     ----------
     state : Path
         State directory with the index.
-    rows : pd.DataFrame
-        The manifest rows of the year.
+    manifest : pd.DataFrame
+        Output of :func:`photosieve.data.read_manifest`.
+    year : int
+        Calendar year.
     model : Model
         The current version of the features.
 
@@ -299,20 +301,23 @@ def unindexed(state: Path, rows: pd.DataFrame, model: Model) -> int:
     int
         Photos that the target ``index`` has not indexed yet.
     """
+    rows = manifest[manifest["year"] == year]
     with closing(connect(state)) as con:
         have = status(con, rows, model)
     return int(((have == ABSENT) & (rows["preview"] != "")).to_numpy().sum())
 
 
-def load_year(state: Path, rows: pd.DataFrame, model: Model) -> YearData:
+def load_year(state: Path, manifest: pd.DataFrame, year: int, model: Model) -> YearData:
     """Join the manifest rows of one year with its index rows.
 
     Parameters
     ----------
     state : Path
         State directory with the index.
-    rows : pd.DataFrame
-        The manifest rows of one year, at least one.
+    manifest : pd.DataFrame
+        Output of :func:`photosieve.data.read_manifest`.
+    year : int
+        Calendar year.
     model : Model
         The current version of the features.
 
@@ -324,7 +329,8 @@ def load_year(state: Path, rows: pd.DataFrame, model: Model) -> YearData:
         could not read. A year without features keeps the embedding width of
         the index.
     """
-    meta = rows.sort_values("fileid").reset_index(drop=True)
+    meta = manifest[manifest["year"] == year].sort_values("fileid")
+    meta = meta.reset_index(drop=True)
     with closing(connect(state)) as con:
         have = status(con, meta, model)
         table, emb = _features(con, meta.loc[have == READY, "fileid"])
@@ -337,7 +343,7 @@ def load_year(state: Path, rows: pd.DataFrame, model: Model) -> YearData:
     missing = np.setdiff1d(meta["fileid"].to_numpy(), df["fileid"].to_numpy())
     liked = meta["favorite"] & ~meta["feed_favorite"]
     return YearData(
-        year=int(meta["year"].iloc[0]),
+        year=year,
         meta=df.drop(columns=["year", "preview", "favorite", "feed_favorite", "_row"]),
         emb=emb[df["_row"].to_numpy()].astype(np.float32),
         favorite=df["favorite"].to_numpy(),

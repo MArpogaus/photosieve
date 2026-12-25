@@ -280,7 +280,7 @@ def fit(train: list[YearData], config: dict) -> Ranker:
     train : list[YearData]
         Training years with labels.
     config : dict
-        Variant config: ``train.seed``, ``moments.grid`` and
+        Content of ``params/moment.yaml``: ``train.seed``, ``moments.grid`` and
         ``moments.max_fav_share``.
 
     Returns

@@ -127,33 +127,6 @@ def read_manifest(path: Path) -> pd.DataFrame:
     return df
 
 
-def year_rows(
-    manifest: pd.DataFrame, year: int, window: tuple[str, str] | None = None
-) -> pd.DataFrame:
-    """Return the rows of one year, limited to the days of a window.
-
-    Parameters
-    ----------
-    manifest : pd.DataFrame
-        Output of :func:`read_manifest`.
-    year : int
-        Calendar year of ``datetaken``.
-    window : tuple[str, str] | None
-        First and last day (``YYYY-MM-DD``, both included) to keep.
-        ``None`` keeps the whole year.
-
-    Returns
-    -------
-    pd.DataFrame
-        The selected rows of ``manifest``.
-    """
-    sub = manifest[manifest["year"] == year]
-    if window is None:
-        return sub
-    day = sub["datetaken"].dt.strftime("%Y-%m-%d")
-    return sub[(day >= window[0]) & (day <= window[1])]
-
-
 def load_preview(root: Path, rel: str, size: int) -> Image.Image:
     """Open a preview and decode it at about ``size`` pixels.
 

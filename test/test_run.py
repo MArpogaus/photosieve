@@ -39,12 +39,11 @@ class Clocked(features.ThumbEmbedder):
 
 @pytest.fixture
 def stage(library, tmp_path):
-    """Return a state, the manifest, one year and the features of its previews."""
-    lib, truth = library
-    year = truth["years"][1]
+    """Return a state, the manifest and the features of its previews."""
+    lib, _ = library
     manifest = data.read_manifest(lib / "manifest.tsv")
     feats = {**FEATURES, "weights": "", "previews": str(lib / "previews")}
-    return tmp_path, manifest, year, feats
+    return tmp_path, manifest, feats
 
 
 def _rows(state):
@@ -52,32 +51,8 @@ def _rows(state):
         return con.execute("SELECT COUNT(*) FROM photo").fetchone()[0]
 
 
-def _previews(manifest, year):
-    rows = manifest[manifest["year"] == year]
-    return int((rows["preview"] != "").sum())
-
-
-class TestYears:
-    """years must be a list of unique 4-digit years."""
-
-    @pytest.mark.parametrize(
-        "params",
-        [{}, {"years": []}, {"years": 2024}, {"years": "2024"}, {"years": [2024, 2024]},
-         {"years": ["2024"]}, {"years": [True]}, {"years": [20245]}, {"years": None},
-         {"years": list(range(2000, 2101))}],
-    )  # fmt: skip
-    def test_bad_years_fail(self, params):
-        """A value that is no list of 1 to 100 unique 4-digit years fails."""
-        rule = (
-            "^years must (be a list of at most 100 unique 4-digit years|not be empty)$"
-        )
-        with pytest.raises(ValueError, match=rule):
-            run._check_years(params)
-
-    @pytest.mark.parametrize("years", [[2024], [2026, 2022, 2023]])
-    def test_good_years_pass(self, years):
-        """A list of unique 4-digit years in any order passes."""
-        run._check_years({"years": years})
+def _previews(manifest):
+    return int((manifest["preview"] != "").sum())
 
 
 class TestBookYears:
@@ -117,7 +92,7 @@ BOOKS = [2022, 2023, 2024]
 TODAY = date(2026, 12, 22)
 TASTE = {"taste": {"min_favorites": 50, "recheck_days": 7}}
 WHERE = pd.DataFrame()
-MANIFEST = pd.DataFrame({"year": [2021, *BOOKS]})
+MANIFEST = pd.DataFrame()
 
 
 def _store(state, **changes):
@@ -139,7 +114,7 @@ def _taste(state, check, books=BOOKS, days=7, missing=None):
     missing = missing or {}
     years = {y: run.YearState(100, missing.get(y, 0)) for y in [2021, *BOOKS]}
     return run.taste(
-        state, MANIFEST, "moment", {}, feed, years, WHERE, books, MODEL, TODAY, check
+        state, MANIFEST, {}, feed, years, WHERE, books, MODEL, TODAY, check
     )
 
 
@@ -157,10 +132,8 @@ class TestTaste:
             return {"book_years": sorted(years), "decision": {"pass": True}}
 
         monkeypatch.setattr(run, "taste_check", check)
-        monkeypatch.setattr(run, "report", lambda name, result: f"report {name}")
-        monkeypatch.setattr(
-            index, "load_year", lambda state, rows, model: int(rows["year"].iloc[0])
-        )
+        monkeypatch.setattr(run, "report", lambda result: "report")
+        monkeypatch.setattr(index, "load_year", lambda state, manifest, y, model: y)
         return calls
 
     def test_a_check_without_a_file_writes_both_files(self, tmp_path, checks, capsys):
@@ -175,8 +148,8 @@ class TestTaste:
         }
         out = tmp_path / "feed"
         assert json.loads((out / "taste.json").read_text()) == verdict
-        assert (out / "taste.txt").read_text() == "report moment\n"
-        assert capsys.readouterr().out == "report moment\n"
+        assert (out / "taste.txt").read_text() == "report\n"
+        assert capsys.readouterr().out == "report\n"
 
     def test_without_the_flag_the_check_waits(self, tmp_path, checks, capsys):
         """A due check without --check does not run; no verdict means quality."""
@@ -277,9 +250,7 @@ class TestTaste:
 
     def test_too_few_book_years_give_a_reason(self, tmp_path, monkeypatch):
         """Fewer than 3 book years fail the check with the reason in both files."""
-        monkeypatch.setattr(
-            index, "load_year", lambda state, rows, model: int(rows["year"].iloc[0])
-        )
+        monkeypatch.setattr(index, "load_year", lambda state, manifest, y, model: y)
         verdict = _taste(tmp_path, True, BOOKS[1:])
         reason = "need at least 3 book years, have [2023, 2024]"
         assert verdict["reason"] == reason
@@ -303,29 +274,12 @@ class TestTaste:
         assert not run._passes(verdict, "decision")
 
 
-class TestWindow:
-    """The window of a year in the params file."""
-
-    def test_window_from_params(self, library):
-        """A window of the year in the params file becomes a pair of days."""
-        lib, truth = library
-        manifest = data.read_manifest(lib / "manifest.tsv")
-        year = truth["years"][1]
-        days = manifest.loc[manifest["year"] == year, "datetaken"].dt.strftime(
-            "%Y-%m-%d"
-        )
-        first, last = sorted(days.unique())[1:3]
-        params = yaml.safe_load(f"window:\n  {year}: [{first}, {last}]\n")
-        assert run._window(params["window"], year) == (first, last)
-        assert run._window(params["window"], year + 1) is None
-
-
 class TestIndexOrder:
     """The index run takes the newest year first, so its feed comes first."""
 
     def test_newest_year_first_then_fileid(self, stage, monkeypatch):
         """The files reach the index by year, newest first, then by fileid."""
-        state, manifest, _, feats = stage
+        state, manifest, feats = stage
         seen = []
 
         def update(con, files, *args):
@@ -334,7 +288,7 @@ class TestIndexOrder:
 
         monkeypatch.setattr(index, "update", update)
         years = sorted(manifest["year"].unique().tolist())
-        run.index_photos(manifest, {"years": years}, feats, state)
+        run.index_photos(manifest, feats, state)
         year = manifest.set_index("fileid")["year"]
         order = [(-int(year[f]), f) for f in seen[0]]
         assert order == sorted(order)
@@ -375,23 +329,6 @@ class TestTargets:
         monkeypatch.chdir(tmp_path)
         run.main(["feed", *argv])
         assert [(a.target, a.check) for a in seen] == [("feed", check)]
-
-
-class TestIndexWindow:
-    """The window of a year limits the photos that the index run takes."""
-
-    def test_window_run_then_full_run(self, stage):
-        """A windowed run indexes the window only; a full run adds the rest."""
-        state, manifest, year, feats = stage
-        rows = data.year_rows(manifest, year)
-        first, last = sorted(rows["datetaken"].dt.strftime("%Y-%m-%d").unique())[1:3]
-        inside = data.year_rows(manifest, year, (first, last))
-        n_in = int((inside["preview"] != "").sum())
-        windowed = {"years": [year], "window": {year: [first, last]}}
-        run.index_photos(manifest, windowed, feats, state)
-        assert 0 < _rows(state) == n_in < _previews(manifest, year)
-        run.index_photos(manifest, {"years": [year]}, feats, state)
-        assert _rows(state) == _previews(manifest, year)
 
 
 class TestStopper:
@@ -443,27 +380,24 @@ class TestDeadline:
 
     def test_deadline_keeps_whole_batches(self, stage, monkeypatch, capsys):
         """The run stops after the batch that passes the deadline; the next one ends."""
-        state, manifest, year, feats = stage
+        state, manifest, feats = stage
         monkeypatch.setattr(index, "BATCH_SIZE", 4)
         now = [0.0]
         monkeypatch.setattr(run, "time", SimpleNamespace(monotonic=lambda: now[0]))
-        params = {"years": [year]}
-        code = run.index_photos(
-            manifest, params, feats, state, 15, lambda: Clocked(now)
-        )
+        code = run.index_photos(manifest, feats, state, 15, lambda: Clocked(now))
         assert code == 0
         assert _rows(state) == 8
-        n = _previews(manifest, year)
+        n = _previews(manifest)
         assert f"index: stopped after 20 s; {n - 8} photos left" in (
             capsys.readouterr().out
         )
-        run.index_photos(manifest, params, feats, state, None, lambda: Clocked(now))
+        run.index_photos(manifest, feats, state, None, lambda: Clocked(now))
         assert _rows(state) == n
         assert "index: done in" in capsys.readouterr().out
 
     def test_slow_model_load_keeps_the_first_batches(self, stage, monkeypatch):
         """A model load longer than the deadline still leaves time for batches."""
-        state, manifest, year, feats = stage
+        state, manifest, feats = stage
         monkeypatch.setattr(index, "BATCH_SIZE", 4)
         now = [0.0]
         monkeypatch.setattr(run, "time", SimpleNamespace(monotonic=lambda: now[0]))
@@ -472,7 +406,7 @@ class TestDeadline:
             now[0] += 100
             return Clocked(now)
 
-        run.index_photos(manifest, {"years": [year]}, feats, state, 15, load)
+        run.index_photos(manifest, feats, state, 15, load)
         assert _rows(state) == 8
 
 
@@ -506,7 +440,7 @@ class TestTerm:
 
     def test_term_finishes_the_batch_and_exits_0(self, stage, library):
         """The process commits its batch and exits 0; the next run does the rest."""
-        state, manifest, year, feats = stage
+        state, manifest, feats = stage
         src = state / "src"
         (src / "params").mkdir(parents=True)
         (src / "params" / "features.yaml").write_text(
@@ -515,7 +449,6 @@ class TestTerm:
         home = state / "state"
         (home / "export").mkdir(parents=True)
         shutil.copy(library[0] / "manifest.tsv", home / "export" / "manifest.tsv")
-        (home / "params.yaml").write_text(yaml.safe_dump({"years": [year]}))
         script = state / "slow.py"
         script.write_text(textwrap.dedent(SLOW).format(wait=WAIT))
         started, go = state / "started", state / "go"
@@ -536,10 +469,10 @@ class TestTerm:
         finally:
             proc.kill()
         assert proc.returncode == 0, err
-        n = _previews(manifest, year)
+        n = _previews(manifest)
         assert re.search(rf"index: stopped after \d+ s; {n - 4} photos left", out)
         assert _rows(home) == 4
-        run.index_photos(manifest, {"years": [year]}, feats, home)
+        run.index_photos(manifest, feats, home)
         assert _rows(home) == n
 
 

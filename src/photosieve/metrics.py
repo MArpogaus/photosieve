@@ -201,7 +201,7 @@ def blind_rank(
     book_years : list[int]
         Years with enough favorites.
     config : dict
-        Variant config, the content of ``params/<variant>.yaml``.
+        Content of ``params/moment.yaml``.
 
     Returns
     -------
@@ -295,7 +295,7 @@ def taste_check(
     years : dict[int, YearData]
         The book years, loaded.
     config : dict
-        Variant config, the content of ``params/<variant>.yaml``.
+        Content of ``params/moment.yaml``.
     feed : dict
         Content of ``params/feed.yaml``, for the bursts.
     where : pd.DataFrame
@@ -372,13 +372,11 @@ def taste_check(
     }
 
 
-def report(name: str, result: dict) -> str:
+def report(result: dict) -> str:
     """Format a taste check as plain text.
 
     Parameters
     ----------
-    name : str
-        Variant name.
     result : dict
         Output of :func:`taste_check`.
 
@@ -393,7 +391,7 @@ def report(name: str, result: dict) -> str:
     table = pd.DataFrame.from_dict(result["summary"], orient="index")
     table = table[sorted(table.columns, key=_column_order)]
     verdict = _verdict(d["pass"])
-    lines = [f"variant {name}, test years {result['book_years']}"]
+    lines = [f"test years {result['book_years']}"]
     for year, c in result["coverage"].items():
         lines.append(
             f"{year}: {c['without_preview']} of {c['photos']} photos and "

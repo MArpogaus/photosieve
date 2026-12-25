@@ -33,8 +33,7 @@ def _build_state(lib: Path, truth: dict, root: Path) -> Path:
     shutil.copy(lib / "manifest.tsv", root / "export" / "manifest.tsv")
     manifest = data.read_manifest(root / "export" / "manifest.tsv")
     feats = {**FEATURES, "previews": lib / "previews"}
-    params = {"years": list(truth["years"])}
-    run.index_photos(manifest, params, feats, root, None, features.ThumbEmbedder)
+    run.index_photos(manifest, feats, root, None, features.ThumbEmbedder)
     return root
 
 
@@ -42,7 +41,7 @@ def load_years(root: Path) -> dict[int, data.YearData]:
     """Load each year of the manifest in the state directory ``root``."""
     manifest = data.read_manifest(root / "export" / "manifest.tsv")
     return {
-        int(y): index.load_year(root, data.year_rows(manifest, y), MODEL)
+        int(y): index.load_year(root, manifest, int(y), MODEL)
         for y in sorted(manifest["year"].unique())
     }
 

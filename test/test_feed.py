@@ -41,12 +41,11 @@ def _structure(target, score=None):
 
 @pytest.fixture
 def home(state, library, tmp_path):
-    """A copy of the session state, with params for all years of the library."""
+    """A copy of the session state and the years of the library."""
     root = tmp_path / "state"
     shutil.copytree(state, root)
     years = library[1]["years"]
-    params = {"years": list(years), "window": {}, "variant": "moment"}
-    return root, params, years
+    return root, years
 
 
 @pytest.fixture
@@ -202,13 +201,6 @@ class TestSharedRules:
                 run._scopes(tmp_path, REPO)
 
 
-HOST = {
-    "years": [2025],
-    "variant": "moment",
-    "window": {2025: ["2025-06-01", "2025-06-30"]},
-}
-
-
 class TestUserParams:
     """The run reads the file of the user before the targets that use it."""
 
@@ -247,30 +239,6 @@ class TestUserParams:
         (tmp_path / "scopes.yaml").write_text(text)
         with pytest.raises(ValueError, match=message):
             run._scopes(tmp_path, REPO)
-
-    def test_the_file_drops_the_window(self, tmp_path):
-        """With scopes.yaml the window of params.yaml does not apply."""
-        (tmp_path / "scopes.yaml").write_text("")
-        assert run._with_user(HOST, tmp_path) == {
-            "years": [2025],
-            "variant": "moment",
-            "window": {},
-        }
-
-    def test_no_file_keeps_the_params(self, tmp_path):
-        """A state without scopes.yaml keeps the values of params.yaml."""
-        assert run._with_user(HOST, tmp_path) == HOST
-
-    def test_the_run_drops_the_window(self, home, library, monkeypatch):
-        """The target feed of a user gets no values of the host user."""
-        root, params, years = home
-        window = {years[0]: ["2000-01-01", "2000-12-31"]}
-        host = {**params, "window": window}
-        (root / "params.yaml").write_text(yaml.safe_dump(host))
-        (root / "scopes.yaml").write_text("")
-        monkeypatch.setattr(run, "_feed", lambda *args: args[1])
-        args = SimpleNamespace(target="feed", check=False)
-        assert run.run(args, REPO, root) == {**params, "window": {}}
 
 
 class TestQualityScore:
@@ -831,7 +799,7 @@ class TestLastFeed:
         manifest = data.read_manifest(root / "export" / "manifest.tsv")
         with closing(sqlite3.connect(root / index.FILE)) as con:
             for year in years:
-                fileids = data.year_rows(manifest, year)["fileid"]
+                fileids = manifest.loc[manifest["year"] == year, "fileid"]
                 con.executemany(
                     "DELETE FROM photo WHERE fileid = ?", [(int(f),) for f in fileids]
                 )
@@ -839,14 +807,13 @@ class TestLastFeed:
 
     def test_a_lost_index_keeps_the_last_feed(self, home, library, capsys):
         """Without its index the feed exits 1, names the counts and writes nothing."""
-        root, params, years = home
+        root, years = home
         manifest = data.read_manifest(library[0] / "manifest.tsv")
-        args = (manifest, params, REPO, root, MODEL, _scopes(), False)
+        args = (manifest, REPO, root, MODEL, _scopes(), False)
         assert run._feed(*args) == 0
         before = self._files(root)
         capsys.readouterr()
         (root / index.FILE).unlink()
-        (root / "params.yaml").write_text(yaml.safe_dump(params))
         assert run.run(SimpleNamespace(target="feed", check=False), REPO, root) == 1
         out, err = capsys.readouterr()
         n = int((manifest["preview"] != "").sum())
@@ -866,7 +833,7 @@ class TestLastFeed:
         A year with one index row is not lost. More results in fewer years do
         not replace the last feed.
         """
-        root, _, years = home
+        root, years = home
         assert len(years) == 6
         assert _make(root, years) == 0
         before = self._files(root)
@@ -878,7 +845,7 @@ class TestLastFeed:
 
     def test_a_waiting_year_outside_the_last_feed_keeps_nothing(self, home):
         """Fewer results per year are fine while the first index goes on."""
-        root, _, years = home
+        root, years = home
         self._forget(root, years[:1])
         missing = {years[0]: 100}
         months = [*_scopes(), Scope("m", "year", 1, 5)]
@@ -889,7 +856,7 @@ class TestLastFeed:
 
     def test_a_growing_index_adds_years_each_night(self, home):
         """A new user gets the feed of each night, from no file or an empty one."""
-        root, _, years = home
+        root, years = home
         half = years[: len(years) // 2]
         whole = root / "whole.sqlite"
         shutil.copy(root / index.FILE, whole)
@@ -902,7 +869,7 @@ class TestLastFeed:
 
     def test_other_scopes_replace_the_last_feed_during_the_first_index(self, home):
         """Scopes with results in fewer years take effect in the next night."""
-        root, _, years = home
+        root, years = home
         self._forget(root, years[:3])
         missing = dict.fromkeys(years[:3], 100)
         assert _make(root, years, missing=missing) == 0
@@ -912,7 +879,7 @@ class TestLastFeed:
 
     def test_a_deleted_year_leaves_the_feed_during_the_first_index(self, home):
         """A year without photos in the manifest does not keep the last feed."""
-        root, _, years = home
+        root, years = home
         self._forget(root, years[:3])
         missing = dict.fromkeys(years[:3], 100)
         assert _make(root, years, missing=missing) == 0
@@ -922,7 +889,7 @@ class TestLastFeed:
 
     def test_more_years_do_not_hide_a_lost_year(self, home):
         """The feed of a new index with other scopes replaces no lost year."""
-        root, _, years = home
+        root, years = home
         whole = root / "whole.sqlite"
         shutil.copy(root / index.FILE, whole)
         self._forget(root, years[2:])
@@ -935,7 +902,7 @@ class TestLastFeed:
 
     def test_other_scopes_with_a_complete_index_replace_the_last_feed(self, home):
         """With each index row, a feed without a result replaces a full one."""
-        root, _, years = home
+        root, years = home
         assert _make(root, years) == 0
         none = Scope("none", "year", 10**9, 5)
         assert _make(root, years, [none]) == 0
@@ -944,7 +911,7 @@ class TestLastFeed:
     @pytest.mark.parametrize("text", ["", "[]", '{"results": [1]}', "{}"])
     def test_a_broken_file_is_no_last_feed(self, home, text):
         """A results.json that holds no results does not stop the feed."""
-        root, _, years = home
+        root, years = home
         (root / "feed").mkdir()
         (root / "feed" / "results.json").write_text(text)
         self._forget(root, years)
@@ -1113,7 +1080,7 @@ class TestPeople:
 
     def test_a_run_makes_an_open_result_of_a_person(self, home):
         """The feed of the driver holds the people of the metadata."""
-        root, _, years = home
+        root, years = home
         manifest = data.read_manifest(root / "export" / "manifest.tsv")
         manifest.loc[manifest["year"] == years[0], "people"] = '["Ada"]'
         scope = Scope("people", "people", 1, 10, (("Ada",),))
@@ -1161,7 +1128,7 @@ class TestMakeFeed:
 
     def test_quality_without_a_passed_check(self, home, capsys):
         """Without a passed taste check every year has the quality score."""
-        root, _, years = home
+        root, years = home
         assert _make(root, years) == 0
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert list(summary) == ["results"]
@@ -1184,7 +1151,7 @@ class TestMakeFeed:
 
     def test_taste_after_a_passed_check(self, home, monkeypatch):
         """A passed taste check fits one model on the newest training years."""
-        root, _, years = home
+        root, years = home
         fits = []
         fit = run.fit
         monkeypatch.setattr(
@@ -1198,7 +1165,7 @@ class TestMakeFeed:
 
     def test_failed_fit_keeps_quality(self, home, monkeypatch):
         """A fit that fails leaves the quality score."""
-        root, _, years = home
+        root, years = home
 
         def fail(train, config):
             raise ValueError("no favorites")
@@ -1225,7 +1192,7 @@ class TestMakeFeed:
         self, home, monkeypatch, verdict, fits, kind, bursts
     ):
         """The taste picks the top of a burst only with a model and both passes."""
-        root, _, years = home
+        root, years = home
         seen = []
         build = run.structure
 
@@ -1247,7 +1214,7 @@ class TestMakeFeed:
         self, home, src, library, monkeypatch
     ):
         """A book year with a photo without an index row trains and has results."""
-        root, params, years = home
+        root, years = home
         (root / "feed").mkdir()
         verdict = {**PASS, "model": asdict(MODEL)}
         (root / "feed" / "taste.json").write_text(json.dumps(verdict))
@@ -1263,7 +1230,7 @@ class TestMakeFeed:
                 "DELETE FROM photo WHERE fileid = ?", (int(rows["fileid"].iloc[0]),)
             )
             con.commit()
-        assert run._feed(manifest, params, src, root, MODEL, _scopes(), False) == 0
+        assert run._feed(manifest, src, root, MODEL, _scopes(), False) == 0
         results = json.loads((root / "feed" / "results.json").read_text())["results"]
         assert years[-1] in {r["year"] for r in results}
         assert {r["score"] for r in results} == {"taste"}
@@ -1277,13 +1244,13 @@ class TestMakeFeed:
 
         Without them the taste of a user who works in the feed stops learning.
         """
-        root, params, years = home
+        root, years = home
         manifest = data.read_manifest(library[0] / "manifest.tsv")
         fed = manifest["year"].isin(years[-2:]) & manifest["favorite"]
         manifest = manifest.assign(feed_favorite=fed)
         tested, trained = [], []
 
-        def verdict(state, manifest, name, config, feed, years, where, books, *rest):
+        def verdict(state, manifest, config, feed, years, where, books, *rest):
             tested.append(books)
             return PASS
 
@@ -1294,42 +1261,17 @@ class TestMakeFeed:
             "fit",
             lambda train, config: trained.append(train) or fit(train, config),
         )
-        assert run._feed(manifest, params, src, root, MODEL, _scopes(), False) == 0
+        assert run._feed(manifest, src, root, MODEL, _scopes(), False) == 0
         n_years = variant("moment")["train"]["n_years"]
         assert tested == [years[:-2]]
         assert [[t.year for t in train] for train in trained] == [years[-n_years:]]
         assert all(t.favorite.any() for t in trained[0])
 
-    def test_a_book_year_outside_the_window_is_no_book_year(
-        self, home, src, library, monkeypatch
-    ):
-        """A book year that its window empties neither trains nor is tested."""
-        root, params, years = home
-        seen, trained = [], []
-
-        def spy(state, manifest, name, config, feed, years, where, books, *rest):
-            seen.append((name, books, rest[-1]))
-            return PASS
-
-        def fit(train, config):
-            trained.extend(t.year for t in train)
-            raise ValueError("no favorites")
-
-        monkeypatch.setattr(run, "taste", spy)
-        monkeypatch.setattr(run, "fit", fit)
-        manifest = data.read_manifest(library[0] / "manifest.tsv")
-        window = {years[-2]: ["1999-01-01", "1999-01-01"]}
-        params = {**params, "window": window}
-        assert run._feed(manifest, params, src, root, MODEL, _scopes(), True) == 0
-        rest = [y for y in years if y != years[-2]]
-        assert seen == [("moment", rest, True)]
-        assert trained == rest[-variant("moment")["train"]["n_years"] :]
-
     def test_the_check_loads_book_years_with_a_missing_index_row(
         self, home, monkeypatch
     ):
         """A photo without an index row leaves the check of its year."""
-        root, _, years = home
+        root, years = home
         loaded = []
 
         def check(found, config, feed_params, where):
@@ -1337,16 +1279,16 @@ class TestMakeFeed:
             return {"decision": {"pass": False}}
 
         monkeypatch.setattr(run, "taste_check", check)
-        monkeypatch.setattr(run, "report", lambda name, result: "report")
+        monkeypatch.setattr(run, "report", lambda result: "report")
         manifest = data.read_manifest(root / "export" / "manifest.tsv")
-        target = index.load_year(root, data.year_rows(manifest, years[0]), MODEL)
+        target = index.load_year(root, manifest, years[0], MODEL)
         with closing(sqlite3.connect(root / index.FILE)) as con:
             con.execute("DELETE FROM photo WHERE fileid = ?", (int(target.fileid[0]),))
             con.commit()
         states = _states(years, {years[0]: 1})
         where = pd.DataFrame()
         run.taste(
-            root, manifest, "moment", {}, FEED, states, where, years[:3], MODEL,
+            root, manifest, {}, FEED, states, where, years[:3], MODEL,
             TODAY, True,
         )  # fmt: skip
         assert [y.year for y in loaded] == years[:3]
@@ -1354,7 +1296,7 @@ class TestMakeFeed:
 
     def test_years_without_results_keep_the_types(self, home):
         """A year without a part leaves the file ids of photos.tsv whole."""
-        root, _, years = home
+        root, years = home
         sizes = {y: len(f.fileid) for y, f in load_years(root).items()}
         big = Scope("big", "year", max(sizes.values()), 5)
         assert _make(root, years, [big]) == 0
@@ -1363,7 +1305,7 @@ class TestMakeFeed:
         photos = pd.read_csv(root / "feed" / "photos.tsv", sep="\t")
         assert (photos[["fileid", "keeper"]].dtypes == np.int64).all()
         rows = [line.split("\t") for line in text.splitlines()[1:]]
-        assert all(r[3].isdigit() and r[5].isdigit() for r in rows)
+        assert all(r[3].isdigit() and r[4].isdigit() for r in rows)
         delete = photos["view"] == "delete"
         assert delete.any()
         assert (photos.loc[delete, "keeper"] != photos.loc[delete, "fileid"]).all()
@@ -1372,7 +1314,7 @@ class TestMakeFeed:
 
     def test_a_delete_row_holds_the_etags_of_the_manifest(self, home, library):
         """A row of delete holds the etags of the photo and its keeper; others none."""
-        root, _, years = home
+        root, years = home
         assert _make(root, years) == 0
         manifest = data.read_manifest(library[0] / "manifest.tsv")
         etag = manifest.set_index("fileid")["etag"]
@@ -1389,7 +1331,7 @@ class TestMakeFeed:
 
     def test_no_result_writes_the_header(self, home):
         """A feed without results still has the columns of photos.tsv."""
-        root, _, years = home
+        root, years = home
         none = Scope("none", "year", 10**9, 5)
         assert _make(root, years, [none]) == 0
         text = (root / "feed" / "photos.tsv").read_text()
@@ -1400,14 +1342,14 @@ class TestMakeFeed:
 
     def test_failed_check_keeps_quality(self, home):
         """A failed taste check leaves the quality score."""
-        root, _, years = home
+        root, years = home
         assert _make(root, years, verdict={"decision": {"pass": False}}) == 0
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert {r["score"] for r in summary["results"]} == {"quality"}
 
     def test_a_result_of_a_period_that_has_not_ended_is_open(self, home):
         """In June, the result of the year is open; the years before are not."""
-        root, _, years = home
+        root, years = home
         last = max(years)
         scopes = [Scope("year", "year", 1, 30)]
         assert _make(root, years, scopes, date(last, 6, 15)) == 0
@@ -1417,7 +1359,7 @@ class TestMakeFeed:
 
     def test_a_result_of_a_year_with_missing_index_rows_is_open(self, home):
         """A later run can add the photos that the index lacks; other years stay."""
-        root, _, years = home
+        root, years = home
         scopes = [Scope("year", "year", 1, 30), Scope("more", "year", 1, 60)]
         assert _make(root, years, scopes, missing={years[1]: 1}) == 0
         results = json.loads((root / "feed" / "results.json").read_text())["results"]
@@ -1426,7 +1368,7 @@ class TestMakeFeed:
 
     def test_files_follow_the_golden_lists(self, home):
         """photos.tsv and results.json hold the columns and keys of golden/."""
-        root, _, years = home
+        root, years = home
         assert _make(root, years) == 0
         golden = REPO / "test" / "golden"
         columns = (golden / "feed_columns.txt").read_text().split()
@@ -1441,7 +1383,7 @@ class TestMakeFeed:
 
     def test_ids_stay_across_runs(self, home):
         """Two runs on the same data give the same result ids."""
-        root, _, years = home
+        root, years = home
         _make(root, years)
         first = (root / "feed" / "results.json").read_text()
         _make(root, years)
@@ -1449,23 +1391,22 @@ class TestMakeFeed:
 
     def test_driver_checks_the_index(self, home, library):
         """The driver counts the photos without an index row, then makes the feed."""
-        root, params, years = home
+        root, years = home
         manifest = data.read_manifest(library[0] / "manifest.tsv")
-        params = {**params, "years": [years[-1]]}
-        assert run._feed(manifest, params, REPO, root, MODEL, _scopes(), False) == 0
+        assert run._feed(manifest, REPO, root, MODEL, _scopes(), False) == 0
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert {r["year"] for r in summary["results"]} == set(years)
 
     def test_a_photo_without_an_index_row_drops_out(self, home, library, capsys):
         """A photo without an index row drops out; its year keeps its results."""
-        root, params, years = home
+        root, years = home
         manifest = data.read_manifest(library[0] / "manifest.tsv")
         rows = manifest[(manifest["year"] == years[0]) & (manifest["preview"] != "")]
         first = rows["fileid"].tolist()
         with closing(sqlite3.connect(root / index.FILE)) as con:
             con.execute(f"DELETE FROM photo WHERE fileid = {int(first[0])}")
             con.commit()
-        assert run._feed(manifest, params, REPO, root, MODEL, _scopes(), False) == 0
+        assert run._feed(manifest, REPO, root, MODEL, _scopes(), False) == 0
         assert f"feed: {years[0]} leaves out 1 photo without an index row" in (
             capsys.readouterr().out
         )
@@ -1478,13 +1419,13 @@ class TestMakeFeed:
 
     def test_an_unreadable_photo_keeps_no_result_open(self, home, library, capsys):
         """The index has a row for a preview that it cannot read, so none is missing."""
-        root, params, _ = home
+        root, _ = home
         manifest = data.read_manifest(library[0] / "manifest.tsv")
         first = manifest.loc[manifest["preview"] != "", "fileid"].iloc[0]
         with closing(sqlite3.connect(root / index.FILE)) as con:
             con.execute(f"UPDATE photo SET embedding = NULL WHERE fileid = {first}")
             con.commit()
-        assert run._feed(manifest, params, REPO, root, MODEL, _scopes(), False) == 0
+        assert run._feed(manifest, REPO, root, MODEL, _scopes(), False) == 0
         assert "without an index row" not in capsys.readouterr().out
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert not any(r["open"] for r in summary["results"])
@@ -1497,7 +1438,7 @@ class TestMakeFeed:
         manifest = data.read_manifest(lib / "manifest.tsv")
         found = []
         monkeypatch.setattr(run, "MAX_MISSING", 1.0)
-        monkeypatch.setattr(run, "report", lambda name, result: "report")
+        monkeypatch.setattr(run, "report", lambda result: "report")
         monkeypatch.setattr(
             run, "taste_check", lambda y, c, f, where: found.append(where) or {}
         )
@@ -1505,9 +1446,8 @@ class TestMakeFeed:
         monkeypatch.setattr(
             run, "structure", lambda *args: found.append(args[3]) or build(*args)
         )
-        params = {"window": {}, "variant": "moment"}
         scopes = [Scope("trips", "trip", 1, 25)]
-        assert run._feed(manifest, params, src, tmp_path, MODEL, scopes, True) == 0
+        assert run._feed(manifest, src, tmp_path, MODEL, scopes, True) == 0
         assert len(found) == 1 + len(truth["years"])
         assert all(where is found[0] for where in found)
         starts = {t["start"] for t in truth["trips"]}
@@ -1515,21 +1455,13 @@ class TestMakeFeed:
 
     def test_index_in_another_directory(self, home, library, tmp_path, monkeypatch):
         """PHOTOSIEVE_INDEX_DIR moves the index out of the state directory."""
-        root, params, years = home
+        root, years = home
         shared = tmp_path / "shared"
         shared.mkdir()
         (root / index.FILE).rename(shared / index.FILE)
         monkeypatch.setenv("PHOTOSIEVE_INDEX_DIR", str(shared))
         manifest = data.read_manifest(library[0] / "manifest.tsv")
-        assert run._feed(manifest, params, REPO, root, MODEL, _scopes(), False) == 0
+        assert run._feed(manifest, REPO, root, MODEL, _scopes(), False) == 0
         assert not (root / index.FILE).exists()
         summary = json.loads((root / "feed" / "results.json").read_text())
         assert {r["year"] for r in summary["results"]} == set(years)
-
-    def test_driver_rejects_a_bad_variant(self, home, library, capsys):
-        """A variant name outside the name rule stops the target."""
-        root, params, _ = home
-        manifest = data.read_manifest(library[0] / "manifest.tsv")
-        params = {**params, "variant": "../x"}
-        assert run._feed(manifest, params, REPO, root, MODEL, _scopes(), False) == 2
-        assert "bad variant name" in capsys.readouterr().err

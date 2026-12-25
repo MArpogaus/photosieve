@@ -93,33 +93,6 @@ class TestReadManifest:
         assert list(df.columns) == list(data.MANIFEST_COLUMNS)
 
 
-class TestYearRows:
-    """The rows of one year."""
-
-    def test_only_the_year(self, library):
-        """The rows are those of the year."""
-        lib, truth = library
-        manifest = data.read_manifest(lib / "manifest.tsv")
-        year = truth["years"][1]
-        rows = data.year_rows(manifest, year)
-        assert len(rows) == int((manifest["year"] == year).sum()) > 0
-        assert set(rows["year"]) == {year}
-
-    def test_window_keeps_the_days(self, library):
-        """A window keeps the photos of its days, both ends included."""
-        lib, truth = library
-        manifest = data.read_manifest(lib / "manifest.tsv")
-        year = truth["years"][1]
-        days = manifest.loc[manifest["year"] == year, "datetaken"].dt.strftime(
-            "%Y-%m-%d"
-        )
-        first, last = sorted(days.unique())[1:3]
-        rows = data.year_rows(manifest, year, (first, last))
-        assert len(rows) == int(((days >= first) & (days <= last)).sum()) > 0
-        kept = rows["datetaken"].dt.strftime("%Y-%m-%d")
-        assert (kept.min(), kept.max()) == (first, last)
-
-
 class TestLoadPreview:
     """Opening previews."""
 

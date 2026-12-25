@@ -34,7 +34,6 @@ def regenerated(tmp_path_factory):
     run.taste(
         state,
         manifest,
-        "moment",
         config,
         feed,
         states,

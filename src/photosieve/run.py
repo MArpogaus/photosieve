@@ -2,9 +2,8 @@
 """Driver: the index and the feed.
 
 ``python -m photosieve.run <target>`` runs in the state directory. The
-target ``index`` embeds and scores the new or changed photos of the years
-in ``years``, or of each year of the manifest with ``--all-years``.
-``contract`` prints the contract number. ``feed`` makes the results of
+target ``index`` embeds and scores the new or changed photos of every year
+of the manifest. ``contract`` prints the contract number. ``feed`` makes the results of
 the scopes in ``scopes.yaml`` for the user of the manifest. With
 ``--check`` it first runs the taste check when the check is due.
 """
@@ -29,10 +28,9 @@ import pandas as pd
 import yaml
 
 from photosieve import index
-from photosieve.data import read_manifest, year_rows
+from photosieve.data import read_manifest
 from photosieve.features import make_embedder
 from photosieve.feed import (
-    NAME,
     Scope,
     is_open,
     join,
@@ -40,7 +38,6 @@ from photosieve.feed import (
     photo_table,
     quality_score,
     read_scopes,
-    read_years,
     structure,
 )
 from photosieve.metrics import report, taste_check
@@ -48,7 +45,7 @@ from photosieve.models import Ranker, fit
 from photosieve.trips import locate
 
 # %% Globals
-CONTRACT = 11
+CONTRACT = 12
 MAX_MISSING = 0.05
 
 
@@ -70,19 +67,9 @@ class YearState:
 
 
 # %% Private helpers
-def _window(windows: dict, year: int) -> tuple[str, str] | None:
-    window = windows.get(year)
-    return None if window is None else (str(window[0]), str(window[1]))
-
-
 def _fail(err: Exception) -> int:
     print(f"photosieve: {err}", file=sys.stderr)
     return 2
-
-
-def _check_years(params: dict) -> None:
-    if not read_years(params.get("years"), "years"):
-        raise ValueError("years must not be empty")
 
 
 def _scopes(state: Path, src: Path) -> list[Scope]:
@@ -95,18 +82,6 @@ def _scopes(state: Path, src: Path) -> list[Scope]:
         return read_scopes({**content, **(own or {})})
     except (yaml.YAMLError, ValueError) as err:
         raise ValueError(f"scopes.yaml: {err}") from err
-
-
-def _with_user(params: dict, state: Path) -> dict:
-    if not (state / "scopes.yaml").is_file():
-        return params
-    return {**params, "window": {}}
-
-
-def _check_names(names: list) -> None:
-    bad = [n for n in names if not NAME.fullmatch(str(n))]
-    if bad:
-        raise ValueError(f"bad variant name {bad[0]!r}")
 
 
 @contextlib.contextmanager
@@ -139,16 +114,14 @@ def _seconds(value: str) -> float:
 # %% Public functions
 def index_photos(
     manifest: pd.DataFrame,
-    params: dict,
     features: dict,
     state: Path,
     deadline: float | None = None,
     get_embedder: Callable[[], index.Embedder] | None = None,
 ) -> int:
-    """Index the new or changed photos of every year in ``years``.
+    """Index the new or changed photos of every year of the manifest.
 
-    A year with a ``window`` gives only the photos of its window. The run
-    commits after each batch. A deadline or SIGTERM ends it after
+    The run commits after each batch. A deadline or SIGTERM ends it after
     the current batch; the next run goes on from there. The deadline
     counts from the first batch, so each run indexes at least one batch.
 
@@ -156,8 +129,6 @@ def index_photos(
     ----------
     manifest : pd.DataFrame
         Output of :func:`photosieve.data.read_manifest`.
-    params : dict
-        Content of ``params.yaml``: ``years`` and the optional ``window``.
     features : dict
         ``params/features.yaml``: ``embedder``, ``weights``, ``previews``,
         ``model_sha256`` and ``features_version``.
@@ -184,12 +155,7 @@ def index_photos(
                 features["model_sha256"],
             )
         )
-    windows = params.get("window") or {}
-    rows = pd.concat(
-        [manifest.iloc[:0]]
-        + [year_rows(manifest, y, _window(windows, y)) for y in params["years"]]
-    )
-    order = rows.sort_values(["year", "fileid"], ascending=[False, True])
+    order = manifest.sort_values(["year", "fileid"], ascending=[False, True])
     files = order[index.KEYS].reset_index(drop=True)
     start = time.monotonic()
     with _stopper(deadline) as stop, closing(index.connect(state, write=True)) as con:
@@ -255,7 +221,7 @@ def _due(stored: object, books: list[int], today: date, days: int) -> bool:
 
 
 def taste(
-    state: Path, manifest: pd.DataFrame, name: str, config: dict, feed: dict,
+    state: Path, manifest: pd.DataFrame, config: dict, feed: dict,
     years: dict[int, YearState], where: pd.DataFrame, books: list[int],
     model: index.Model, today: date, check: bool,
 ) -> object:  # fmt: skip
@@ -276,10 +242,8 @@ def taste(
         State directory with the index.
     manifest : pd.DataFrame
         Output of :func:`photosieve.data.read_manifest`.
-    name : str
-        Variant name, for the report.
     config : dict
-        Variant config.
+        Content of ``params/moment.yaml``.
     feed : dict
         Content of ``params/feed.yaml``.
     years : dict[int, YearState]
@@ -311,7 +275,7 @@ def taste(
     if any(years[y].missing > MAX_MISSING * years[y].photos for y in books):
         print("feed: the taste check is due and waits for the index")
         return stored
-    loaded = {y: index.load_year(state, year_rows(manifest, y), model) for y in books}
+    loaded = {y: index.load_year(state, manifest, y, model) for y in books}
     verdict = {"date": today.isoformat(), "model": asdict(model), "book_years": books}
     try:
         verdict |= taste_check(loaded, config, feed, where)
@@ -319,7 +283,7 @@ def taste(
         verdict["reason"] = str(err)
         text = f"book years {books}: no taste check: {err}"
     else:
-        text = report(name, verdict)
+        text = report(verdict)
     out = state / "feed"
     out.mkdir(parents=True, exist_ok=True)
     (out / "taste.json").write_text(json.dumps(verdict, indent=1))
@@ -351,7 +315,7 @@ def _ranker(
 ) -> Ranker | None:
     if not names:
         return None
-    train = [index.load_year(state, year_rows(manifest, n), model) for n in names]
+    train = [index.load_year(state, manifest, n, model) for n in names]
     try:
         return fit(train, config)
     except ValueError:
@@ -385,7 +349,7 @@ def make_feed(
     manifest : pd.DataFrame
         Output of :func:`photosieve.data.read_manifest`.
     config : dict
-        Variant config.
+        Content of ``params/moment.yaml``.
     feed : dict
         Content of ``params/feed.yaml``.
     years : dict[int, YearState]
@@ -430,7 +394,7 @@ def make_feed(
     bursts = ranker is not None and _passes(verdict, "burst")
     held = []
     for year in years:
-        target = index.load_year(state, year_rows(manifest, year), model)
+        target = index.load_year(state, manifest, year, model)
         if ranker is None:
             score = quality_score(target.meta)
         else:
@@ -458,8 +422,8 @@ def _year_states(
 ) -> dict[int, YearState]:
     years = {}
     for year in _all_years(manifest):
-        rows = year_rows(manifest, year)
-        missing = index.unindexed(state, rows, model)
+        rows = manifest[manifest["year"] == year]
+        missing = index.unindexed(state, manifest, year, model)
         if missing:
             noun = "photo" if missing == 1 else "photos"
             print(f"feed: {year} leaves out {missing} {noun} without an index row")
@@ -470,28 +434,15 @@ def _year_states(
 
 def _feed(
     manifest: pd.DataFrame,
-    params: dict,
     src: Path,
     state: Path,
     model: index.Model,
     scopes: list[Scope],
     check: bool,
 ) -> int:
-    try:
-        _check_names([params.get("variant")])
-        variant = src / "params" / f"{params['variant']}.yaml"
-        config = yaml.safe_load(variant.read_text())
-        feed = yaml.safe_load((src / "params" / "feed.yaml").read_text())
-    except ValueError as err:
-        return _fail(err)
-    shown = pd.concat(
-        [manifest.iloc[:0]]
-        + [
-            year_rows(manifest, y, _window(params["window"], y))
-            for y in _all_years(manifest)
-        ]
-    )
-    years = _year_states(shown, state, model)
+    config = yaml.safe_load((src / "params" / "moment.yaml").read_text())
+    feed = yaml.safe_load((src / "params" / "feed.yaml").read_text())
+    years = _year_states(manifest, state, model)
     where = locate(
         manifest, min((s.min_photos for s in scopes if s.by == "trip"), default=None)
     )
@@ -500,31 +451,12 @@ def _feed(
     training = [y for y in book_years(manifest, minimum, feed=True) if y in years]
     today = datetime.now(UTC).astimezone().date()
     verdict = taste(
-        state,
-        shown,
-        params["variant"],
-        config,
-        feed,
-        years,
-        where,
-        books,
-        model,
-        today,
-        check,
+        state, manifest, config, feed, years, where, books, model, today, check
     )
     return make_feed(
-        state,
-        shown,
-        config,
-        feed,
-        years,
-        where,
-        training,
-        model,
-        scopes,
-        today,
+        state, manifest, config, feed, years, where, training, model, scopes, today,
         verdict,
-    )
+    )  # fmt: skip
 
 
 def run(args: argparse.Namespace, src: Path, state: Path) -> int:
@@ -533,40 +465,31 @@ def run(args: argparse.Namespace, src: Path, state: Path) -> int:
     Parameters
     ----------
     args : argparse.Namespace
-        ``target`` (``index`` or ``feed``), ``deadline`` and ``all_years``
-        for ``index``, ``check`` for ``feed``.
+        ``target`` (``index`` or ``feed``) and ``deadline`` for ``index``,
+        ``check`` for ``feed``.
     src : Path
         Image directory with ``params/``.
     state : Path
-        State directory with ``params.yaml`` and ``export/manifest.tsv``.
+        State directory with ``export/manifest.tsv``.
 
     Returns
     -------
     int
         0 on success, 1 when ``feed`` keeps the last feed (see
-        :func:`make_feed`), 2 when the config does not fit the target.
+        :func:`make_feed`), 2 when ``scopes.yaml`` does not fit.
     """
-    params = yaml.safe_load((state / "params.yaml").read_text())
-    params["window"] = params.get("window") or {}
     features = yaml.safe_load((src / "params" / "features.yaml").read_text())[
         "features"
     ]
     model = index.Model.of(features)
     manifest = read_manifest(state / "export" / "manifest.tsv")
-    try:
-        _check_years(params)
-    except ValueError as err:
-        return _fail(err)
     if args.target == "index":
-        if args.all_years:
-            params = {**params, "years": _all_years(manifest), "window": {}}
-        return index_photos(manifest, params, features, state, args.deadline)
+        return index_photos(manifest, features, state, args.deadline)
     try:
         scopes = _scopes(state, src)
     except ValueError as err:
         return _fail(err)
-    params = _with_user(params, state)
-    return _feed(manifest, params, src, state, model, scopes, args.check)
+    return _feed(manifest, src, state, model, scopes, args.check)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -587,9 +510,6 @@ def main(argv: list[str] | None = None) -> int:
     indexing = targets.add_parser("index", help="index new or changed photos")
     indexing.add_argument(
         "--deadline", type=_seconds, help="stop after the batch that passes it"
-    )
-    indexing.add_argument(
-        "--all-years", action="store_true", help="index each year of the manifest"
     )
     feeding = targets.add_parser("feed", help="make the results of the scopes")
     feeding.add_argument(

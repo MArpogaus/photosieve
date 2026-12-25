@@ -33,6 +33,6 @@ ENV PATH=/opt/photosieve/venv/bin:$PATH \
 	PYTHONDONTWRITEBYTECODE=1 \
 	PYTHONUNBUFFERED=1
 COPY --from=build /opt/photosieve /opt/photosieve
-COPY params.yaml scopes.yaml entrypoint.sh /opt/photosieve/
+COPY scopes.yaml entrypoint.sh /opt/photosieve/
 COPY params /opt/photosieve/params
 ENTRYPOINT ["/opt/photosieve/entrypoint.sh"]

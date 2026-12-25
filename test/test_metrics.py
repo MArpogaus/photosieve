@@ -398,14 +398,14 @@ class TestReport:
     @pytest.mark.parametrize("passed", [True, False])
     def test_margin_line_ends_with_the_verdict(self, passed):
         """The margin line names the quality score and ends with the verdict."""
-        line = metrics.report("v", _result(passed)).splitlines()[-2]
+        line = metrics.report(_result(passed)).splitlines()[-2]
         assert line.startswith("margin recall@2fav: +0.200 over the quality score")
         assert line.endswith(": pass") == passed
 
     @pytest.mark.parametrize("bursts", [True, False])
     def test_last_line_holds_the_burst_measure(self, bursts):
         """The last line counts the bursts and ends with their verdict."""
-        last = metrics.report("v", _result(bursts=bursts)).splitlines()[-1]
+        last = metrics.report(_result(bursts=bursts)).splitlines()[-1]
         assert last == (
             "bursts with an own favorite and another own photo: 125 (required 100); "
             "favorite on top: taste 0.800, quality 0.700; "
@@ -414,7 +414,7 @@ class TestReport:
 
     def test_decision_metric_first(self):
         """Columns: recall before moment recall, 2 x favorites before favorites."""
-        lines = metrics.report("moment", _result()).splitlines()
+        lines = metrics.report(_result()).splitlines()
         header = next(line for line in lines if line.lstrip().startswith("recall@"))
         assert header.split() == ["recall@2fav", "recall@fav", "mrecall@2fav",
                                   "mrecall@fav"]  # fmt: skip

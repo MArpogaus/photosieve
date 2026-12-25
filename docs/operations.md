@@ -60,7 +60,7 @@ The target `feed` makes the results of the scopes of one user. It reads
 | Key | Meaning |
 |---|---|
 | `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 4 scopes of the template `/opt/photosieve/scopes.yaml`. |
-| `people` | A list of at most 100 groups for the scopes by `people`, by default none. A group is a list of names, such as `[Ada, Bo]`. A photo belongs to it when it shows each of these people. |
+| `people` | A list of at most 100 groups for the scopes by `people`, by default none. A group is a list of names, such as `[Ada, Bo]`. A photo belongs to it when it shows each of these people. The groups need a scope by `people`. |
 
 Any other key stops the run with exit 2. With the file, the `window` of
 `params.yaml` does not apply. Each scope has exactly these keys:

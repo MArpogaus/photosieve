@@ -386,8 +386,8 @@ def read_scopes(content: object) -> list[Scope]:
     ------
     ValueError
         If the content is no mapping of these keys, a list is too long,
-        ``scopes`` is empty, an entry is malformed, or two entries are equal
-        by their name or their people.
+        ``scopes`` is empty, an entry is malformed, two entries are equal by
+        their name or their people, or no scope takes the people.
     """
     if not isinstance(content, dict) or content.keys() - {"people"} != {"scopes"}:
         raise ValueError("scopes.yaml takes only the keys scopes and people")
@@ -396,6 +396,8 @@ def read_scopes(content: object) -> list[Scope]:
         raise ValueError(f"scopes must be a list of 1 to {MAX_SCOPES} entries")
     people = _people(content.get("people", []))
     found = [_entry(entry) for entry in block]
+    if people and all(scope.by != "people" for scope in found):
+        raise ValueError("people needs a scope by people")
     found = [replace(s, people=people) if s.by == "people" else s for s in found]
     check_unique([scope.name for scope in found], "scope")
     return found

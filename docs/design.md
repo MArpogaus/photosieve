@@ -239,7 +239,7 @@ have an own state directory with an own taste check, and all states
 share one index. A scope name has at most 32 characters.
 
 The unit is the motive (4.2). The feed always makes motives, with `tau`
-and `copy` of `params/feed.yaml`. A burst is the part of a moment inside one motive.
+and `link` of `params/feed.yaml`. A burst is the part of a moment inside one motive.
 `params/feed.yaml` sets the moment rule of the burst, because a quality
 run has no favorites to fit it on. The values of `params/feed.yaml` and
 the shares and minimums of the template `scopes.yaml` are starting
@@ -397,8 +397,8 @@ of the scopes or the delete of photos.
   motive. A tau fitted on them gives no merging. Measured on 2026,
   among 500 picks: near pairs with cos >= 0.95 fell from 181 (moments)
   to 10 (tau 0.9). The events with a pick rose from 59 to 81.
-- Copies across events (`motives.copy`, 0.95). After the clustering, the run links two photos of different events
-  when cos >= copy, also at exactly copy. The motives that such links
+- Copies across events (`motives.link`, 0.95). After the clustering, the run links two photos of different events
+  when cos >= link, also at exactly link. The motives that such links
   connect become one motive. The id stays the smallest fileid. Reason: a photo that people send by messenger or edit
   appears later in another event, at a lower resolution. The dHash
   does not find an edited copy. Measured on 2026: 6 of the 10 near pairs

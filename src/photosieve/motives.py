@@ -7,7 +7,7 @@ a cosine similarity of at least ``tau`` to each other: a pair with exactly
 id of a motive is its smallest fileid, so it does not change when other
 photos join.
 
-Photos of different events with a cosine similarity of at least ``copy``
+Photos of different events with a cosine similarity of at least ``link``
 are copies of one photo. The motives that such links connect become one
 motive.
 """
@@ -52,12 +52,12 @@ def _merge_copies(
     emb: np.ndarray,
     event: np.ndarray,
     label: np.ndarray,
-    copy: float,
+    link: float,
 ) -> np.ndarray:
     if len(fileid) == 0:
         return label
     _, node = np.unique(label, return_inverse=True)
-    src, dst = pairs(emb, copy - 1e-5, lambda rows: event[rows, None] != event[None, :])
+    src, dst = pairs(emb, link - 1e-5, lambda rows: event[rows, None] != event[None, :])
     src, dst = node[src], node[dst]
     size = node.max() + 1
     graph = coo_array(
@@ -115,7 +115,7 @@ def motives(
     emb: np.ndarray,
     event: np.ndarray,
     tau: float,
-    copy: float,
+    link: float,
 ) -> np.ndarray:
     """Label the motives of one year.
 
@@ -130,9 +130,9 @@ def motives(
     tau : float
         Smallest cosine similarity inside a motive; a pair with exactly
         ``tau`` merges.
-    copy : float
+    link : float
         Smallest cosine similarity of two photos of different events that
-        make their motives one; a pair with exactly ``copy`` merges.
+        make their motives one; a pair with exactly ``link`` merges.
 
     Returns
     -------
@@ -140,4 +140,4 @@ def motives(
         Per row the smallest fileid of its motive.
     """
     label = _labels(fileid, _trees(emb, event), tau)
-    return _merge_copies(fileid, emb, event, label, copy)
+    return _merge_copies(fileid, emb, event, label, link)

@@ -432,7 +432,7 @@ def structure(
         Output of :func:`photosieve.trips.locate` with each photo of the year.
     feed : dict
         Content of ``params/feed.yaml``: ``burst`` (a moment rule),
-        ``motives`` (``tau`` and ``copy``) and ``copies`` (``cos``, see
+        ``motives`` (``tau`` and ``link``) and ``copies`` (``cos``, see
         :mod:`photosieve.copies`).
     taste_bursts : bool, optional
         Let ``score`` pick the top photo of each burst instead of the
@@ -447,9 +447,9 @@ def structure(
     moment = moments(meta, emb, MomentRule(**feed["burst"]))
     where = where.loc[target.fileid]
     day = meta["datetaken"].dt.strftime("%Y-%m-%d").to_numpy()
-    tau, copy = float(feed["motives"]["tau"]), float(feed["motives"]["copy"])
+    tau, link = float(feed["motives"]["tau"]), float(feed["motives"]["link"])
     event = events(where["trip"].to_numpy(), day)
-    motive = motives(target.fileid, emb, event, tau, copy)
+    motive = motives(target.fileid, emb, event, tau, link)
     quality = quality_score(meta)
     burst = _labels(motive, moment)
     copy_of = _copy_of(target, float(feed["copies"]["cos"]))

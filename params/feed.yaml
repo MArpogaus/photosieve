@@ -4,7 +4,7 @@ burst:
   min_cos: 0.95
 motives:
   tau: 0.9
-  copy: 0.95
+  link: 0.95
 copies:
   cos: 0.98
 taste:

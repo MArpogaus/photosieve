@@ -40,7 +40,7 @@ class TestMotives:
         np.testing.assert_array_equal(label, [2, 2])
 
     def test_unlike_photos_in_two_events_stay_apart(self):
-        """Photos of two events below the copy bound stay two motives."""
+        """Photos of two events below the link bound stay two motives."""
         label = motives.motives(
             np.array([5, 2]), _unit([0, 20]), np.array([0, 1]), 0.9, 0.95
         )
@@ -53,16 +53,16 @@ class TestMotives:
         label = motives.motives(fileid, emb, event, 0.9, 0.95)
         np.testing.assert_array_equal(label, [3, 3, 3])
 
-    def test_copy_does_not_change_one_event(self):
-        """Inside one event the complete-linkage rule holds at any copy."""
+    def test_link_does_not_change_one_event(self):
+        """Inside one event the complete-linkage rule holds at any link."""
         emb = _unit([0, 20, 40])
         fileid, event = np.array([1, 2, 3]), np.zeros(3, int)
-        for copy in (0.01, 0.5, 1.0):
-            label = motives.motives(fileid, emb, event, 0.9, copy)
+        for link in (0.01, 0.5, 1.0):
+            label = motives.motives(fileid, emb, event, 0.9, link)
             assert label[0] != label[2]
 
-    def test_cosine_equal_to_copy_merges(self):
-        """The copy bound is inclusive."""
+    def test_cosine_equal_to_link_merges(self):
+        """The link bound is inclusive."""
         emb = np.array([[1.0, 0.0], [0.5, 0.5]], dtype=np.float32)
         fileid, event = np.array([1, 2]), np.array([0, 1])
         np.testing.assert_array_equal(
@@ -73,7 +73,7 @@ class TestMotives:
         )
 
     def test_float32_copies_across_events_merge_at_one(self):
-        """Float32 copies of one vector in two events merge at copy 1.0."""
+        """Float32 copies of one vector in two events merge at link 1.0."""
         rng = np.random.default_rng(0)
         fileid, event = np.array([4, 5]), np.array([0, 1])
         for _ in range(200):

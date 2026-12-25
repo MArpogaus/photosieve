@@ -38,7 +38,9 @@ a delete candidate, also in another burst, unless it is a favorite. Its
 keeper is the larger copy, or the keeper of the larger copy when that is
 a candidate too. The run finds the candidates and keepers once per year,
 and each result shows those of its part. So one photo has one verdict in
-all results, and ``picks`` and ``best`` never hold a delete candidate.
+all results, and ``picks`` and ``best`` never hold a delete candidate. The
+one exception is people: a candidate stands in for a keeper that does not
+show the group.
 
 All years of a user get the same kind of score: the taste score when the
 driver has a model, else the quality score.
@@ -619,11 +621,11 @@ def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]
     """
     fileid = s.target.fileid
     delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)
-    pool = np.union1d(np.flatnonzero(mask & (s.keeper < 0)), s.keeper[delete])
+    stands_in = s.keeper[delete]
     if scope.by == "people":
-        shown = mask[s.keeper[delete]]
-        pool = np.union1d(pool[mask[pool]], delete[~shown])
+        stands_in = delete[~mask[stands_in]]
         delete = delete[:0]
+    pool = np.union1d(np.flatnonzero(mask & (s.keeper < 0)), stands_in)
     tops = _top(pool, s.burst, s.target, s.inner)
     best = _top(tops, s.motive, s.target, s.score)
     return {

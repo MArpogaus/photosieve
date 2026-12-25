@@ -1051,6 +1051,30 @@ class TestPeople:
         assert result["views"]["delete"] == 0
         assert set(table["view"]) == {"picks", "best"}
 
+    def test_favorites_come_first_in_each_year(self, years):
+        """Each year gives its favorite, then its best photos, in equal turns."""
+        n, size = 3, 40
+        chosen = list(years.values())[:n]
+        s = feed.join([_structure(_with_people(t, 1, ["Ada"])) for t in chosen])
+        first = np.cumsum([0, *(len(t.meta) for t in chosen[:-1])])
+        rows = (first[:, None] + np.arange(size)).ravel()
+        score = np.tile(np.arange(size)[::-1] / size, n)
+        liked = np.tile(np.arange(size) == size - 1, n)
+        meta = s.target.meta.iloc[rows].reset_index(drop=True)
+        target = replace(s.target, meta=meta, favorite=liked)
+        alone = np.arange(n * size)
+        s = replace(
+            s, target=target, score=score, inner=score, motive=alone, burst=alone,
+            day=s.day[rows], keeper=np.full(n * size, -1),
+        )  # fmt: skip
+        scope = Scope("people", "people", 1, 18, (("Ada",),))
+        ((_, mask, _),) = feed.parts(s, scope)
+        best = {0: 7, 1: 6, 2: 6}
+        want = [y * size + i for y in best for i in (*range(best[y]), size - 1)]
+        assert feed.views(s, mask, scope)["picks"].tolist() == [
+            s.target.fileid[row] for row in want
+        ]
+
     def test_people_stay_open_and_hold_no_year_of_the_last_feed(self, tmp_path):
         """People can always grow, and their span names years without photos."""
         result = {"by": "people", "key": "a1b2c3d4e5f6", "start": "2001-01-01"}

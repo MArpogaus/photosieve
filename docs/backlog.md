@@ -252,7 +252,7 @@ The user plans a redesign of the pages (see "Later").
 
 Next: the run on the real library, then steps 3, 4 and 5. Later: topics (the text tower of SigLIP 2 in the image),
 a hook in Memories. The face backend of Recognize (`recognize_backend`)
-finds more faces. Look at it again after a release with its new grouping.
+finds more faces. Look at it again when a release groups the faces better.
 
 ## Plan: after the architecture review (2026-12-22)
 

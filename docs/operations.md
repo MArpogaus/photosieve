@@ -123,7 +123,7 @@ with one entry per result:
 | `score` | `taste` or `quality`. |
 | `views` | Number of photos per view: `picks`, `best` and `delete`. |
 | `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day, people always. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
-| `place` | Name, for trips and places only. A trip has the name of the town with 80 % of its photos, else of each country with 20 % of its photos, such as `Italy, Greece`. A country with a place of everyday life stays out. A trip with most photos in such a country has the name of its main town. |
+| `place` | Name, for trips and places only. A trip has the name of the town with 80 % of its photos, else of each country with 20 % of its photos, such as `Italy, Greece`. A country with a place of everyday life stays out. A trip with the most photos in such a country has the name of its main town. |
 | `people` | Names of the group, for people only, such as `Ada, Bo`. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,

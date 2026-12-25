@@ -95,7 +95,7 @@ def _trip_name(
         return town or country
     part = known.map(known.value_counts(normalize=True))
     visited = known[part >= COUNTRY_SHARE].unique()
-    return ", ".join(c for c in visited if c not in everyday) or country or town
+    return ", ".join(c for c in visited if c not in everyday) or town
 
 
 def _add_trips(
@@ -191,8 +191,8 @@ def locate(manifest: pd.DataFrame, min_photos: int | None) -> pd.DataFrame:
         photo outside trips, the most frequent one of its year. ``name`` is
         the name of the trip: the town with ``MAIN_SHARE`` of its photos,
         else each country with ``COUNTRY_SHARE`` of them in the order of the
-        visit, without a country of a regular place. When most photos lie in
-        such a country, it is the main town. Each is empty when there is none.
+        visit, without a country of a regular place. When the most photos lie
+        in such a country, it is the main town. Each is empty when there is none.
     """
     photos = manifest.sort_values(["datetaken", "fileid"]).reset_index(drop=True)
     found = pd.DataFrame("", index=photos.index, columns=list(PLACE_COLUMNS))

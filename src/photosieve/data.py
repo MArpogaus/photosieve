@@ -130,20 +130,8 @@ def read_manifest(path: Path) -> pd.DataFrame:
 def load_preview(root: Path, rel: str, size: int) -> Image.Image:
     """Open a preview and decode it at about ``size`` pixels.
 
-    Parameters
-    ----------
-    root : Path
-        Preview root, ``<datadir>/appdata_<instanceid>/preview``.
-    rel : str
-        Path relative to ``root``, checked against ``PREVIEW_RE``.
-    size : int
-        Smallest long side wanted. JPEG decoding skips to the smallest
-        scale at or above it.
-
-    Returns
-    -------
-    Image.Image
-        RGB image.
+    ``rel`` is checked against ``PREVIEW_RE``. JPEG decoding skips to the
+    smallest scale at or above ``size``.
 
     Raises
     ------

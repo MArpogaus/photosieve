@@ -151,20 +151,9 @@ def connect(state: Path, write: bool = False) -> sqlite3.Connection:
 def status(con: sqlite3.Connection, files: pd.DataFrame, model: Model) -> np.ndarray:
     """Return the state of the index row of each photo.
 
-    Parameters
-    ----------
-    con : sqlite3.Connection
-        From :func:`connect`.
-    files : pd.DataFrame
-        ``fileid``, ``etag`` and ``preview`` of the photos.
-    model : Model
-        The current version of the features.
-
-    Returns
-    -------
-    np.ndarray
-        Per row of ``files``: ``READY`` for a current row with features,
-        ``UNREADABLE`` for a current row without, else ``ABSENT``.
+    Per row of ``files`` (``fileid``, ``etag`` and ``preview``): ``READY``
+    for a current row with features, ``UNREADABLE`` for a current row
+    without, else ``ABSENT``.
     """
     names = ", ".join([*KEYS, "model_sha256", "features_version"])
     rows = pd.DataFrame(
@@ -185,20 +174,8 @@ def store(
 ) -> None:
     """Write the rows of a batch of photos in one transaction.
 
-    Parameters
-    ----------
-    con : sqlite3.Connection
-        From :func:`connect` with ``write``.
-    files : pd.DataFrame
-        ``fileid``, ``etag`` and ``preview`` of the photos of the batch.
-    model : Model
-        The version of the features.
-    table : pd.DataFrame
-        ``fileid``, ``dhash`` and the ``QUALITY_COLUMNS`` of the photos with
-        features. A photo of ``files`` without a row here gets a row without
-        features.
-    emb : np.ndarray
-        Embeddings in the row order of ``table``.
+    A photo of ``files`` without a row in ``table`` gets a row without
+    features. ``emb`` follows the row order of ``table``.
     """
     row_of = {int(f): i for i, f in enumerate(table["fileid"])}
     dhash = table["dhash"].to_numpy(np.uint64).view(np.int64)
@@ -283,24 +260,7 @@ def update(
 
 
 def unindexed(state: Path, manifest: pd.DataFrame, year: int, model: Model) -> int:
-    """Count the photos of a year with a preview but no current row.
-
-    Parameters
-    ----------
-    state : Path
-        State directory with the index.
-    manifest : pd.DataFrame
-        Output of :func:`photosieve.data.read_manifest`.
-    year : int
-        Calendar year.
-    model : Model
-        The current version of the features.
-
-    Returns
-    -------
-    int
-        Photos that the target ``index`` has not indexed yet.
-    """
+    """Count the photos of a year with a preview but no current row."""
     rows = manifest[manifest["year"] == year]
     with closing(connect(state)) as con:
         have = status(con, rows, model)
@@ -310,24 +270,10 @@ def unindexed(state: Path, manifest: pd.DataFrame, year: int, model: Model) -> i
 def load_year(state: Path, manifest: pd.DataFrame, year: int, model: Model) -> YearData:
     """Join the manifest rows of one year with its index rows.
 
-    Parameters
-    ----------
-    state : Path
-        State directory with the index.
-    manifest : pd.DataFrame
-        Output of :func:`photosieve.data.read_manifest`.
-    year : int
-        Calendar year.
-    model : Model
-        The current version of the features.
-
-    Returns
-    -------
-    YearData
-        The photos that have features. ``missing`` holds the photos without a
-        preview, without a current row, and those whose preview the index
-        could not read. A year without features keeps the embedding width of
-        the index.
+    The result holds the photos that have features. ``missing`` holds the
+    photos without a preview, without a current row, and those whose
+    preview the index could not read. A year without features keeps the
+    embedding width of the index.
     """
     meta = manifest[manifest["year"] == year].sort_values("fileid")
     meta = meta.reset_index(drop=True)

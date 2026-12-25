@@ -1,49 +1,12 @@
 # %% Description
 """Feed: the results of the scopes of one user, each with three views.
 
-``scopes.yaml`` in the state directory holds the settings of one user. Its
-keys ``scopes`` and ``people`` are optional and fall back to the template
-of the image.
-
-A scope is one entry of ``scopes``: a name, a grouping ``by``, a minimum of
-photos ``min_photos`` and the ``share`` of its picks. The grouping ``year``
-makes one result per year, ``trip`` one per trip and ``place`` one per place
-and year for the photos outside trips (see :mod:`photosieve.trips`). The
-grouping ``people`` makes one per group of ``people``: the photos of all
-years that show each person of the group. A trip can span years. A part
-with fewer photos than ``min_photos`` makes no result.
-
-Each result has three views of the same scores. ``delete`` holds the own
-photos of each burst except its top own photo, worst first, without
-favorites and without photos that have more pixels than that top photo or
-an unknown size. Each of them names that top own photo as its keeper. A
-photo that another user shares is never a delete candidate and never
-keeps an own photo out of the view. A burst is the part of a moment
-inside one motive. ``picks`` and ``best`` come from the pool of the part:
-its photos that are no delete candidates, and the keepers of its
-candidates, also when a keeper lies outside the part. ``best`` holds the
-top photo of each motive among the top photos of its bursts. ``picks``
-holds ``share`` percent of ``best``, at least ``MIN_PICKS`` and at most
-``K_MAX`` photos, in time order: the favorites first, then for a trip the
-best photo of each day, then the best of the rest. For people the years
-take turns, each with its favorites first. A favorite is the top photo
-of its motive or burst. Else the highest score is the top of a
-motive. The highest quality score is the top of a burst, also when the taste
-score orders the rest, until the burst measure of the taste check passes
-(see :mod:`photosieve.metrics`).
-
-A smaller own copy of another own photo (see :mod:`photosieve.copies`,
-``copies.cos`` of ``params/feed.yaml``) is never a top or a pick. It is
-a delete candidate, also in another burst, unless it is a favorite. Its
-keeper is the larger copy, or the keeper of the larger copy when that is
-a candidate too. The run finds the candidates and keepers once per year,
-and each result shows those of its part. So one photo has one verdict in
-all results, and ``picks`` and ``best`` never hold a delete candidate. The
-one exception is people: a candidate stands in for a keeper that does not
-show the group.
-
-All years of a user get the same kind of score: the taste score when the
-driver has a model, else the quality score.
+A scope groups the photos by year, trip, place or people (see
+:mod:`photosieve.scopes`). Each part with enough photos is one result with
+the views ``picks``, ``best`` and ``delete`` of the same scores. The run
+finds the bursts, the keepers and the delete candidates once per year, so
+one photo has one verdict in all results. The rules of the views live in
+``docs/design.md``, section 3.3.
 """
 
 # %% Imports
@@ -223,15 +186,8 @@ def _groups(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
 def photo_table(tables: list[pd.DataFrame]) -> pd.DataFrame:
     """Join the photo rows of results into one table with fixed types.
 
-    Parameters
-    ----------
-    tables : list[pd.DataFrame]
-        Tables with the columns ``PHOTO_COLUMNS``; empty ones are left out.
-
-    Returns
-    -------
-    pd.DataFrame
-        The rows of all tables, or no row, with the types ``PHOTO_TYPES``.
+    Empty tables are left out. Without a row the table keeps the types of
+    ``PHOTO_TYPES``.
     """
     full = [table for table in tables if len(table)]
     if not full:
@@ -248,16 +204,6 @@ def quality_score(meta: pd.DataFrame) -> np.ndarray:
     white pixels. A photo with a face gets ``FACE_BONUS`` on top, so a face
     decides only between photos of about the same quality. The feed and the
     baseline ``quality`` of the taste check use this score.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Metadata and quality of one year.
-
-    Returns
-    -------
-    np.ndarray
-        Score per row, higher is better.
     """
     if len(meta) == 0:
         return np.zeros(0)
@@ -279,28 +225,10 @@ def structure(
 ) -> Structure:
     """Build the groups of one year for its results.
 
-    Parameters
-    ----------
-    target : YearData
-        The year, rows sorted by ``epoch``.
-    score : np.ndarray
-        Score per row.
-    kind : str
-        ``taste`` or ``quality``.
-    where : pd.DataFrame
-        Output of :func:`photosieve.trips.locate` with each photo of the year.
-    feed : dict
-        Content of ``params/feed.yaml``: ``burst`` (a moment rule),
-        ``motives`` (``tau`` and ``link``) and ``copies`` (``cos``, see
-        :mod:`photosieve.copies`).
-    taste_bursts : bool, optional
-        Let ``score`` pick the top photo of each burst instead of the
-        quality score. By default the quality score picks it.
-
-    Returns
-    -------
-    Structure
-        The scores, motives, bursts, trips, places and days of the year.
+    ``feed`` is the content of ``params/feed.yaml``: ``burst`` (a moment
+    rule), ``motives`` (``tau`` and ``link``) and ``copies`` (``cos``).
+    With ``taste_bursts``, ``score`` picks the top photo of each burst
+    instead of the quality score.
     """
     meta, emb = target.meta, target.emb
     moment = moments(meta, emb, MomentRule(**feed["burst"]))
@@ -330,18 +258,9 @@ def structure(
 def join(years: list[Structure]) -> Structure:
     """Join the structures of some years into one.
 
-    Each photo keeps the motive, the burst and the keeper of its year.
-
-    Parameters
-    ----------
-    years : list[Structure]
-        At least one structure, all of the same ``kind``.
-
-    Returns
-    -------
-    Structure
-        The rows of all years in the order of the list. ``target.year`` is
-        the year of the first one.
+    Each photo keeps the motive, the burst and the keeper of its year. The
+    years must have the same ``kind``. ``target.year`` is the year of the
+    first one.
     """
 
     def rows(values: list) -> np.ndarray:
@@ -375,21 +294,9 @@ def join(years: list[Structure]) -> Structure:
 def parts(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
     """Split the photos into the parts of a scope.
 
-    Parameters
-    ----------
-    s : Structure
-        The photos of one or more years.
-    scope : Scope
-        The scope.
-
-    Returns
-    -------
-    list[tuple[str, np.ndarray, dict]]
-        Per part with at least ``min_photos`` photos: its key, its row mask
-        and its extra fields (``place`` for trips and places, ``people`` for
-        people), in the order of the keys or of the groups. The key of a place
-        holds its year and a hash of its town, the key of a group a hash of
-        its names.
+    Returns per part with at least ``min_photos`` photos: its key, its row
+    mask and its extra fields (``place`` for trips and places, ``people`` for
+    people), in the order of the keys or of the groups.
     """
     if scope.by == "people":
         return _groups(s, scope)
@@ -414,25 +321,10 @@ def parts(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
 def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]:
     """Compute the 3 views of one part.
 
-    Parameters
-    ----------
-    s : Structure
-        The photos of one or more years.
-    mask : np.ndarray
-        Row mask of the part.
-    scope : Scope
-        The scope, for the share of the picks.
-
-    Returns
-    -------
-    dict[str, np.ndarray]
-        Fileids per view in the order to show: ``picks`` in time order,
-        ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
-        each photo of ``delete``, the top own photo of its burst or its
-        larger copy. ``picks`` and ``best`` can hold a keeper that lies
-        outside the part. For people each photo shows the group, also when a
-        better shot does not, and ``delete`` is empty: the other results show
-        these photos.
+    Returns the fileids per view in the order to show: ``picks`` in time
+    order, ``best`` best first, ``delete`` worst first. ``keeper`` holds, for
+    each photo of ``delete``, its keeper. The rules are in ``docs/design.md``
+    (3.3).
     """
     fileid = s.target.fileid
     delete = _by_score(np.flatnonzero(mask & (s.keeper >= 0)), s, worst_first=True)
@@ -456,18 +348,6 @@ def is_open(result: dict, today: date) -> bool:
 
     A year and a place stay open until the year ends. A trip stays open until
     ``OPEN_DAYS`` days after its last day. People stay open.
-
-    Parameters
-    ----------
-    result : dict
-        A result of :func:`make_results`.
-    today : date
-        The date of the run.
-
-    Returns
-    -------
-    bool
-        True while the period of the result has not ended.
     """
     if result["by"] == "people":
         return True
@@ -479,21 +359,10 @@ def is_open(result: dict, today: date) -> bool:
 def make_results(s: Structure, scopes: list[Scope]) -> tuple[list[dict], pd.DataFrame]:
     """Make the results of all scopes.
 
-    Parameters
-    ----------
-    s : Structure
-        The photos of one or more years.
-    scopes : list[Scope]
-        The scopes of the user.
-
-    Returns
-    -------
-    tuple[list[dict], pd.DataFrame]
-        One entry per result, whose ``year`` is the year of its last day, and
-        one row per photo of a view with the columns ``PHOTO_COLUMNS``. A row
-        of ``delete`` holds the etags of the photo and of its keeper; the
-        other rows hold empty text there. Each row holds the local time of
-        its photo in ``taken``.
+    Returns one entry per result, whose ``year`` is the year of its last day,
+    and one row per photo of a view with the columns ``PHOTO_COLUMNS``. A row
+    of ``delete`` holds the etags of the photo and of its keeper; the other
+    rows hold empty text there. ``taken`` holds the local time of the photo.
     """
     meta = s.target.meta.set_index("fileid")
     etag_of = meta["etag"]

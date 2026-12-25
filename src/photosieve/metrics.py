@@ -52,20 +52,7 @@ def _verdict(passed: bool) -> str:
 
 # %% Public functions
 def recall(selected: np.ndarray, positives: np.ndarray) -> float:
-    """Share of positives that were selected.
-
-    Parameters
-    ----------
-    selected : np.ndarray
-        Selected fileids.
-    positives : np.ndarray
-        Favorite fileids.
-
-    Returns
-    -------
-    float
-        Recall; NaN without positives.
-    """
+    """Share of positives that were selected; NaN without positives."""
     if len(positives) == 0:
         return float("nan")
     return float(np.isin(positives, selected).mean())
@@ -74,24 +61,7 @@ def recall(selected: np.ndarray, positives: np.ndarray) -> float:
 def moment_recall(
     selected: np.ndarray, positives: np.ndarray, fileid: np.ndarray, moment: np.ndarray
 ) -> float:
-    """Share of moments with a favorite in which something was selected.
-
-    Parameters
-    ----------
-    selected : np.ndarray
-        Selected fileids.
-    positives : np.ndarray
-        Favorite fileids.
-    fileid : np.ndarray
-        All fileids of the year.
-    moment : np.ndarray
-        Moment label per fileid.
-
-    Returns
-    -------
-    float
-        Moment recall; NaN without positives.
-    """
+    """Share of moments with a favorite in which something was selected."""
     fav_moments = np.unique(moment[np.isin(fileid, positives)])
     if len(fav_moments) == 0:
         return float("nan")
@@ -104,21 +74,7 @@ def select(
 ) -> np.ndarray:
     """Pick the best photo of each moment and keep the ``k`` best of them.
 
-    Parameters
-    ----------
-    fileid : np.ndarray
-        Fileids.
-    score : np.ndarray
-        Scores, higher is better; equal scores go by fileid.
-    moment : np.ndarray
-        Moment labels.
-    k : int
-        Number of photos.
-
-    Returns
-    -------
-    np.ndarray
-        The picks in descending score.
+    Equal scores go by fileid. The picks come in descending score.
     """
     tops = _firsts(np.arange(len(fileid)), moment, fileid, score)
     best = tops[np.lexsort((fileid[tops], -score[tops]))]
@@ -130,20 +86,6 @@ def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarr
 
     The score is the one of the feed (:func:`photosieve.feed.quality_score`),
     so the taste check compares the taste with the order that it replaces.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Quality columns, rows in moment order.
-    moment : np.ndarray
-        Moment labels.
-    k : int
-        Number of photos.
-
-    Returns
-    -------
-    np.ndarray
-        Selected fileids.
     """
     score = quality_score(meta)
     return select(meta["fileid"].to_numpy(), score, moment, k)
@@ -152,20 +94,8 @@ def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarr
 def training_years(year: int, book_years: list[int], n_years: int) -> list[int]:
     """Return the ``n_years`` book years nearest to ``year``, before or after.
 
-    Parameters
-    ----------
-    year : int
-        Test year.
-    book_years : list[int]
-        Years with enough favorites.
-    n_years : int
-        Most training years.
-
-    Returns
-    -------
-    list[int]
-        Sorted training years; ``year`` is never one of them. At equal
-        distance the earlier year comes first.
+    ``year`` is never one of them. At equal distance the earlier year comes
+    first.
     """
     others = sorted(set(book_years) - {year}, key=lambda b: (abs(b - year), b))
     return sorted(others[:n_years])
@@ -177,17 +107,6 @@ def blind_rank(
     """Fit on the training years of ``year`` and rank it without labels.
 
     The training years come from :func:`training_years`.
-
-    Parameters
-    ----------
-    years : dict[int, YearData]
-        Loaded years.
-    year : int
-        Year to rank.
-    book_years : list[int]
-        Years with enough favorites.
-    config : dict
-        Content of ``params/moment.yaml``.
 
     Returns
     -------
@@ -205,12 +124,8 @@ def burst_hits(s: Structure) -> tuple[int, int, int, int]:
     """Count the bursts that test the top photo of a burst.
 
     Such a burst holds an own favorite and an own photo that is no
-    favorite. Only the own photos of a burst count, as for the keeper.
-
-    Parameters
-    ----------
-    s : Structure
-        A year with the out-of-fold taste score as ``score``.
+    favorite. Only the own photos of a burst count, as for the keeper. The
+    structure holds the out-of-fold taste score as ``score``.
 
     Returns
     -------

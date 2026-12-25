@@ -152,28 +152,10 @@ def index_photos(
     The run commits after each batch. A deadline or SIGTERM ends it after
     the current batch; the next run goes on from there. The deadline
     counts from the first batch, so each run indexes at least one batch.
-
-    Parameters
-    ----------
-    manifest : pd.DataFrame
-        Output of :func:`photosieve.data.read_manifest`.
-    features : dict
-        ``params/features.yaml``: ``embedder``, ``weights``, ``previews``,
-        ``model_sha256`` and ``features_version``.
-    state : Path
-        State directory; the index is ``index.sqlite`` there, or in
-        ``PHOTOSIEVE_INDEX_DIR`` when it is set.
-    deadline : float | None, optional
-        Seconds after the start of the first batch at which the run stops
-        after the current batch. By default the run has no deadline.
-    get_embedder : Callable[[], Embedder] | None, optional
-        Builds the embedder; by default :func:`photosieve.features.make_embedder`
-        with the values of ``features``.
-
-    Returns
-    -------
-    int
-        0, also after a stop.
+    The index is ``index.sqlite`` in ``state``, or in ``PHOTOSIEVE_INDEX_DIR``.
+    ``get_embedder`` builds the embedder; by default it is
+    :func:`photosieve.features.make_embedder` with the values of ``features``.
+    The return value is 0, also after a stop.
     """
     if get_embedder is None:
         get_embedder = functools.cache(
@@ -200,25 +182,11 @@ def index_photos(
 
 
 def book_years(manifest: pd.DataFrame, minimum: int, feed: bool = False) -> list[int]:
-    """Return the book years: the years with enough favorites.
+    """Return the book years: the years with enough favorites, sorted.
 
     A favorite that the user made in the feed does not count. With ``feed``
     it counts too: these years train the model of the feed. The count takes
     each photo of the year in the manifest, with or without a preview.
-
-    Parameters
-    ----------
-    manifest : pd.DataFrame
-        Output of :func:`photosieve.data.read_manifest`.
-    minimum : int
-        ``taste.min_favorites`` of ``params/feed.yaml``.
-    feed : bool, optional
-        Count the favorites that the user made in the feed, by default not.
-
-    Returns
-    -------
-    list[int]
-        The years with at least ``minimum`` such favorites, sorted.
     """
     liked = manifest["favorite"] & (feed | ~manifest["feed_favorite"])
     counts = manifest.loc[liked, "year"].value_counts()

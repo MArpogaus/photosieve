@@ -15,9 +15,10 @@ The engine never changes a favorite.
   passed taste check, it trains a logistic regression on earlier favorites.
   It also finds the trips and places from the GPS positions.
 - The target `feed` makes the results of the scopes of one user, each
-  night: one result per year, trip, place and group of people. Each result has 3
-  views: the picks, the best photo of each motive and the delete
-  candidates. Each user sets the scopes in `scopes.yaml`.
+  night. There is one result per year, trip, place and group of people,
+  and one of the whole library. Each result has the picks and the best
+  photo of each motive. The library also has the delete candidates. Each
+  user sets the scopes in `scopes.yaml`.
 
 The Nextcloud side is in the repository
 [rueckschau](https://github.com/MArpogaus/rueckschau). It holds the

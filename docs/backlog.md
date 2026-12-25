@@ -99,8 +99,14 @@ the app rueckschau shows it.
 - **Eyes check.** Face Landmarker blink scores on Recognize face boxes.
   It needs 3 to 5 more examples from the user and a read-only measure
   on the host before it changes picks.
-- **More copies.** Exact duplicates with equal pixels, and messenger
-  copies without a capture time.
+- **Identical files.** In a library of 67,000 own photos, 8,123 files
+  have the size, capture second and pixels of another file (32.6 GB).
+  Most of them are in the same folder. They are weak shots already. A
+  shortcut in "Clean up" can compare their content at the click and
+  move all of them at once.
+- **Messenger copies stay out.** The same library has only about 30
+  smaller copies with another capture time (cosine at least 0.98, dHash
+  distance at most 4). That is too few for a rule of their own.
 - **Candidate models.** A pairwise favorite-over-sibling ranker, MMR,
   Recognize faces, MediaPipe eyes and smile, and object tags. Each needs
   an ablation that shows a gain.

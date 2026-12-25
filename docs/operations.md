@@ -53,14 +53,19 @@ Any other key stops the run with exit 2. Each scope has exactly these keys:
 | `min_photos` | Minimum of photos of a part that makes a result: 1 or more. |
 | `share` | Picks per result in percent of its motives, rounded up: 1 to 100. A result has at least 10 picks, or one per motive when it has fewer motives, and at most 500. |
 
-Each result has 3 views. `best` holds the top photo of each motive
+Each run adds the result `library:all` with `by` = `library`: all photos of
+the user. It is no entry of `scopes`.
+
+Each result has the views `best` and `picks`. `best` holds the top photo of each motive
 among the top photos of its bursts, the best first. `picks` holds the
 `share` of `best`, in time order. It takes the favorites first. For a
 trip, it then takes the best photo of each day without one, up to the
 number of picks. The best of
-the rest fill it. For people, the years take turns, each with its
-favorites first. So a year with many photos does not take all picks.
-`delete` holds the own photos of
+the rest fill it. For people and the library, the years take turns, each
+with its favorites first. So a year with many photos does not take all
+picks. `best` of the library has this order too.
+
+Only `library:all` has the view `delete`. `delete` holds the own photos of
 each burst except its top own photo, worst first. It leaves out
 favorites and photos with more pixels than that top photo. It also leaves
 out photos with an unknown size (width or height 0). A shared photo
@@ -73,7 +78,7 @@ copy as keeper, unless it is a favorite. `picks` and `best` leave out
 each photo of `delete` and take its keeper in, also when the keeper lies
 outside the part. So a trip can show a photo of the day before it.
 For people, each photo shows the group. A weak shot takes the place of a
-keeper that does not. `delete` is empty: the other results show these photos.
+keeper that does not.
 
 When the stored taste check passed, one model trains on the `n_years`
 newest years with at least `taste.min_favorites` favorites. The
@@ -102,8 +107,8 @@ with one entry per result:
 | `start`, `end` | First and last day of the part, `YYYY-MM-DD`. |
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
-| `views` | Number of photos per view: `picks`, `best` and `delete`. |
-| `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day, people always. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
+| `views` | Number of photos per view: `picks`, `best` and `delete`. `delete` is 0 except for the library. |
+| `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day, people and the library always. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
 | `place` | Name, for trips and places only. A trip has the name of the town with 80 % of its photos, else of each country with 20 % of its photos, such as `Italy, Greece`. A country with a place of everyday life stays out. A trip with the most photos in such a country has the name of its main town. |
 | `people` | Names of the group, for people only, such as `Ada, Bo`. |
 

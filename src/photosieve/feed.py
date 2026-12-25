@@ -171,7 +171,16 @@ class Structure:
 
 # %% Private helpers
 def _entry(entry: object) -> Scope:
-    name = check_entry(entry, FIELDS, "scope")
+    keys = sorted(map(str, entry)) if isinstance(entry, dict) else []
+    if keys != sorted(FIELDS):
+        name = entry.get("name") if isinstance(entry, dict) else None
+        raise ValueError(
+            f"scope {name!r} needs exactly the keys {', '.join(FIELDS)}; "
+            f"it has {', '.join(keys) or 'none'}"
+        )
+    name = entry["name"]
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise ValueError(f"bad scope name {name!r}")
     if len(name) > MAX_NAME:
         raise ValueError(
             f"name of scope {name} must have at most {MAX_NAME} characters"
@@ -315,62 +324,6 @@ def _groups(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
 
 
 # %% Public functions
-def check_entry(entry: object, fields: tuple[str, ...], kind: str) -> str:
-    """Check the keys and the name of one entry of a list.
-
-    Parameters
-    ----------
-    entry : object
-        The parsed entry.
-    fields : tuple[str, ...]
-        The keys that the entry must have, no more.
-    kind : str
-        The word for the entry in the errors, such as ``scope``.
-
-    Returns
-    -------
-    str
-        The name of the entry.
-
-    Raises
-    ------
-    ValueError
-        If the entry is no mapping with exactly ``fields``, or its name is no
-        text that matches ``NAME``.
-    """
-    keys = sorted(map(str, entry)) if isinstance(entry, dict) else []
-    if keys != sorted(fields):
-        name = entry.get("name") if isinstance(entry, dict) else None
-        raise ValueError(
-            f"{kind} {name!r} needs exactly the keys {', '.join(fields)}; "
-            f"it has {', '.join(keys) or 'none'}"
-        )
-    name = entry["name"]
-    if not isinstance(name, str) or not NAME.fullmatch(name):
-        raise ValueError(f"bad {kind} name {name!r}")
-    return name
-
-
-def check_unique(names: list[str], kind: str) -> None:
-    """Check that no two entries of a list share a name.
-
-    Parameters
-    ----------
-    names : list[str]
-        The names in the order of the list.
-    kind : str
-        The word for the entries in the error, such as ``scope``.
-
-    Raises
-    ------
-    ValueError
-        If a name is there twice.
-    """
-    twice = sorted({n for n in names if names.count(n) > 1})
-    if twice:
-        raise ValueError(f"two {kind}s have the name {twice[0]!r}")
-
-
 def read_scopes(content: object) -> list[Scope]:
     """Check the content of ``scopes.yaml`` and return its scopes.
 
@@ -401,7 +354,10 @@ def read_scopes(content: object) -> list[Scope]:
     if people and all(scope.by != "people" for scope in found):
         raise ValueError("people needs a scope by people")
     found = [replace(s, people=people) if s.by == "people" else s for s in found]
-    check_unique([scope.name for scope in found], "scope")
+    names = [scope.name for scope in found]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise ValueError(f"two scopes have the name {twice[0]!r}")
     return found
 
 

@@ -41,7 +41,7 @@ The tests of the Nextcloud app and the host scripts are in the
 | `test_copies.py` | The strict copies: link rule, keeper, runs of photos, blocks |
 | `test_trips.py` | Distances, the places and trips of planted lives, the keys and names of trips, events |
 | `test_scopes.py` | The rules of `scopes.yaml`, the cases of `golden/scopes.json` and the file of a user |
-| `test_feed.py` | The quality score, bursts, motives and the 3 views, the pool of a part, the parts and their keys, the people, the years in one structure |
+| `test_feed.py` | The quality score, bursts, motives and the views, the pool of a part, the parts and their keys, the people, the years in one structure |
 | `test_pipeline.py` | The driver through the entry point: index and feed, a rerun that indexes nothing, reordered rows, `feed --check` with and without book years, a deadline, bad targets, the feed of a user with a shared index and of a user without photos |
 | `test_golden.py` | The golden files of `test/golden/`: the report of the taste check of one small run, a sample of manifest rows and the manifest reader |
 | `test_run.py` | The driver: the index order, the deadline, SIGTERM in a real index process, the targets, the target `contract`, the book years, when the taste check is due and when it waits, the files of `feed` and their golden columns and keys, the etags, open results, the last feed over a thin index, the taste model and its fallbacks |

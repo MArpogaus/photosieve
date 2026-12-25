@@ -21,10 +21,10 @@ def regenerated(tmp_path_factory):
     root = tmp_path_factory.mktemp("golden")
     lib = root / "lib"
     lib.mkdir()
-    truth = simulations.warm_taste(
+    simulations.warm_taste(
         lib, years=(2021, 2022, 2023, YEAR), moments_per_year=3, trips_per_year=1
     )
-    state = _build_state(lib, truth, root / "state")
+    state = _build_state(lib, root / "state")
     config = variant("moment")
     feed = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
     books, today = [2021, 2022, 2023], date(2026, 12, 22)

@@ -67,7 +67,6 @@ the app rueckschau shows it.
     count in the taste check;
   - the text of "Hide": name the effect on the photo and the result;
   - the date of the last run on a result;
-  - a grace time before a delete, and the delete view of a saved result;
   - sharper covers on a phone (a `srcset` with the 1024 preview).
 - **Picks from the burst tops.** In taste mode before a burst pass, the
   pick and the best photo of one motive can differ. This needs shared

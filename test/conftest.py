@@ -28,7 +28,7 @@ def library(tmp_path_factory) -> tuple[Path, dict]:
     return path, truth
 
 
-def _build_state(lib: Path, truth: dict, root: Path) -> Path:
+def _build_state(lib: Path, root: Path) -> Path:
     (root / "export").mkdir(parents=True)
     shutil.copy(lib / "manifest.tsv", root / "export" / "manifest.tsv")
     manifest = data.read_manifest(root / "export" / "manifest.tsv")
@@ -49,8 +49,8 @@ def load_years(root: Path) -> dict[int, data.YearData]:
 @pytest.fixture(scope="session")
 def state(library, tmp_path_factory) -> Path:
     """Pipeline state with the manifest and an index of all years."""
-    lib, truth = library
-    return _build_state(lib, truth, tmp_path_factory.mktemp("state"))
+    lib, _ = library
+    return _build_state(lib, tmp_path_factory.mktemp("state"))
 
 
 @pytest.fixture(scope="session")
@@ -63,8 +63,8 @@ def trip_library(tmp_path_factory) -> tuple[Path, dict]:
 @pytest.fixture(scope="session")
 def trip_years(trip_library, tmp_path_factory) -> dict[int, data.YearData]:
     """All years of the library with trips, loaded."""
-    lib, truth = trip_library
-    return load_years(_build_state(lib, truth, tmp_path_factory.mktemp("trip_state")))
+    lib, _ = trip_library
+    return load_years(_build_state(lib, tmp_path_factory.mktemp("trip_state")))
 
 
 @pytest.fixture(scope="session")

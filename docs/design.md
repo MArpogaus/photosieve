@@ -245,7 +245,7 @@ replaces it.
 ### 3.3 Feed
 
 The target `feed` makes the results of the scopes of one user
-(`docs/backlog.md`, principles and requirements). A scope groups the
+(R1 in section 1). A scope groups the
 photos of the manifest by year, trip, place or people. Each
 part with at least `min_photos` photos is one result. The schema is in
 `docs/operations.md`.
@@ -343,8 +343,8 @@ them. A result is also open while the index
 lacks a photo with a preview of one of its years.
 A preview that the index could not read has a row, so it keeps no result
 open. The app shows an open result as "Still growing" and offers no
-save or hide until the next run closes it. Its id stays, so the closed
-result replaces it.
+hide until the next run closes it. Its id stays, so the closed result
+replaces it.
 
 A result id holds the scope name and the key of its part. The key of a
 place is a hash of the name of its town, so an id holds only safe characters.
@@ -477,8 +477,8 @@ of the scopes or the delete of photos.
 - Export: a column `place`, the name of the smallest Memories place of
   the photo with OSM admin level 2 to 8 (country to town). A column `country`
   holds the name of its country. They stay
-  empty until the admin runs `occ memories:places-setup`. The list file
-  of a year does not change, so these columns embed nothing again.
+  empty until the admin runs `occ memories:places-setup`. These columns
+  embed no photo again.
 - Export: a column `people`, the JSON list of the names of the people in
   the photo, `[]` without one.
 - A place is a cluster of positions. The cells of 0.02° with own GPS

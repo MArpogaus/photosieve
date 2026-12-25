@@ -1,5 +1,5 @@
 # %% Description
-"""Feed: the results of the scopes of one user, each with three views.
+"""Feed: the results of the scopes of one user, each with two views.
 
 A scope groups the photos by year, trip, place or people (see
 :mod:`photosieve.scopes`). Each part with enough photos is one result with
@@ -322,7 +322,7 @@ def parts(s: Structure, scope: Scope) -> list[tuple[str, np.ndarray, dict]]:
 
 
 def views(s: Structure, mask: np.ndarray, scope: Scope) -> dict[str, np.ndarray]:
-    """Compute the 3 views of one part.
+    """Compute the views of one part.
 
     Returns the fileids per view in the order to show: ``picks`` in time
     order, ``best`` best first, ``delete`` worst first. For the library, the

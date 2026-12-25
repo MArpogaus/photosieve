@@ -31,17 +31,16 @@ from photosieve import index
 from photosieve.data import read_manifest
 from photosieve.features import make_embedder
 from photosieve.feed import (
-    Scope,
     is_open,
     join,
     make_results,
     photo_table,
     quality_score,
-    read_scopes,
     structure,
 )
 from photosieve.metrics import report, taste_check
 from photosieve.models import Ranker, fit
+from photosieve.scopes import Scope, read_scopes
 from photosieve.trips import locate
 
 # %% Globals

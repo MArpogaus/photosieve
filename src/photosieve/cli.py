@@ -14,8 +14,7 @@ import yaml
 from photosieve.config import read_config
 from photosieve.features import FEATURES
 from photosieve.grades import GRADES
-from photosieve.learn import compare, fit
-from photosieve.main import extract, rate, save, to_tsv
+from photosieve.main import compare, extract, fit, rate, save, to_tsv
 from photosieve.photos import read_photos
 from photosieve.store import open_store
 
@@ -31,7 +30,7 @@ def _names(value: str) -> list[str]:
 def _extract(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
     with closing(open_store(args.store)) as con:
         failed = extract(photos, con, args.features, config)
-    print(f"extract: done, {failed} values could not be computed")
+    print(f"extract: done, {failed} values are missing")
 
 
 def _rated(
@@ -40,7 +39,11 @@ def _rated(
     taste = getattr(args, "taste", None)
     model = json.loads(taste.read_text()) if taste else None
     with closing(open_store(args.store)) as con:
-        return rate(photos, con, config, model)
+        table = rate(photos, con, config, model)
+    empty = [name for name in FEATURES if table[name].isna().all()]
+    if empty:
+        print(f"photosieve: {args.store} has no {', '.join(empty)}", file=sys.stderr)
+    return table
 
 
 def _rate(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
@@ -62,14 +65,17 @@ def _fit(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
 
 
 def _compare(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
+    table = _rated(photos, args, config)
+    if not table["liked"].any():
+        raise ValueError(f"{args.photos}: no photo has 1 in the column liked")
     grades = [*GRADES, *config["weighted"]]
-    print(compare(_rated(photos, args, config), grades).to_string(index=False))
+    print(compare(table, grades).to_string(index=False))
 
 
 COMMANDS = {
     "extract": (_extract, "compute the missing features of the photos"),
     "rate": (_rate, "write the groups and the grades of each photo"),
-    "fit": (_fit, "learn the taste from the likes; without a gain, delete --out"),
+    "fit": (_fit, "learn your taste; keep --out only when it beats the quality"),
     "compare": (_compare, "count how often each grade finds the liked shot of a scene"),
 }
 

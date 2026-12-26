@@ -105,12 +105,14 @@ def _read_table(path: Path) -> pd.DataFrame:
     )
     if "path" not in raw:
         raise ValueError(f"{path}: the column path is missing")
+    raw = raw.assign(**{c: v for c, v in DEFAULTS.items() if c not in raw})
+    raw["id"] = raw["id"].where(raw["id"] != "", raw["path"])
     raw["path"] = [str(path.parent / p) if p else "" for p in raw["path"]]
-    return raw.assign(**{c: v for c, v in DEFAULTS.items() if c not in raw})
+    return raw
 
 
 def _ids(raw: pd.DataFrame) -> pd.Series:
-    ids = raw["id"].where(raw["id"] != "", raw["path"])
+    ids = raw["id"]
     if ids.duplicated().any():
         raise ValueError("two photos have the same id")
     return ids.astype("int64") if ids.str.fullmatch(r"\d{1,18}").all() else ids
@@ -120,6 +122,13 @@ def _flag(column: pd.Series) -> pd.Series:
     if not column.isin(list(FLAGS)).all():
         raise ValueError(f"the column {column.name} must hold 1 or 0")
     return column.map(FLAGS).astype(bool)
+
+
+def _number(column: pd.Series) -> pd.Series:
+    try:
+        return pd.to_numeric(column.replace("", None)).astype(float)
+    except ValueError as err:
+        raise ValueError(f"the column {column.name} must hold numbers: {err}") from err
 
 
 # %% Public functions
@@ -144,7 +153,7 @@ def read_photos(source: Path) -> pd.DataFrame:
         day=taken.dt.normalize().fillna(named),
         own=_flag(raw["own"]),
         liked=_flag(raw["liked"]),
-        **{c: pd.to_numeric(raw[c].replace("", None)).astype(float) for c in NUMBERS},
+        **{c: _number(raw[c]) for c in NUMBERS},
     )
     return table.set_index("id").sort_index()
 

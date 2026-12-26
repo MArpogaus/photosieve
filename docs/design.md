@@ -92,9 +92,8 @@ its scene, beside what chance gives.
 
 ```
 cli.py        arguments
-main.py       extract, rate
+main.py       extract, rate, fit, compare
 config.py     the limits and weights
-learn.py      fit, compare
 photos.py     the table of the photos, and their pixels
 store.py      the SQLite file
 features/     photo -> value

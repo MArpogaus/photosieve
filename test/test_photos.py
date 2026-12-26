@@ -1,5 +1,7 @@
 """The photo table: names, dates, positions and defaults."""
 
+from pathlib import Path
+
 import pandas as pd
 import pytest
 from PIL import ExifTags, Image
@@ -103,3 +105,13 @@ def test_a_strange_exif_position_stops_nothing(tmp_path):
     exif.get_ifd(ExifTags.IFD.GPSInfo)[ExifTags.GPS.GPSLatitude] = (1, 2)
     Image.new("RGB", (40, 20)).save(tmp_path / "a.jpg", exif=exif)
     assert read_photos(tmp_path)["lat"].isna().all()
+
+
+def test_the_id_does_not_depend_on_the_folder_of_the_command(tmp_path, monkeypatch):
+    first = _table(tmp_path, "path\nsub/a.jpg\n")
+    monkeypatch.chdir(tmp_path)
+    assert (
+        list(first.index)
+        == list(read_photos(Path("photos.tsv")).index)
+        == ["sub/a.jpg"]
+    )

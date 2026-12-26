@@ -5,7 +5,7 @@
 ## About The Project
 
 photosieve is a command line program for a folder of photos, or for a table
-that names them. It works in two steps:
+that names them. Two commands do the main work:
 
 1. `extract` computes the features of each photo once: an embedding, a hash, the
    sharpness, the exposure, and the eyes and smiles of the faces.
@@ -32,7 +32,8 @@ podman run --rm --network none -v "$PWD":/data \
   ghcr.io/marpogaus/photosieve:<tag> extract photos
 ```
 
-Verify the image with `cosign verify --key cosign.pub`. The development setup is in
+Verify the image with
+`cosign verify --key cosign.pub ghcr.io/marpogaus/photosieve:<tag>`. The development setup is in
 [CONTRIBUTING.md](https://github.com/MArpogaus/photosieve/blob/main/CONTRIBUTING.md).
 
 ### Usage
@@ -53,6 +54,7 @@ lists all columns. `--store` names the file of the features. With
 `--config` names a file with your own limits and weights. It holds only what
 differs from
 [config.yaml](https://github.com/MArpogaus/photosieve/blob/main/src/photosieve/config.yaml).
+Outside the image, it must name your files of the two models.
 
 This one adds a grade, and compares the shots of a scene without the faces:
 

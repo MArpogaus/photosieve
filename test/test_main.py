@@ -11,8 +11,7 @@ from photosieve.cli import cli
 from photosieve.config import read_config
 from photosieve.features import FEATURES
 from photosieve.grades.weighted import weighted
-from photosieve.learn import compare, fit
-from photosieve.main import extract, rate, to_tsv
+from photosieve.main import compare, extract, fit, rate, to_tsv
 from photosieve.store import open_store
 
 FIT = {"min_liked": 5, "min_years": 3, "min_gain": 0.1, "alpha": 100}
@@ -159,3 +158,12 @@ def test_an_empty_folder_keeps_the_old_file(tmp_path):
     given = [str(tmp_path / "empty"), "--store", str(tmp_path / "store")]
     assert cli(["rate", *given, "--out", str(out)]) == 1
     assert out.read_text() == "old"
+
+
+def test_compare_needs_a_liked_photo(photos, store, tmp_path, capsys, library):
+    table = tmp_path / "photos.tsv"
+    rows = pd.read_csv(library[0] / "photos.tsv", sep="\t", dtype=str)
+    rows.assign(liked="0").to_csv(table, sep="\t", index=False)
+    given = [str(table), "--store", str(library[0] / "store.sqlite")]
+    assert cli(["compare", *given]) == 1
+    assert "column liked" in capsys.readouterr().err

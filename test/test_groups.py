@@ -262,7 +262,7 @@ def test_one_day_at_one_place_is_no_trip():
 
 
 def test_only_undated_photos_count_for_the_blocks(monkeypatch):
-    monkeypatch.setattr("photosieve.groups.motif.MAX_EVENT", 3)
+    monkeypatch.setitem(GROUPS["motif"].__globals__, "MAX_EVENT", 3)
     rows = [
         {"embedding": vector(0)},
         *[_shot(60 * i, 90) for i in range(4)],

@@ -35,7 +35,7 @@ repos:
     - --autofix
     id: pretty-format-ini
 - repo: https://github.com/commitizen-tools/commitizen
-  rev: 93c7b51d860138c34a0613756c0151209b88d56f  # frozen: v4.17.0
+  rev: fb3d172721d67324b2b85cce07abe9caa3cea492  # frozen: v4.20.1
   hooks:
   - id: commitizen
   - id: commitizen-branch

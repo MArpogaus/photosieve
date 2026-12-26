@@ -259,3 +259,13 @@ def test_one_day_at_one_place_is_no_trip():
     rows = [r for r in _year({30}) if r["lat"] == HOME[0]]
     away = [r for r in _year({30}) if r["lat"] == AWAY[0]] * 3
     assert _trips(rows + away)["trip"].isna().all()
+
+
+def test_only_undated_photos_count_for_the_blocks(monkeypatch):
+    monkeypatch.setattr("photosieve.groups.motif.MAX_EVENT", 3)
+    rows = [
+        {"embedding": vector(0)},
+        *[_shot(60 * i, 90) for i in range(4)],
+        {"embedding": vector(23)},
+    ]
+    assert _labels(_group("motif", rows)) == [1, 2, 2, 2, 2, 1]

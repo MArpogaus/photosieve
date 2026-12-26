@@ -25,10 +25,10 @@ ROUNDING = 1e-5
 # %% Private helpers
 def _events(known: pd.DataFrame) -> list[str]:
     day = known["day"].dt.strftime("%Y-%m-%d")
-    place = np.arange(len(known)) // MAX_EVENT
+    block = known["day"].isna().cumsum() // MAX_EVENT
     return [
         f"undated {n}" if pd.isna(d) else d if pd.isna(t) else f"{t}/{d[:7]}"
-        for t, d, n in zip(known["trip"], day, place, strict=True)
+        for t, d, n in zip(known["trip"], day, block, strict=True)
     ]
 
 

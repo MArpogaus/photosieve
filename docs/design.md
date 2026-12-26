@@ -41,7 +41,7 @@ A wrong value or a table without photos stops the command, and the old output st
 
 ## Output
 
-One row per photo with `id`, `version`, the groups, the grades and the weighted
+One row per photo with `id`, `version`, `day`, the groups, the grades and the weighted
 grades. An empty field means "unknown" and never 0. The file appears under its
 name only when it is complete.
 

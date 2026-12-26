@@ -107,7 +107,7 @@ def test_the_file_holds_labels_as_they_are(rated, tmp_path):
     text = pd.read_csv(tmp_path / "grades.tsv", sep="\t", dtype=str).set_index("id")
     assert len(text) == len(rated)
     assert set(text.columns) == {
-        "version", "place", "trip", "trip_source", "motif", "scene", "duplicate",
+        "version", "day", "place", "trip", "trip_source", "motif", "scene", "duplicate",
         "duplicate_source", "sharpness", "exposure", "eyes", "smile", "taste",
         "quality", "shot", "best",
     }  # fmt: skip

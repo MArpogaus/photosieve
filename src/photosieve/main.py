@@ -214,8 +214,8 @@ def save(text: str, path: Path) -> None:
 
 
 def to_tsv(table: pd.DataFrame) -> str:
-    """Return the version, the groups and the grades of each photo as text."""
-    hidden = ({*COLUMNS, *FEATURES} - {*GRADES, "version"}) & set(table)
+    """Return the version, the day, the groups and the grades of each photo as text."""
+    hidden = ({*COLUMNS, *FEATURES} - {*GRADES, "version", "day"}) & set(table)
     return table.drop(columns=hidden).to_csv(sep="\t", float_format="%.1f")
 
 

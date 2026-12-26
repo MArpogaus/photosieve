@@ -221,7 +221,8 @@ An app puts the favorites first, because a favorite can change between two runs.
 | `scene` | the one named person of the track |
 | `alike` | the vote, with `sure` of at least `min_likeness` |
 
-A track with two named persons gives no name to its other faces. A person is in a
+A tiny face has no vector, so it gets a person only from the table. A track with two
+named persons gives no name to its other faces. A person is in a
 photo once. A named face always keeps its person, also when `vote` differs. So an app
 can show that face to the user.
 

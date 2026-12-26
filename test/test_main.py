@@ -152,7 +152,9 @@ def test_the_commands_work_together(library, tmp_path, capsys):
     assert "sharpness" in capsys.readouterr().out
 
 
-def test_people_writes_one_line_per_face(photos, library, tmp_path, monkeypatch):
+def test_people_writes_one_line_per_face(
+    photos, library, tmp_path, monkeypatch, capsys
+):
     monkeypatch.setattr(
         FEATURES["faces"], "load", lambda **_: lambda p: np.r_[face(), face(x=0.5)]
     )
@@ -168,6 +170,7 @@ def test_people_writes_one_line_per_face(photos, library, tmp_path, monkeypatch)
     out = tmp_path / "faces.tsv"
     given += ["--known", str(known), "--out", str(out)]
     assert cli(["people", *given]) == 1
+    assert "features.faces.identify" in capsys.readouterr().err
     given += ["--config", str(config)]
     assert cli(["people", *given]) == 0
     faces = pd.read_csv(out, sep="\t")

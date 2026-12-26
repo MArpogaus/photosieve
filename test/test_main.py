@@ -12,7 +12,7 @@ from photosieve.learn import compare, fit
 from photosieve.main import extract, rate, read_config, save
 from photosieve.store import open_store
 
-FIT = {"min_liked": 5, "min_years": 3, "min_gain": 0.1}
+FIT = {"min_liked": 5, "min_years": 3, "min_gain": 0.1, "alpha": 100}
 
 
 def test_extract_computes_only_what_is_missing(photos, tmp_path, monkeypatch):

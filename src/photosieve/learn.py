@@ -2,16 +2,11 @@
 """Learn: compare grades with the liked photos, and fit the taste model."""
 
 # %% Imports
-import numpy as np
 import pandas as pd
-from sklearn.linear_model import LogisticRegressionCV
-from sklearn.model_selection import GroupKFold
+from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 from photosieve.grades.taste import inputs, taste
-
-# %% Globals
-ALPHAS = np.logspace(3, -3, 13)
 
 
 # %% Private helpers
@@ -25,18 +20,11 @@ def _rows(table: pd.DataFrame) -> pd.DataFrame:
     return table[table["liked"] | ~beside]
 
 
-def _model(table: pd.DataFrame) -> dict[str, list[float]]:
+def _model(table: pd.DataFrame, alpha: float) -> dict[str, list[float]]:
     rows = _rows(table)
     scaler = StandardScaler()
-    x, year = scaler.fit_transform(inputs(rows)), rows["day"].dt.year
-    folds = GroupKFold(min(5, year.nunique())).split(x, rows["liked"], year)
-    ranker = LogisticRegressionCV(
-        alphas=ALPHAS,
-        cv=list(folds),
-        scoring="average_precision",
-        class_weight="balanced",
-        max_iter=5000,
-    ).fit(x, rows["liked"])
+    ranker = LogisticRegression(alpha=alpha, class_weight="balanced", max_iter=2000)
+    ranker.fit(scaler.fit_transform(inputs(rows)), rows["liked"])
     return {
         "mean": scaler.mean_.tolist(),
         "scale": scaler.scale_.tolist(),
@@ -70,14 +58,19 @@ def compare(table: pd.DataFrame, grades: list[str]) -> pd.DataFrame:
 
 
 def fit(
-    table: pd.DataFrame, min_liked: int, min_years: int, min_gain: float
+    table: pd.DataFrame,
+    min_liked: int,
+    min_years: int,
+    min_gain: float,
+    alpha: float,
 ) -> tuple[dict | None, pd.DataFrame]:
     """Fit the taste model, and test it on years that it did not learn from.
 
     Each year with ``min_liked`` liked photos is the test year once. The test
     counts the liked photos among the best ones, twice as many as there are liked
     photos. The model is None when it does not find ``min_gain`` more of them than
-    ``quality`` does, or when fewer than ``min_years`` such years exist.
+    ``quality`` does, or when fewer than ``min_years`` such years exist. A larger
+    ``alpha`` keeps the model simpler.
     """
     known = table[table["embedding"].notna() & table["day"].notna()]
     year = known["day"].dt.year
@@ -89,8 +82,8 @@ def fit(
             known[known["day"].dt.year == held],
             known[known["day"].dt.year != held],
         )
-        grade = taste(test, _model(train))
+        grade = taste(test, _model(train, alpha))
         rows.append((held, _recall(grade, test), _recall(test["quality"], test)))
     report = pd.DataFrame(rows, columns=["year", "taste", "quality"]).round(3)
     gain = (report["taste"] - report["quality"]).mean()
-    return (_model(known) if gain >= min_gain else None), report
+    return (_model(known, alpha) if gain >= min_gain else None), report

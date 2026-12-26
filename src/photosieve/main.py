@@ -20,7 +20,8 @@ from photosieve.grades import GRADES
 from photosieve.grades.taste import INPUTS, inputs, taste
 from photosieve.grades.weighted import weighted
 from photosieve.groups import GROUPS
-from photosieve.photos import COLUMNS, Photo
+from photosieve.names import named, same_place, tracks, votes
+from photosieve.photos import COLUMNS, Photo, moments, read_faces
 from photosieve.store import current, write
 
 # %% Globals
@@ -148,6 +149,32 @@ def compare(table: pd.DataFrame, grades: list[str]) -> pd.DataFrame:
         chance = sum(s["liked"].mean() for s in used)
         rows.append((name, len(scenes), len(used), round(wins, 1), round(chance, 1)))
     return pd.DataFrame(rows, columns=["grade", "scenes", "used", "wins", "chance"])
+
+
+def people(
+    table: pd.DataFrame,
+    known: pd.DataFrame,
+    match: dict[str, float],
+    track: dict[str, float],
+    name: dict[str, float],
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """Return one row per face with its person, and the vectors of the faces.
+
+    ``known`` holds ``id``, a position and ``person`` per named face. ``source`` says
+    how a face got its person: ``known`` from that table, ``scene`` from the other
+    shots, or ``alike`` from similar faces. ``vote`` is the person that the similar
+    faces of other scenes name, with the similarity ``sure``. A track with two known
+    persons gives no name to its other faces.
+    """
+    faces, vectors = read_faces(table["faces"])
+    if len(faces) and np.isnan(vectors).all():
+        raise ValueError("the faces have no vectors, set features.faces.identify")
+    vectors = np.nan_to_num(vectors)
+    faces["moment"] = faces["id"].map(moments(table))
+    faces["person"] = same_place(faces, known, **match)
+    faces["track"] = tracks(faces, vectors, **track)
+    faces["vote"], faces["sure"] = votes(faces, vectors, name["votes"])
+    return named(faces, name["min_likeness"]).drop(columns="moment"), vectors
 
 
 def fit(

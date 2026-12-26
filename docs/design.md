@@ -56,7 +56,7 @@ with `-2` for a second trip that starts on that day.
 | `id`, `face` | the photo, and the number of the face in it |
 | `x`, `y`, `width`, `height` | position as shares of the picture |
 | `score` | how sure YuNet is |
-| `yaw`, `roll` | turn and tilt of the head in degrees |
+| `yaw` | turn of the head in degrees |
 | `blink`, `smile` | 0 to 1 |
 | `person`, `source` | the name and where it comes from, see [People](#people) |
 | `track` | the same number for one person in the shots of a scene |
@@ -75,7 +75,7 @@ with `-2` for a second trip that starts on that day.
 
 The Containerfile pins its models by checksum. The usual weights of ArcFace are for
 noncommercial research only, so you add that file yourself and name it in
-`features.faces.identify`. Without it, only `people` does not work.
+`features.faces.identify`. Without it, `people` does not work. All other commands do.
 
 ## Features
 
@@ -87,7 +87,7 @@ noncommercial research only, so you add that file yourself and name it in
 | `dhash` | 64 bits: is a pixel of the 9 x 8 gray picture brighter than its left neighbor? The distance is the number of different bits |
 | `sharpness` | log variance of the Laplacian at 512 pixels |
 | `exposure` | 1 minus the larger share of the pixels: below 3 % or above 97 % brightness |
-| `faces` | per face the position, the turn and tilt of the head, the mean blink and the mean smile of both sides, and the vector |
+| `faces` | per face the position, the turn of the head, the mean blink and the mean smile of both sides, and the vector |
 
 The cut-out for the landmarker is twice as large as the face. A face is readable when the
 landmarker gives a result. A face below 24 pixels gets a position only.
@@ -279,8 +279,8 @@ its scene, beside what chance gives.
 
 ```
 cli.py        arguments
-main.py       extract, rate, fit, compare
-people.py     the names of the faces
+main.py       extract, rate, people, fit, compare
+names.py      the steps that name the faces
 config.py     the limits and weights
 photos.py     the table of the photos, and their pixels
 store.py      the SQLite file

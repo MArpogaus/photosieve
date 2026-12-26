@@ -6,7 +6,7 @@ import pytest
 from tables import face, table
 
 from photosieve.config import read_config
-from photosieve.people import people
+from photosieve.main import people
 
 CONFIG = read_config(None)["people"]
 

@@ -39,7 +39,7 @@ DEGREES = np.array([1, 1 / 60, 1 / 3600])
 LUMA = np.array([0.299, 0.587, 0.114], np.float32)
 SIDEWAYS = (5, 6, 7, 8)
 FACE = [
-    "x", "y", "width", "height", "score", "yaw", "roll", "blink", "smile"
+    "x", "y", "width", "height", "score", "yaw", "blink", "smile"
 ]  # fmt: skip
 VECTOR = 512
 
@@ -176,6 +176,12 @@ def read_gray(path: str, size: int) -> np.ndarray:
     img = read_image(path, size)
     img.thumbnail((size, size), Image.Resampling.BILINEAR)
     return np.asarray(img, np.float32) / 255 @ LUMA
+
+
+def moments(table: pd.DataFrame) -> pd.Series:
+    """Return the scene of each photo, or its own id when it has no scene."""
+    scene = table["scene"].astype(object)
+    return scene.where(scene.notna(), table.index.to_series()).astype(str)
 
 
 def read_known(path: Path) -> pd.DataFrame:

@@ -21,7 +21,6 @@ INPUTS = ("version",)
 SIZE = 1024
 MIN_SCORE = 0.6
 MAX_OVERLAP = 0.3
-MAX_FACES = 500
 CROP = 256
 MARGIN = 0.5
 MIN_PIXELS = 24
@@ -72,9 +71,7 @@ def _alignment(points: np.ndarray) -> np.ndarray:
 def _finder(model: str) -> Callable[[np.ndarray], np.ndarray]:
     import cv2
 
-    net = cv2.FaceDetectorYN.create(
-        model, "", (SIZE, SIZE), MIN_SCORE, MAX_OVERLAP, MAX_FACES
-    )
+    net = cv2.FaceDetectorYN.create(model, "", (SIZE, SIZE), MIN_SCORE, MAX_OVERLAP)
 
     def find(pixels: np.ndarray) -> np.ndarray:
         net.setInputSize(pixels.shape[1::-1])
@@ -148,11 +145,9 @@ def faces(photo: Photo, models: Models) -> np.ndarray:
         box, points, score = found[:4], found[4:14].reshape(5, 2), found[14]
         cut = _cut(img, box)
         yaw, blink, smile = (cut is not None and models.read(cut)) or [np.nan] * 3
-        across, down = points[1] - points[0]
-        roll = np.degrees(np.arctan2(down, across))
         vector = [np.nan] * VECTOR
         if models.identify and cut is not None:
             vector = models.identify(pixels, points)
         place = box / [*img.size, *img.size]
-        rows.append([*place, score, yaw, roll, blink, smile, *vector])
+        rows.append([*place, score, yaw, blink, smile, *vector])
     return np.array(rows, np.float32).reshape(-1, len(FACE) + VECTOR).ravel()

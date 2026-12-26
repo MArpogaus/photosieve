@@ -1,5 +1,5 @@
 # %% Description
-"""People: who each face is, from the faces that already have a name.
+"""Names: who each face is, from the faces that already have a name.
 
 A person keeps the name through the shots of a scene. A track holds the faces of
 one person in one scene, so a face from the side gets the name of a clear one.
@@ -10,8 +10,6 @@ from itertools import combinations
 
 import numpy as np
 import pandas as pd
-
-from photosieve.photos import read_faces
 
 # %% Globals
 BOX = ["x", "y", "width", "height"]
@@ -31,7 +29,11 @@ def _overlap(one: np.ndarray, two: np.ndarray) -> np.ndarray:
     )
 
 
-def _match(faces: pd.DataFrame, known: pd.DataFrame, min_overlap: float) -> pd.Series:
+# %% Public functions
+def same_place(
+    faces: pd.DataFrame, known: pd.DataFrame, min_overlap: float
+) -> pd.Series:
+    """Return the person of the named face at the same place, the best overlap first."""
     person = pd.Series(None, index=faces.index, dtype=object)
     of_photo = known.groupby("id").groups
     for photo, rows in faces.groupby("id").groups.items():
@@ -46,11 +48,12 @@ def _match(faces: pd.DataFrame, known: pd.DataFrame, min_overlap: float) -> pd.S
     return person
 
 
-def _tracks(
+def tracks(
     faces: pd.DataFrame, vectors: np.ndarray, min_likeness: float, overlap_weight: float
 ) -> pd.Series:
+    """Return the same number for the faces of one person in one moment."""
     track = pd.Series(range(len(faces)), index=faces.index)
-    for rows in faces.dropna(subset=["scene"]).groupby("scene").groups.values():
+    for rows in faces.groupby("moment").groups.values():
         photo, box = faces.loc[rows, "id"].to_numpy(), faces.loc[rows, BOX].to_numpy()
         likeness = vectors[rows] @ vectors[rows].T + overlap_weight * _overlap(box, box)
         pairs = [
@@ -68,18 +71,21 @@ def _tracks(
     return track
 
 
-def _votes(
-    faces: pd.DataFrame, vectors: np.ndarray, votes: int
+def votes(
+    faces: pd.DataFrame, vectors: np.ndarray, count: int
 ) -> tuple[list[str | None], list[float]]:
+    """Return the person that the ``count`` most similar named faces name, and how sure.
+
+    Each other moment has one vote.
+    """
     track = pd.factorize(faces["track"])[0]
     size = track.max(initial=-1) + 1
     middle = np.zeros((size, vectors.shape[1]), np.float32)
     np.add.at(middle, track, vectors)
     middle /= np.maximum(np.linalg.norm(middle, axis=1, keepdims=True), 1e-12)
-    moment = faces["scene"].where(faces["scene"].notna(), faces["id"]).astype(str)
     known = np.flatnonzero(faces["person"].notna())
     person = faces["person"].to_numpy()[known]
-    moment, group = pd.factorize(moment)[0], np.zeros(size, np.int64)
+    moment, group = pd.factorize(faces["moment"])[0], np.zeros(size, np.int64)
     group[track] = moment
     winner, sure = [None] * size, [0.0] * size
     for start in range(0, size if len(known) else 0, BLOCK):
@@ -89,15 +95,16 @@ def _votes(
         for n, (row, order) in enumerate(zip(likeness, nearest, strict=True), start):
             near = pd.Series(row[order], index=moment[known][order])
             first = (near > 0).to_numpy() & ~near.index.duplicated()
-            voices = near.to_numpy()[first][:votes]
-            table = pd.Series(voices).groupby(person[order][first][:votes])
+            voices = near.to_numpy()[first][:count]
+            table = pd.Series(voices).groupby(person[order][first][:count])
             if len(voices) and table.size()[table.sum().idxmax()] > 1:
                 winner[n] = table.sum().idxmax()
                 sure[n] = float(table.get_group(winner[n]).nlargest(BEST).mean())
     return [winner[t] for t in track], [sure[t] for t in track]
 
 
-def _named(faces: pd.DataFrame, min_likeness: float) -> pd.DataFrame:
+def named(faces: pd.DataFrame, min_likeness: float) -> pd.DataFrame:
+    """Set the person of each face and the source, one person once per photo."""
     names = faces.groupby("track")["person"]
     one, name = names.transform("nunique"), names.transform("first")
     source = pd.Series(None, index=faces.index, dtype=object)
@@ -112,30 +119,3 @@ def _named(faces: pd.DataFrame, min_likeness: float) -> pd.DataFrame:
     twice = order.index[order.duplicated(["id", "person"]) & (order["rank"] > 0)]
     person[twice] = source[twice] = None
     return faces.assign(person=person, source=source)
-
-
-# %% Public functions
-def people(
-    table: pd.DataFrame,
-    known: pd.DataFrame,
-    match: dict[str, float],
-    track: dict[str, float],
-    name: dict[str, float],
-) -> tuple[pd.DataFrame, np.ndarray]:
-    """Return one row per face with its person, and the vectors of the faces.
-
-    ``known`` holds ``id``, a position and ``person`` per named face. ``source`` says
-    how a face got its person: ``known`` from that table, ``scene`` from the other
-    shots, or ``alike`` from similar faces. ``vote`` is the person that the similar
-    faces of other scenes name, with the similarity ``sure``. A track with two known
-    persons gives no name to its other faces.
-    """
-    faces, vectors = read_faces(table["faces"])
-    if len(faces) and np.isnan(vectors).all():
-        raise ValueError("the faces have no vectors, set features.faces.identify")
-    vectors = np.nan_to_num(vectors)
-    faces["scene"] = faces["id"].map(table["scene"])
-    faces["person"] = _match(faces, known, match["min_overlap"])
-    faces["track"] = _tracks(faces, vectors, **track)
-    faces["vote"], faces["sure"] = _votes(faces, vectors, name["votes"])
-    return _named(faces, name["min_likeness"]).drop(columns="scene"), vectors

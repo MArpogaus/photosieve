@@ -8,7 +8,7 @@ photosieve is a command line program for a folder of photos, or for a table
 that names them. Three commands do the main work:
 
 1. `extract` computes the features of each photo once: an embedding, a hash, the
-   sharpness, the exposure, and the eyes and smiles of the faces.
+   sharpness, the exposure, and the faces with their eyes and smiles.
 2. `rate` groups the photos into places, trips, motifs, scenes and duplicates.
    It grades each photo from 0 to 100 and writes one row per photo.
 3. `people` names the faces, from some faces that already have a name.

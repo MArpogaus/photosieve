@@ -14,8 +14,16 @@ import yaml
 from photosieve.config import read_config
 from photosieve.features import FEATURES
 from photosieve.grades import GRADES
-from photosieve.main import compare, extract, faces_to_tsv, fit, rate, save, to_tsv
-from photosieve.people import people
+from photosieve.main import (
+    compare,
+    extract,
+    faces_to_tsv,
+    fit,
+    people,
+    rate,
+    save,
+    to_tsv,
+)
 from photosieve.photos import read_known, read_photos
 from photosieve.store import open_store
 

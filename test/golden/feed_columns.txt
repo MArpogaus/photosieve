@@ -1,8 +1,0 @@
-result
-view
-rank
-fileid
-keeper
-etag
-keeper_etag
-taken

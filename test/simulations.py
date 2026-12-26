@@ -24,8 +24,10 @@ PREVIEW_W, PREVIEW_H = 96, 72
 UTC_OFFSET_S = 3600
 BLUR_LEVELS = (0, 1, 2, 3)
 HOME = (50.0, 10.0)
-HOME_PLACE = "Home town"
 FIRST_FILEID = 100
+COLUMNS = [
+    "id", "version", "path", "taken", "lat", "lon", "width", "height", "liked"
+]  # fmt: skip
 
 
 # %% Private helpers
@@ -85,8 +87,6 @@ def _plan_trips(rng: np.random.Generator, year: int, n: int) -> list[dict]:
                 "days": days,
                 "lat": lat,
                 "lon": lon,
-                "place": f"Trip town {year}-{i}",
-                "country": "Homeland" if i % 2 else "Farland",
             }
         )
     return plan
@@ -154,8 +154,6 @@ def _trip_record(trip: dict) -> dict:
     return {
         "start": day.isoformat(),
         "days": trip["days"],
-        "place": trip["place"],
-        "country": trip["country"],
     }
 
 
@@ -166,18 +164,17 @@ def _position(
     gps_share: float,
 ) -> tuple:
     if not plan:
-        return "", "", "", ""
+        return "", ""
     trip = _trip_at(plan, local_epoch)
     if trip is not None:
         lat, lon = trip["lat"], trip["lon"]
-        place, country = trip["place"], trip["country"]
     elif trip_rng.uniform() < gps_share:
-        (lat, lon), place, country = HOME, HOME_PLACE, "Homeland"
+        lat, lon = HOME
     else:
-        return "", "", "", ""
+        return "", ""
     lat = round(lat + trip_rng.normal(0, 0.01), 6)
     lon = round(lon + trip_rng.normal(0, 0.01), 6)
-    return lat, lon, place, country
+    return lat, lon
 
 
 def _save_preview(previews: Path, fileid: int, pixels: np.ndarray) -> str:
@@ -199,20 +196,23 @@ def _photo_row(
     rel = _save_preview(previews, fileid, pixels) if u >= missing_share else ""
     epoch = int(t)
     local = datetime.fromtimestamp(epoch + UTC_OFFSET_S, tz=UTC)
-    lat, lon, place, country = position
+    lat, lon = position
     return [
         fileid,
         hashlib.md5(f"{seed}:{fileid}".encode()).hexdigest(),
-        local.year,
+        f"previews/{rel}" if rel else "",
         local.strftime("%Y-%m-%d %H:%M:%S"),
-        epoch, 4000, 3000, lat, lon,
-        "t" if favorite else "f",
-        rel, 0, 0, place, "t", "f", country, "[]",
-    ]  # fmt: skip
+        lat,
+        lon,
+        4000,
+        3000,
+        int(favorite),
+    ]
 
 
-def _write_manifest(path: Path, rows: list[list]) -> None:
-    path.write_text("".join("\t".join(str(v) for v in row) + "\n" for row in rows))
+def _write_table(path: Path, rows: list[list]) -> None:
+    lines = [COLUMNS, *rows]
+    path.write_text("".join("\t".join(str(v) for v in row) + "\n" for row in lines))
 
 
 # %% Public functions
@@ -238,7 +238,7 @@ def warm_taste(
     trips_per_year: int = 0,
     gps_share: float = 0.9,
 ) -> dict:
-    """Write a manifest, previews and ``truth.json`` with a planted taste.
+    """Write a photo table, previews and ``truth.json`` with a planted taste.
 
     With ``trips_per_year`` above 0, photos get positions: near ``HOME``,
     or at the destination of a planted trip on its days. Trips add 1 to 3
@@ -248,7 +248,7 @@ def warm_taste(
     Parameters
     ----------
     outdir : Path
-        Gets ``manifest.tsv``, ``previews/`` and ``truth.json``.
+        Gets ``photos.tsv``, ``previews/`` and ``truth.json``.
     seed : int, optional
         Random seed, by default 0.
     years : tuple[int, ...], optional
@@ -291,7 +291,7 @@ def warm_taste(
             )
             moment_of[fileid] = moment_id
     outdir.mkdir(parents=True, exist_ok=True)
-    _write_manifest(outdir / "manifest.tsv", rows)
+    _write_table(outdir / "photos.tsv", rows)
     truth = {
         "generator": "warm_taste",
         "seed": seed,

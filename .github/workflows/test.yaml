@@ -4,15 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-  schedule:
-  - cron: 17 3 * * *
 
 permissions:
   contents: read
 
 jobs:
-  fast:
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+  test:
     strategy:
       matrix:
         python-version: ['3.12', '3.13', '3.14']
@@ -28,21 +25,5 @@ jobs:
         require-checksums: true
         enable-cache: false
         python-version: ${{ matrix.python-version }}
-    - run: uv sync --frozen --extra test
-    - run: uv run --no-sync pytest -m "not slow"
-  full:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      with:
-        version: 0.11.32
-        require-checksums: true
-        enable-cache: false
-        python-version: '3.14'
     - run: uv sync --frozen --extra test
     - run: uv run --no-sync pytest

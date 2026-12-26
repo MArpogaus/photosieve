@@ -1,73 +1,63 @@
-"""Shared fixtures: one synthetic library per test worker."""
+"""Shared fixtures: one synthetic library and its rated table per worker."""
 
-import shutil
+import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 import simulations
-import yaml
 
-from photosieve import data, features, index, run
+from photosieve.features import FEATURES, embedding
+from photosieve.main import extract, rate, read_config
+from photosieve.photos import read_photos
+from photosieve.store import open_store
 
-REPO = Path(__file__).resolve().parents[1]
-SEED = 0
-MODEL = index.Model("", 1)
-FEATURES = {"embedder": "thumb", "model_sha256": "", "features_version": 1}
+THUMB = 12
 
 
-def variant(name: str) -> dict:
-    """Load ``params/<name>.yaml`` of the repository."""
-    return yaml.safe_load((REPO / "params" / f"{name}.yaml").read_text())
+def thumb(pixels: np.ndarray) -> np.ndarray:
+    """Stand in for the vision model: the colors of a small picture."""
+    step = embedding.SIZE // THUMB
+    small = pixels[0, :, step // 2 :: step, step // 2 :: step]
+    return small.reshape(1, -1) + 0.3
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_models() -> Iterator[None]:
+    """Replace the features that need a model file."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            embedding, "load", lambda weights: lambda p: embedding.embedding(p, thumb)
+        )
+        patch.setattr(FEATURES["faces"], "load", lambda model: lambda p: [])
+        yield
 
 
 @pytest.fixture(scope="session")
 def library(tmp_path_factory) -> tuple[Path, dict]:
-    """Synthetic library ``warm_taste`` with seed 0 and its truth."""
+    """Synthetic library with 3 trips per year, and its truth."""
     path = tmp_path_factory.mktemp("library")
-    truth = simulations.warm_taste(path, seed=SEED)
-    return path, truth
-
-
-def _build_state(lib: Path, root: Path) -> Path:
-    (root / "export").mkdir(parents=True)
-    shutil.copy(lib / "manifest.tsv", root / "export" / "manifest.tsv")
-    manifest = data.read_manifest(root / "export" / "manifest.tsv")
-    feats = {**FEATURES, "previews": lib / "previews"}
-    run.index_photos(manifest, feats, root, None, features.ThumbEmbedder)
-    return root
-
-
-def load_years(root: Path) -> dict[int, data.YearData]:
-    """Load each year of the manifest in the state directory ``root``."""
-    manifest = data.read_manifest(root / "export" / "manifest.tsv")
-    return {
-        int(y): index.load_year(root, manifest, int(y), MODEL)
-        for y in sorted(manifest["year"].unique())
-    }
+    return path, simulations.warm_taste(path, trips_per_year=3)
 
 
 @pytest.fixture(scope="session")
-def state(library, tmp_path_factory) -> Path:
-    """Pipeline state with the manifest and an index of all years."""
-    lib, _ = library
-    return _build_state(lib, tmp_path_factory.mktemp("state"))
+def photos(library) -> pd.DataFrame:
+    """The photo table of the library."""
+    return read_photos(library[0] / "photos.tsv")
 
 
 @pytest.fixture(scope="session")
-def trip_library(tmp_path_factory) -> tuple[Path, dict]:
-    """Synthetic library with 3 planted trips per year and its truth."""
-    path = tmp_path_factory.mktemp("trip_library")
-    return path, simulations.warm_taste(path, seed=SEED, trips_per_year=3)
+def store(library, photos) -> Iterator[sqlite3.Connection]:
+    """A store with all features of the library."""
+    con = open_store(library[0] / "store.sqlite")
+    extract(photos, con, list(FEATURES), read_config(None))
+    yield con
+    con.close()
 
 
 @pytest.fixture(scope="session")
-def trip_years(trip_library, tmp_path_factory) -> dict[int, data.YearData]:
-    """All years of the library with trips, loaded."""
-    lib, _ = trip_library
-    return load_years(_build_state(lib, tmp_path_factory.mktemp("trip_state")))
-
-
-@pytest.fixture(scope="session")
-def years(state) -> dict[int, data.YearData]:
-    """All synthetic years, loaded."""
-    return load_years(state)
+def rated(photos, store) -> pd.DataFrame:
+    """The library with its groups and grades."""
+    return rate(photos, store, read_config(None), None)

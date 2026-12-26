@@ -1,0 +1,137 @@
+# %% Description
+"""Photos: the table of the photos and their pixels.
+
+A folder or a table with a header names the photos. Only ``path`` must be
+there. A photo without a capture time takes its ``day`` from its file name.
+"""
+
+# %% Imports
+import csv
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+import pandas as pd
+from PIL import ExifTags, Image, ImageOps
+
+# %% Globals
+DEFAULTS = {
+    "id": "",
+    "version": "",
+    "name": "",
+    "taken": "",
+    "lat": "",
+    "lon": "",
+    "width": "",
+    "height": "",
+    "own": "1",
+    "faces": "",
+    "liked": "0",
+}
+NUMBERS = ("lat", "lon", "width", "height")
+FLAGS = {"1": True, "0": False}
+NAME_DATE = (
+    r"(?<!\d)((?:19|20)\d\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?!\d)"
+)
+DEGREES = np.array([1, 1 / 60, 1 / 3600])
+
+
+# %% Classes
+class Photo(NamedTuple):
+    """What a feature reads: the file, its version and the face positions."""
+
+    id: object
+    version: str
+    path: str
+    faces: str = ""
+
+
+# %% Private helpers
+def _degrees(gps: dict, value: int, ref: int, negative: str) -> str:
+    if value not in gps:
+        return ""
+    sign = -1 if gps.get(ref) == negative else 1
+    return str(sign * float(np.dot([float(v) for v in gps[value]], DEGREES)))
+
+
+def _exif(path: Path) -> dict[str, str]:
+    try:
+        with Image.open(path) as img:
+            exif, size = img.getexif(), img.size
+    except OSError:
+        return {}
+    taken = exif.get_ifd(ExifTags.IFD.Exif).get(ExifTags.Base.DateTimeOriginal, "")
+    gps = exif.get_ifd(ExifTags.IFD.GPSInfo)
+    tag = ExifTags.GPS
+    time = pd.to_datetime(str(taken), format="%Y:%m:%d %H:%M:%S", errors="coerce")
+    return {
+        "taken": "" if pd.isna(time) else str(time),
+        "lat": _degrees(gps, tag.GPSLatitude, tag.GPSLatitudeRef, "S"),
+        "lon": _degrees(gps, tag.GPSLongitude, tag.GPSLongitudeRef, "W"),
+        "width": str(size[0]),
+        "height": str(size[1]),
+    }
+
+
+def _read_folder(folder: Path) -> pd.DataFrame:
+    known = Image.registered_extensions()
+    files = sorted(p for p in folder.rglob("*") if p.suffix.lower() in known)
+    rows = [
+        {**DEFAULTS, "path": str(p), "version": str(p.stat().st_mtime_ns), **_exif(p)}
+        for p in files
+    ]
+    return pd.DataFrame(rows, columns=["path", *DEFAULTS])
+
+
+def _read_table(path: Path) -> pd.DataFrame:
+    raw = pd.read_csv(
+        path, sep="\t", dtype=str, keep_default_na=False, quoting=csv.QUOTE_NONE
+    )
+    if "path" not in raw:
+        raise ValueError(f"{path}: the column path is missing")
+    raw["path"] = [str(path.parent / p) if p else "" for p in raw["path"]]
+    return raw.assign(**{c: v for c, v in DEFAULTS.items() if c not in raw})
+
+
+def _ids(raw: pd.DataFrame) -> pd.Series:
+    ids = raw["id"].where(raw["id"] != "", raw["path"])
+    if ids.duplicated().any():
+        raise ValueError("two photos have the same id")
+    return ids.astype("int64") if ids.str.fullmatch(r"\d{1,18}").all() else ids
+
+
+def _flag(column: pd.Series) -> pd.Series:
+    if not column.isin(list(FLAGS)).all():
+        raise ValueError(f"the column {column.name} must hold 1 or 0")
+    return column.map(FLAGS).astype(bool)
+
+
+# %% Public functions
+def read_photos(source: Path) -> pd.DataFrame:
+    """Return one row per photo of a folder or a table, the index is the id.
+
+    A relative ``path`` starts at the folder of the table. ``taken`` is the local
+    time and ``day`` its date. Without ``taken``, the date in ``name`` gives
+    ``day``. Unknown values are missing, and unknown columns stay out.
+    """
+    raw = _read_folder(source) if source.is_dir() else _read_table(source)
+    name = raw["name"].where(raw["name"] != "", raw["path"].map(lambda p: Path(p).name))
+    taken = pd.to_datetime(raw["taken"].replace("", None), format="ISO8601")
+    parts = name.str.extract(NAME_DATE)
+    named = pd.to_datetime(parts[0] + parts[1] + parts[2], errors="coerce")
+    table = raw[["path", "version", "faces"]].assign(
+        id=_ids(raw),
+        taken=taken,
+        day=taken.dt.normalize().fillna(named),
+        own=_flag(raw["own"]),
+        liked=_flag(raw["liked"]),
+        **{c: pd.to_numeric(raw[c].replace("", None)).astype(float) for c in NUMBERS},
+    )
+    return table.set_index("id").sort_index()
+
+
+def read_image(path: str, size: int) -> Image.Image:
+    """Return the upright RGB picture, decoded near ``size`` pixels or larger."""
+    with Image.open(path) as img:
+        img.draft("RGB", (size, size))
+        return ImageOps.exif_transpose(img).convert("RGB")

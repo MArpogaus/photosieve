@@ -17,8 +17,7 @@ repos:
   - id: check-yaml
   - id: end-of-file-fixer
   - id: mixed-line-ending
-  - exclude: ^test/golden/manifest\.tsv$
-    id: trailing-whitespace
+  - id: trailing-whitespace
 - repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
   rev: 4380fbb73a154b5f5624794c1c78d9719ccc860f  # frozen: v2.16.0
   hooks:
@@ -58,10 +57,10 @@ repos:
   - alias: complexipy-src
     args:
     - --max-complexity-allowed
-    - '15'
+    - '10'
     files: ^src/
     id: complexipy
-    name: complexipy (src, max 15)
+    name: complexipy (src, max 10)
   - alias: complexipy-test
     args:
     - --max-complexity-allowed
@@ -84,11 +83,6 @@ repos:
   - args:
     - --check
     id: uv-lock
-- repo: https://github.com/shellcheck-py/shellcheck-py
-  rev: 745eface02aef23e168a8afb6b5737818efbea95  # frozen: v0.11.0.1
-  hooks:
-  - files: ^entrypoint\.sh$
-    id: shellcheck
 - repo: https://github.com/errata-ai/vale
   rev: e2d4374b1c66c8a1dd6d912bebc135040d8833fa  # frozen: v3.26.0
   hooks:
@@ -117,14 +111,14 @@ repos:
     - python
   - additional_dependencies:
     - pylint==4.0.10
-    entry: pylint --disable=all --enable=duplicate-code,too-many-lines --min-similarity-lines=8 --max-module-lines=1250 --score=n src
+    entry: pylint --disable=all --enable=duplicate-code,too-many-lines --min-similarity-lines=8 --max-module-lines=250 --score=n src
     files: ^src/.*\.py$
     id: pylint-size
     language: python
-    name: no duplicated code and no module over 1250 lines
+    name: no duplicated code and no module over 250 lines
     pass_filenames: false
   - entry: '(^|\s)#(?! (frozen: )?v?\d+\.\d+\.\d+(\.\d+)?$)'
-    files: ^(pyproject\.toml|\.pre-commit-config\.yaml|Containerfile|\.(container|docker)ignore|params\.yaml|params/.*\.yaml|\.github/.*\.ya?ml)$
+    files: ^(pyproject\.toml|\.pre-commit-config\.yaml|Containerfile|\.(container|docker)ignore|src/photosieve/config\.yaml|\.github/.*\.ya?ml)$
     id: no-config-comments
     language: pygrep
     name: config files carry no comments

@@ -18,17 +18,20 @@ classifiers = [
   "Programming Language :: Python :: 3.14"
 ]
 dependencies = [
+  "mediapipe>=1.5",
   "numpy>=2.0",
+  "opencv-contrib-python-headless>=5.1",
   "pandas>=2.2",
   "pillow>=10.0",
   "pyyaml>=6.0",
   "safetensors>=0.4",
   "scikit-learn>=1.10",
+  "scipy>=1.15",
   "timm>=1.0.15",
   "torch>=2.4",
   "torchvision>=0.19"
 ]
-description = "Photo suggestions for a Nextcloud photo library, learned from the favorites"
+description = "Extract features of photos, group the photos and grade them"
 dynamic = ["version"]
 license = { text = "MIT" }
 name = "photosieve"
@@ -47,6 +50,9 @@ test = [
   "pytest-xdist"
 ]
 
+[project.scripts]
+photosieve = "photosieve.cli:main"
+
 [project.urls]
 Changelog = "https://github.com/MArpogaus/photosieve/blob/dev/CHANGELOG.md"
 Issues = "https://github.com/MArpogaus/photosieve/issues"
@@ -64,7 +70,6 @@ version_scheme = "pep440"
 [tool.pytest.ini_options]
 addopts = ["-v", "--tb=short", "-n", "auto", "--dist=loadfile"]
 env = ["OMP_NUM_THREADS=1"]
-markers = ["slow: trains or fits; CI runs it nightly only"]
 testpaths = ["test"]
 
 [tool.ruff]
@@ -74,6 +79,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 extend-select = [
+  "ANN",
   "I",
   "E",
   "D",
@@ -94,6 +100,7 @@ extend-select = [
   "ISC",
   "LOG",
   "PIE",
+  "PLR0915",
   "PLW1641",
   "PTH",
   "RET"
@@ -107,19 +114,28 @@ ignore = [
 ]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 12
+max-complexity = 8
 
 [tool.ruff.lint.per-file-ignores]
-"test/*" = ["D103", "D205", "D401"]
+"test/*" = ["ANN", "D103", "D205", "D401"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
+
+[tool.ruff.lint.pylint]
+max-statements = 40
+
+[tool.setuptools.package-data]
+photosieve = ["config.yaml"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools_scm]
 local_scheme = "no-local-version"
+
+[tool.uv]
+override-dependencies = ["opencv-contrib-python; sys_platform == 'never'"]
 
 [[tool.uv.index]]
 explicit = true

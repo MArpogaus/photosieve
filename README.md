@@ -4,50 +4,50 @@
 
 ## About The Project
 
-Each night the engine makes the feed of each user. The feed suggests
-photos for each year, trip and place of the library, and for people. The
-suggestions learn from the favorites, the photos that the user likes.
-The engine never changes a favorite.
+photosieve is a command line program for a folder of photos, or for a table
+that names them. It works in two steps:
 
-- The engine (`src/photosieve`) runs in a
-  container without network or capabilities. It embeds the 1024 previews
-  with the SigLIP 2 vision tower and groups the shots of one moment into bursts. After a
-  passed taste check, it trains a logistic regression on earlier favorites.
-  It also finds the trips and places from the GPS positions.
-- The target `feed` makes the results of the scopes of one user, each
-  night. There is one result per year, trip, place and group of people,
-  and one of the whole library. Each result has the picks and the best
-  photo of each motive. The library also has the delete candidates. Each
-  user sets the scopes in `scopes.yaml`.
+1. `extract` reads each photo once and stores its features: an embedding, a
+   hash, the sharpness, the exposure, and the eyes and smiles of the faces.
+2. `rate` groups the photos into places, trips, motifs, scenes and duplicates.
+   It grades each photo from 0 to 100 and writes one row per photo.
 
-The Nextcloud side is in the repository
-[rueckschau](https://github.com/MArpogaus/rueckschau). It holds the
-export query, the host scripts and units, and the app. The app shows the
-feed of each user.
+A config file holds the limits and weights. A new weight needs only
+`rate`, which takes minutes. The photos never leave the machine, and
+photosieve never changes them.
 
-The design and its options are in
-[docs/design.md](https://github.com/MArpogaus/photosieve/blob/main/docs/design.md),
-the next steps and the feature backlog in
-[docs/backlog.md](https://github.com/MArpogaus/photosieve/blob/main/docs/backlog.md).
+The app [rueckschau](https://github.com/MArpogaus/rueckschau) shows the result in
+Nextcloud. The design and its reasons are in
+[docs/design.md](https://github.com/MArpogaus/photosieve/blob/main/docs/design.md).
 
 ## Getting Started
 
 ### Installation
 
-CI builds and signs the image `ghcr.io/marpogaus/photosieve`.
-The host needs the one-time setup in docs/operations.md. The
-development setup is in
+CI builds and signs the image `ghcr.io/marpogaus/photosieve`. It holds the
+two models. The development setup is in
 [CONTRIBUTING.md](https://github.com/MArpogaus/photosieve/blob/main/CONTRIBUTING.md).
 
 ### Usage
 
-The units of rueckschau run the index and the feed each night. Each
-week the feed runs the taste check on the years with 50 or more
-favorites. It shows whether the taste model beats the quality score on
-your favorites. After a pass, the feed ranks with the taste model; else
-it ranks with the quality score. The setup, the taste check and the
-logs are in
-[docs/operations.md](https://github.com/MArpogaus/photosieve/blob/main/docs/operations.md).
+```
+photosieve extract PHOTOS                        compute the missing features
+photosieve rate    PHOTOS --out grades.tsv       write the groups and grades
+photosieve compare PHOTOS                        test the grades on your favorites
+photosieve fit     PHOTOS --out taste.json       learn your taste from your favorites
+```
+
+`PHOTOS` is a folder or a table. `--store` names the file of the features and
+`--config` a file with your own limits and weights. With `--taste taste.json`,
+`rate` also grades by your taste.
+
+An own grade needs three lines in the config file:
+
+```yaml
+weighted:
+  portrait:
+    weights: {smile: 2, eyes: 2, sharpness: 1}
+```
 
 ## Contributing
 
@@ -62,7 +62,7 @@ This project was developed with the help of LLM coding assistants. The authors r
 
 Distributed under the [MIT
 License](https://github.com/MArpogaus/photosieve/blob/main/LICENSE).
-The bundled SigLIP 2 weights are Apache-2.0.
+The SigLIP 2 weights and the MediaPipe face model in the image are Apache-2.0.
 
 ## Contact
 

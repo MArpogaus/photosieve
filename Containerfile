@@ -18,6 +18,12 @@ RUN python -c 'import sys, urllib.request; urllib.request.urlretrieve(*sys.argv[
 	&& echo "${MODEL_SHA256}  /tmp/model.safetensors" | sha256sum -c - \
 	&& install -D -m 0644 /tmp/model.safetensors \
 		/opt/photosieve/models/siglip2-b16-v2-webli.safetensors
+ARG FACE_SHA256=64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+RUN python -c 'import sys, urllib.request; urllib.request.urlretrieve(*sys.argv[1:])' \
+	https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task \
+	/tmp/face_landmarker.task \
+	&& echo "${FACE_SHA256}  /tmp/face_landmarker.task" | sha256sum -c - \
+	&& install -m 0644 /tmp/face_landmarker.task /opt/photosieve/models/
 COPY README.md LICENSE ./
 COPY src ./src
 ARG VERSION=0.0.0
@@ -27,12 +33,15 @@ RUN SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION#v} uv build --wheel --no-build-isol
 FROM docker.io/library/python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 LABEL org.opencontainers.image.source="https://github.com/MArpogaus/photosieve" \
 	org.opencontainers.image.title="photosieve" \
-	org.opencontainers.image.description="photosieve: photo suggestions for Nextcloud" \
+	org.opencontainers.image.description="photosieve: group and grade photos" \
 	org.opencontainers.image.licenses="MIT"
 ENV PATH=/opt/photosieve/venv/bin:$PATH \
 	PYTHONDONTWRITEBYTECODE=1 \
 	PYTHONUNBUFFERED=1
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends libegl1 libgles2 \
+	&& rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/photosieve /opt/photosieve
-COPY scopes.yaml entrypoint.sh /opt/photosieve/
-COPY params /opt/photosieve/params
-ENTRYPOINT ["/opt/photosieve/entrypoint.sh"]
+RUN photosieve --help >/dev/null \
+	&& python -c 'from photosieve.features import embedding, faces; from photosieve.main import read_config; c = read_config(None)["features"]; embedding.load(**c["embedding"]); faces.load(**c["faces"])'
+ENTRYPOINT ["photosieve"]

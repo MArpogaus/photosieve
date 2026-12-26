@@ -1,0 +1,51 @@
+features:
+  embedding:
+    weights: /opt/photosieve/models/siglip2-b16-v2-webli.safetensors
+  faces:
+    model: /opt/photosieve/models/face_landmarker.task
+groups:
+  place:
+    radius_km: 10
+  trip:
+    regular_months: 6
+    main_share: 0.8
+    near_km: 50
+    max_gap_days: 14
+    min_photos: 20
+  motif:
+    min_cos: 0.9
+    link_cos: 0.95
+  scene:
+    gap_s: 30
+    max_hamming: 8
+    min_cos: 0.95
+  duplicate:
+    max_hamming: 4
+    min_cos: 0.98
+    max_aspect: 0.01
+    gap_s: 2
+grades:
+  eyes:
+    max_blink: 0.5
+    min_smile: 0.75
+  smile:
+    min_smile: 0.75
+weighted:
+  quality:
+    weights:
+      sharpness: 1
+      exposure: 1
+  shot:
+    within: scene
+    weights:
+      quality: 1
+      eyes: 1
+      smile: 1
+  best:
+    weights:
+      quality: 1
+      taste: 1
+fit:
+  min_liked: 50
+  min_years: 3
+  min_gain: 0.1

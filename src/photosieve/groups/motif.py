@@ -87,4 +87,5 @@ def motif(table: pd.DataFrame, min_cos: float, link_cos: float) -> pd.Series:
         joins = away <= 1 - link_cos + ROUNDING
         bare, others = known.index[~dated], known.index[dated]
         label[bare[joins]] = label[others[row[joins]]].to_numpy()
+        label[known.index] = known.index.to_series().groupby(label).transform("min")
     return label

@@ -167,3 +167,33 @@ def test_compare_needs_a_liked_photo(photos, store, tmp_path, capsys, library):
     given = [str(table), "--store", str(library[0] / "store.sqlite")]
     assert cli(["compare", *given]) == 1
     assert "column liked" in capsys.readouterr().err
+
+
+def test_a_tiny_picture_does_not_stop_the_others(tmp_path):
+    for size in (2, 90, 91):
+        Image.new("RGB", (size, size)).save(tmp_path / f"{size}.png")
+    given = [str(tmp_path), "--store", str(tmp_path / "store"), "--features"]
+    assert cli(["extract", *given, "sharpness"]) == 0
+    values = open_store(tmp_path / "store").execute("SELECT id FROM feature").fetchall()
+    assert sorted(values) == [("90.png",), ("91.png",)]
+
+
+def test_extract_starts_with_the_newest_photos(photos, tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        FEATURES["exposure"], "load", lambda: lambda p: seen.append(p.id) or 1
+    )
+    extract(photos, open_store(tmp_path / "s"), ["exposure"], read_config(None))
+    assert photos["day"][seen].is_monotonic_decreasing
+
+
+def test_fit_deletes_a_model_that_no_longer_wins(library, store, tmp_path):
+    out = tmp_path / "taste.json"
+    out.write_text("old")
+    given = [
+        str(library[0] / "photos.tsv"),
+        "--store",
+        str(library[0] / "store.sqlite"),
+    ]
+    assert cli(["fit", *given, "--out", str(out)]) == 0
+    assert not out.exists()

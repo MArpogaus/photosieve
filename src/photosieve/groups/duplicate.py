@@ -16,12 +16,16 @@ BLOCK = 1000
 
 
 # %% Private helpers
-def _pairs(dhash: np.ndarray, max_hamming: int) -> np.ndarray:
+def _pairs(
+    dhash: np.ndarray, emb: np.ndarray, max_hamming: int, min_cos: float
+) -> np.ndarray:
     found = [np.zeros((2, 0), np.int64)]
     for start in range(0, len(dhash), BLOCK):
         ahead = dhash[start:]
         near = np.bitwise_count(ahead[:BLOCK, None] ^ ahead[None]) <= max_hamming
-        found.append(np.stack(np.nonzero(np.triu(near, 1))) + start)
+        first, second = np.stack(np.nonzero(np.triu(near, 1))) + start
+        same = np.einsum("ij,ij->i", emb[first], emb[second]) >= min_cos
+        found.append(np.stack([first[same], second[same]]))
     return np.concatenate(found, axis=1)
 
 
@@ -60,11 +64,9 @@ def duplicate(
     )
     emb = np.stack(rank["embedding"])
     aspect = np.log((rank["width"] / rank["height"]).to_numpy(float))
-    first, second = _pairs(
-        rank["dhash"].to_numpy(np.int64).view(np.uint64), max_hamming
-    )
-    same = np.einsum("ij,ij->i", emb[first], emb[second]) >= min_cos
-    same &= ~(np.abs(aspect[first] - aspect[second]) > max_aspect)
+    dhash = rank["dhash"].to_numpy(np.int64).view(np.uint64)
+    first, second = _pairs(dhash, emb, max_hamming, min_cos)
+    same = ~(np.abs(aspect[first] - aspect[second]) > max_aspect)
     same &= rank["own"].to_numpy()[first]
     original = np.full(len(rank), -1)
     for a, b in zip(first[same], second[same], strict=True):

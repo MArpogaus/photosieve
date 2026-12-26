@@ -23,6 +23,8 @@ def load() -> Callable[[Photo], float]:
 def sharpness(photo: Photo) -> float:
     """Return the sharpness of a photo; higher is sharper."""
     gray = read_gray(photo.path, SIZE)
+    if min(gray.shape) < 3:
+        raise ValueError("the picture is too small")
     edges = 4 * gray[1:-1, 1:-1]
     edges -= gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:]
     return float(np.log(edges.var() + 1e-8))

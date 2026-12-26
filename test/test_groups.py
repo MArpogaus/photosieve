@@ -36,6 +36,11 @@ def test_scene_stays_inside_a_motif_and_needs_a_time():
     assert _labels(_group("scene", rows)) == [1, 2, None]
 
 
+def test_scene_goes_on_behind_a_shot_of_another_phone():
+    rows = [_shot(0, 0), _shot(1, 80, motif=2, dhash=-1), _shot(2, 0)]
+    assert _labels(_group("scene", rows)) == [1, 2, 1]
+
+
 def test_motif_joins_look_alikes_of_a_day_and_near_copies_of_other_days():
     day = 86400
     rows = [_shot(0, 0), _shot(3600, 20), _shot(day, 21), _shot(2 * day, 80)]
@@ -223,3 +228,34 @@ def test_two_trips_of_one_day_have_two_names():
     ]
     found = _trips([r for r in _year(set()) if r["taken"].date() != day.date()] + rows)
     assert set(found["trip"].dropna()) == {"2020-02-03", "2020-02-03-2"}
+
+
+def test_a_label_is_the_smallest_id_of_its_group(rated):
+    undated = rated.index % 10 == 0
+    table = rated.assign(
+        day=rated["day"].mask(undated), taken=rated["taken"].mask(undated)
+    )
+    for name in ("motif", "scene"):
+        label = GROUPS[name](table, **CONFIG[name]).dropna()
+        first = label.index.to_series().groupby(label).transform("min")
+        assert (label == first).all()
+
+
+def test_undated_photos_that_stay_apart_get_their_own_label():
+    rows = [{"embedding": vector(0)}, {"embedding": vector(8)}, _shot(0, -17)]
+    assert _labels(_group("motif", rows)) == [1, 2, 1]
+
+
+def test_place_belongs_to_the_own_photos():
+    spots = [(50.0, False), (50.0, True), (50.0, True), (51.0, False)]
+    rows = [
+        {"taken": pd.Timestamp("2020-01-01"), "lat": lat, "lon": 10.0, "own": own}
+        for lat, own in spots
+    ]
+    assert _labels(_group("place", rows)) == [2, 2, 2, None]
+
+
+def test_one_day_at_one_place_is_no_trip():
+    rows = [r for r in _year({30}) if r["lat"] == HOME[0]]
+    away = [r for r in _year({30}) if r["lat"] == AWAY[0]] * 3
+    assert _trips(rows + away)["trip"].isna().all()

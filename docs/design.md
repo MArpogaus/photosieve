@@ -51,7 +51,7 @@ with `-2` for a second trip that starts on that day.
 | `trip` | a run of own photos away from the places of everyday life; it spans a night or has no main place |
 | `trip_source` | `time`, or `name` when only the file name gives the day |
 | `motif` | photos of one day, or of one month of a trip, that all look alike; near copies of other days of the year join |
-| `scene` | look-alike shots of one motif within `gap_s` seconds of each other |
+| `scene` | look-alike shots of one motif, each within `gap_s` seconds of the one before |
 | `duplicate` | the `id` of the original; empty for an original |
 | `duplicate_source` | `time` (same moment), `undated` or `other` |
 

@@ -2,6 +2,7 @@
 """Main: extract features, rate photos, fit the taste and compare grades."""
 
 # %% Imports
+import base64
 import sqlite3
 import sys
 import time
@@ -189,3 +190,13 @@ def to_tsv(table: pd.DataFrame) -> str:
     """Return the version, the groups and the grades of each photo as text."""
     hidden = ({*COLUMNS, *FEATURES} - {*GRADES, "version"}) & set(table)
     return table.drop(columns=hidden).to_csv(sep="\t", float_format="%.1f")
+
+
+def faces_to_tsv(faces: pd.DataFrame, vectors: np.ndarray) -> str:
+    """Return one line per face.
+
+    ``vector`` is base64 of little-endian floats, and empty when the face has none.
+    """
+    raw = vectors.astype("<f4")
+    text = [base64.b64encode(v.tobytes()).decode() if v.any() else "" for v in raw]
+    return faces.assign(vector=text).to_csv(sep="\t", index=False, float_format="%.4f")

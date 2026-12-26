@@ -34,6 +34,15 @@ grades:
   smile:
     min_smile: 0.75
     min_size: 0.33
+people:
+  match:
+    min_overlap: 0.4
+  track:
+    min_likeness: 0.4
+    overlap_weight: 0.2
+  name:
+    votes: 5
+    min_likeness: 0.5
 weighted:
   quality:
     weights:

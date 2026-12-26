@@ -178,6 +178,19 @@ def read_gray(path: str, size: int) -> np.ndarray:
     return np.asarray(img, np.float32) / 255 @ LUMA
 
 
+def read_known(path: Path) -> pd.DataFrame:
+    """Return the faces with a name: ``id``, a position as shares and ``person``."""
+    raw = _flat(path)
+    if missing := {"id", *FACE[:4], "person"} - set(raw):
+        raise ValueError(f"{path}: these columns are missing: {sorted(missing)}")
+    known = raw[["person"]].assign(
+        id=_ids(raw), **{c: _number(raw[c]) for c in FACE[:4]}
+    )
+    if known.isna().any(axis=None) or (known["person"] == "").any():
+        raise ValueError(f"{path}: a face has no position or no person")
+    return known
+
+
 def read_faces(faces: pd.Series) -> tuple[pd.DataFrame, np.ndarray]:
     """Return a table with one row per face, and the vectors of the faces.
 

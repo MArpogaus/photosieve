@@ -1,5 +1,5 @@
 # %% Description
-"""Command line: the arguments of the four commands."""
+"""Command line: the arguments of the commands."""
 
 # %% Imports
 import argparse
@@ -14,8 +14,9 @@ import yaml
 from photosieve.config import read_config
 from photosieve.features import FEATURES
 from photosieve.grades import GRADES
-from photosieve.main import compare, extract, fit, rate, save, to_tsv
-from photosieve.photos import read_photos
+from photosieve.main import compare, extract, faces_to_tsv, fit, rate, save, to_tsv
+from photosieve.people import people
+from photosieve.photos import read_known, read_photos
 from photosieve.store import open_store
 
 
@@ -53,6 +54,14 @@ def _rate(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
     print(f"rate: {len(table)} photos, {graded} with a quality grade")
 
 
+def _people(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
+    known = read_known(args.known)
+    faces, vectors = people(_rated(photos, args, config), known, **config["people"])
+    save(faces_to_tsv(faces, vectors), args.out)
+    count = faces["source"].value_counts().to_dict()
+    print(f"people: {len(faces)} faces, {len(known)} known, named by {count}")
+
+
 def _fit(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
     model, report = fit(_rated(photos, args, config), **config["fit"]["taste"])
     print(report.to_string(index=False) if len(report) else "fit: too few liked photos")
@@ -75,6 +84,7 @@ def _compare(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> No
 COMMANDS = {
     "extract": (_extract, "compute the missing features of the photos"),
     "rate": (_rate, "write the groups and the grades of each photo"),
+    "people": (_people, "name the faces like the faces that have a name"),
     "fit": (_fit, "learn your taste; keep --out only when it beats the quality"),
     "compare": (_compare, "count how often each grade finds the liked shot of a scene"),
 }
@@ -104,7 +114,13 @@ def _parser() -> argparse.ArgumentParser:
         help=f"some of {','.join(FEATURES)} (default: all)",
     )
     added["rate"].add_argument("--taste", type=Path, help="the file that fit wrote")
-    for name in ("rate", "fit"):
+    added["people"].add_argument(
+        "--known",
+        type=Path,
+        required=True,
+        help="table of the named faces: id, x, y, width, height, person",
+    )
+    for name in ("rate", "people", "fit"):
         added[name].add_argument(
             "--out", type=Path, required=True, help="file to write"
         )

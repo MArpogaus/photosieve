@@ -5,12 +5,13 @@
 ## About The Project
 
 photosieve is a command line program for a folder of photos, or for a table
-that names them. Two commands do the main work:
+that names them. Three commands do the main work:
 
 1. `extract` computes the features of each photo once: an embedding, a hash, the
    sharpness, the exposure, and the eyes and smiles of the faces.
 2. `rate` groups the photos into places, trips, motifs, scenes and duplicates.
    It grades each photo from 0 to 100 and writes one row per photo.
+3. `people` names the faces, from some faces that already have a name.
 
 A config file holds the limits and weights. A new weight needs only
 `rate`, which takes minutes. The photos never leave the machine, and
@@ -41,6 +42,7 @@ Verify the image with
 ```
 photosieve extract PHOTOS                        compute the missing features
 photosieve rate    PHOTOS --out grades.tsv       write the groups and grades
+photosieve people  PHOTOS --known named.tsv --out faces.tsv   name the faces
 photosieve compare PHOTOS                        test the grades on your favorites
 photosieve fit     PHOTOS --out taste.json       learn your taste from your favorites
 ```
@@ -55,6 +57,7 @@ lists all columns. `--store` names the file of the features. With
 differs from
 [config.yaml](https://github.com/MArpogaus/photosieve/blob/main/src/photosieve/config.yaml).
 Outside the image, it must name your files of the models.
+`people` always needs your own file of an ArcFace model.
 
 This one adds a grade, and compares the shots of a scene without the faces:
 

@@ -18,7 +18,7 @@ CELLS = [
 LAYERS = [
     {"photos", "store"},
     {"features", "groups", "grades"},
-    {"main", "config"},
+    {"main", "config", "people"},
     {"cli"},
 ]
 KINDS = ["features", "groups", "grades"]

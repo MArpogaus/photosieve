@@ -8,6 +8,7 @@ order. Trips, best and weakest photos are angles of the same data.
 
 ```
 photos (folder or table) -> extract -> store (SQLite) -> rate -> grades.tsv
+                                                      -> people -> faces.tsv
                                                       -> fit  -> taste.json -> rate --taste
                                                       -> compare (counts on the screen)
 ```
@@ -34,6 +35,10 @@ order is free. photosieve ignores other columns.
 
 A wrong value or a table without photos stops the command, and the old output stays.
 
+`people` also needs a table of the faces that have a name. Its columns are `id`,
+`x`, `y`, `width`, `height` and `person`. The position is a share of the picture, and
+`person` is any label.
+
 ## Output
 
 One row per photo with `id`, `version`, the groups, the grades and the weighted
@@ -43,6 +48,20 @@ name only when it is complete.
 The label of a motif or scene is the smallest `id` in it. The label of a place is
 the smallest `id` of an own photo in it. The label of a trip is its first day,
 with `-2` for a second trip that starts on that day.
+
+`people` writes one row per face:
+
+| Column | Meaning |
+|---|---|
+| `id`, `face` | the photo, and the number of the face in it |
+| `x`, `y`, `width`, `height` | position as shares of the picture |
+| `score` | how sure YuNet is |
+| `yaw`, `roll` | turn and tilt of the head in degrees |
+| `blink`, `smile` | 0 to 1 |
+| `person`, `source` | the name and where it comes from, see [People](#people) |
+| `track` | the same number for one person in the shots of a scene |
+| `vote`, `sure` | the person that similar faces of other scenes name, and the similarity |
+| `vector` | 512 numbers as base64 of little-endian 32-bit floats; empty for a tiny face |
 
 ## Models
 
@@ -56,7 +75,7 @@ with `-2` for a second trip that starts on that day.
 
 The Containerfile pins its models by checksum. The usual weights of ArcFace are for
 noncommercial research only, so you add that file yourself and name it in
-`features.faces.identify`. Without it, the faces have no vector.
+`features.faces.identify`. Without it, only `people` does not work.
 
 ## Features
 
@@ -183,6 +202,29 @@ An app puts the favorites first, because a favorite can change between two runs.
 - `eyes` tests the head and the lids. It does not see eyes that look elsewhere.
 - A person who joins for one shot lowers the grades of the other shots.
 
+## People
+
+`people` names the faces like the faces that have a name.
+
+1. A named face of the table gives its person to the face at the same place, when
+   they overlap by more than `min_overlap`. The best overlap comes first.
+2. A track holds the faces of one person in one scene. The most similar faces join
+   first, down to `min_likeness`. An overlap of the positions adds up to
+   `overlap_weight`. Two faces of one photo never join.
+3. The mean vector of a track gets votes. The `votes` most similar named faces of other
+   scenes vote, one per scene. The person with the largest sum of similarities wins and
+   needs two votes. `sure` is the mean similarity of the three best ones.
+
+| `source` | The person comes from |
+|---|---|
+| `known` | the table |
+| `scene` | the one named person of the track |
+| `alike` | the vote, with `sure` of at least `min_likeness` |
+
+A track with two named persons gives no name to its other faces. A person is in a
+photo once. A named face always keeps its person, also when `vote` differs. So an app
+can show that face to the user.
+
 ## Config
 
 `src/photosieve/config.yaml` holds the limits and weights. A file for `--config`
@@ -212,6 +254,11 @@ the config. They belong to the app that deletes files.
 | `grades.eyes.min_size` | 0.33 |
 | `grades.smile.min_smile` | 0.75 |
 | `grades.smile.min_size` | 0.33 |
+| `people.match.min_overlap` | 0.4 |
+| `people.track.min_likeness` | 0.4 |
+| `people.track.overlap_weight` | 0.2 |
+| `people.name.votes` | 5 |
+| `people.name.min_likeness` | 0.5 |
 | `weighted.quality.weights.sharpness` | 1 |
 | `weighted.quality.weights.exposure` | 1 |
 | `weighted.shot.within` | scene |
@@ -233,6 +280,7 @@ its scene, beside what chance gives.
 ```
 cli.py        arguments
 main.py       extract, rate, fit, compare
+people.py     the names of the faces
 config.py     the limits and weights
 photos.py     the table of the photos, and their pixels
 store.py      the SQLite file

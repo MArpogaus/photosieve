@@ -258,7 +258,7 @@ the config. They belong to the app that deletes files.
 | `people.track.min_likeness` | 0.4 |
 | `people.track.overlap_weight` | 0.2 |
 | `people.name.votes` | 5 |
-| `people.name.min_likeness` | 0.5 |
+| `people.name.min_likeness` | 0.63 |
 | `weighted.quality.weights.sharpness` | 1 |
 | `weighted.quality.weights.exposure` | 1 |
 | `weighted.shot.within` | scene |

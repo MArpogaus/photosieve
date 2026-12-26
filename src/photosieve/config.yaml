@@ -42,7 +42,7 @@ people:
     overlap_weight: 0.2
   name:
     votes: 5
-    min_likeness: 0.5
+    min_likeness: 0.63
 weighted:
   quality:
     weights:

@@ -84,7 +84,7 @@ repos:
     - --check
     id: uv-lock
 - repo: https://github.com/errata-ai/vale
-  rev: e2d4374b1c66c8a1dd6d912bebc135040d8833fa  # frozen: v3.26.0
+  rev: 25540b75b3156918ac8b83da064c1db8ce318141  # frozen: v3.32.0
   hooks:
   - exclude: ^CHANGELOG\.md$
     id: vale

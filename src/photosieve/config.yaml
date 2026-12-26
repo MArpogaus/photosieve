@@ -39,6 +39,8 @@ weighted:
     within: scene
     weights:
       quality: 1
+      eyes: 1
+      smile: 1
   best:
     weights:
       quality: 1

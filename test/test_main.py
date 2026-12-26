@@ -10,6 +10,7 @@ from PIL import Image
 from photosieve.cli import cli
 from photosieve.config import read_config
 from photosieve.features import FEATURES
+from photosieve.grades.weighted import weighted
 from photosieve.learn import compare, fit
 from photosieve.main import extract, rate, to_tsv
 from photosieve.store import open_store
@@ -83,10 +84,17 @@ def test_a_store_without_features_gives_no_grades(photos, tmp_path):
         rate(photos, open_store(tmp_path / "s"), read_config(None), None)
 
 
-def test_shot_compares_the_scene_only(rated):
-    known = rated["scene"].notna()
-    assert np.allclose(rated["shot"][known], rated["quality"][known])
-    assert rated["shot"][~known].isna().all()
+def test_a_smile_wins_a_scene_only_when_all_shots_have_faces(photos, store):
+    table = rate(photos, store, read_config(None), None)
+    first = table["scene"].value_counts().index[0]
+    scene = table[table["scene"] == first]
+    worst = scene["quality"].idxmin()
+    shot = read_config(None)["weighted"]["shot"]
+    faces = scene.assign(eyes=100.0, smile=[100.0 * (i == worst) for i in scene.index])
+    assert weighted(faces, **shot).idxmax() == worst
+    faces.loc[scene["quality"].idxmax(), "smile"] = np.nan
+    assert weighted(faces, **shot).idxmax() == scene["quality"].idxmax()
+    assert table["shot"][table["scene"].isna()].isna().all()
 
 
 def test_the_file_holds_labels_as_they_are(rated, tmp_path):

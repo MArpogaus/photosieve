@@ -54,14 +54,14 @@ lists all columns. `--store` names the file of the features. With
 differs from
 [config.yaml](https://github.com/MArpogaus/photosieve/blob/main/src/photosieve/config.yaml).
 
-This one adds a grade and lets open eyes count between the shots of a scene:
+This one adds a grade, and compares the shots of a scene without the faces:
 
 ```yaml
 weighted:
   portrait:
     weights: {smile: 2, eyes: 2, sharpness: 1}
   shot:
-    weights: {quality: 2, eyes: 1}
+    weights: {quality: 1}
 ```
 
 ## Contributing

@@ -1,6 +1,10 @@
 """The config: own options on top of the defaults, and no silent typo."""
 
+import re
+from pathlib import Path
+
 import pytest
+import yaml
 
 from photosieve.config import read_config
 from photosieve.main import rate
@@ -47,3 +51,20 @@ def test_an_own_grade_can_enter_another_one(own, photos, store):
 def test_a_typo_is_an_error(own, text):
     with pytest.raises(ValueError, match="config: "):
         own(text)
+
+
+def _options(block, name=""):
+    for key, value in block.items():
+        if isinstance(value, dict):
+            yield from _options(value, f"{name}{key}.")
+        else:
+            yield f"{name}{key}", str(value)
+
+
+def test_the_design_names_each_default():
+    root = Path(__file__).parents[1]
+    config = yaml.safe_load((root / "src" / "photosieve" / "config.yaml").read_text())
+    del config["features"]
+    text = (root / "docs" / "design.md").read_text()
+    rows = re.findall(r"^\| `(\w+\.[\w.]+)` +\| (\S+) +\|$", text, re.MULTILINE)
+    assert rows == list(_options(config))

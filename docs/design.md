@@ -45,45 +45,179 @@ The label of a motif or scene is the smallest `id` in it. The label of a place i
 the smallest `id` of an own photo in it. The label of a trip is its first day,
 with `-2` for a second trip that starts on that day.
 
-| Group | Rule |
+## Models
+
+| Model | Input | Result | Origin |
+|---|---|---|---|
+| SigLIP 2, ViT-B/16 | the picture at 224 x 224 pixels | 768 numbers | trained, in the image |
+| MediaPipe Face Landmarker | one cut-out per face at 256 x 256 pixels | blink and smile, 0 to 1 | trained, in the image |
+| logistic regression | embedding, sharpness and exposure | taste | `fit` trains it from the favorites |
+
+The Containerfile pins both trained models by checksum. photosieve does not search
+for faces. An app such as Recognize gives their positions.
+
+## Features
+
+`extract` measures each photo once.
+
+| Feature | Rule |
 |---|---|
-| `place` | photos around a common center, within about `radius_km` |
-| `trip` | a run of own photos away from the places of everyday life; it spans a night or has no main place |
-| `trip_source` | `time`, or `name` when only the file name gives the day |
-| `motif` | photos of one day, or of one month of a trip, that all look alike; near copies of other days of the year join |
-| `scene` | look-alike shots of one motif, each within `gap_s` seconds of the one before |
-| `duplicate` | the `id` of the original; empty for an original |
-| `duplicate_source` | `time` (same moment), `undated` or `other` |
+| `embedding` | the vector of SigLIP 2, scaled to length 1; the similarity of two photos is the cosine |
+| `dhash` | 64 bits: is a pixel of the 9 x 8 gray picture brighter than its left neighbor? The distance is the number of different bits |
+| `sharpness` | log variance of the Laplacian at 512 pixels |
+| `exposure` | 1 minus the larger share of the pixels: below 3 % or above 97 % brightness |
+| `faces` | per face the mean blink and the mean smile of both sides |
 
-A place is regular in a month when it has photos in `regular_months` months of a year
-around it. No setting names a home.
+The cut-out of a face is twice as large as its position in the table. A face below
+24 pixels, or without a result of the model, is not readable.
 
-A photo without a day joins the motif of its closest dated photo when their
-similarity is at least `link_cos`. It has no scene and no trip. When it is a
-`duplicate` of a photo of a trip, the app can show it there as a copy.
+## Groups
+
+`rate` makes the groups in this order. The names in code font are options, see
+[Config](#config).
+
+### Place
+
+1. The own photos fall into cells of about 2 km.
+2. The cells with photos on the most days become centers. A cell within `radius_km`
+   of a center makes no new one.
+3. Each own photo joins the closest center. A photo of another person joins only
+   within `radius_km`.
+
+### Trip
+
+1. A place is regular in a month when it has photos in `regular_months` months of a
+   window of 12 months around it. In a month without such a place, the place
+   with the most months is regular. No setting names a home.
+2. The own photos away from the regular places form runs. A run ends when the time
+   to the next photo is longer than the limit in the table.
+3. A run is a trip when it spans a night, or when no place holds `main_share` of its
+   photos. A night ends at 5:00.
+4. A trip needs `min_photos` photos with an embedding.
+5. A photo without a position joins the trip of its time. When only the file name
+   gives the day, `trip_source` is `name`, else `time`.
+
+| Case | Limit |
+|---|---|
+| less than `near_km` from a regular place | 12 hours |
+| farther away | 3 days and 1 day per 1000 km, at most `max_gap_days` |
+| a photo at a regular place in between | 1 day per 200 km, at most 1 day |
+
+### Motif
+
+A motif holds photos that show the same thing.
+
+1. An event is one day, or one month of a trip. In an event, all photos of a motif
+   have a similarity of at least `min_cos` to each other.
+2. Two motifs of different events of a year join when two of their photos reach
+   `link_cos`.
+3. A photo without a day joins the motif of its closest dated photo at `link_cos`.
+   The other photos without a day form their own motifs.
+
+### Scene
+
+A scene holds the shots of one moment. Two shots of one motif that follow each other
+join when both rules hold:
+
+- At most `gap_s` seconds lie between them.
+- At most `max_hamming` bits of `dhash` differ, or the similarity is at least
+  `min_cos`.
+
+A photo without a time has no scene.
+
+### Duplicate
+
+A copy and its original match in three ways: at most `max_hamming` different bits, a
+similarity of at least `min_cos`, and an aspect ratio within `max_aspect`. An unknown
+size does not exclude a match.
+
+The original is an own photo with the most pixels, then one with a time, then the
+smallest `id`. `duplicate` holds the `id` of the original and is empty for an original.
+`duplicate_source` is `time` for times within `gap_s` seconds, else `undated` or
+`other`.
 
 `duplicate` is a hint. Two frames of one burst can pass its test. An app must
-compare the content of the files before it selects one for deletion.
+compare the content of the files before it selects one for deletion. When the
+original of an undated copy lies in a trip, the app can show the copy there.
 
-| Grade | Meaning, 0 to 100 |
+## Grades
+
+Each grade goes from 0 to 100, and higher is better.
+
+| Grade | Rule |
 |---|---|
-| `sharpness` | share of the library that is less sharp |
-| `exposure` | 100 minus the larger share of the pixels, black or white |
-| `eyes` | share of the readable faces with open eyes; a smiling face counts as open |
-| `smile` | share of the readable faces that smile |
-| `taste` | share of the library that the taste model puts lower |
-| `quality`, `shot`, `best` and own ones | weighted mean of other grades |
+| `sharpness` | share of the library that is not sharper |
+| `exposure` | the feature as a percentage |
+| `eyes` | share of the readable faces with open eyes: blink at most `max_blink`, or smile at least `min_smile` |
+| `smile` | share of the readable faces with a smile of at least `min_smile` |
+| `taste` | share of the library that the taste model does not put higher |
 
-A weighted grade leaves out a missing grade. With `within: scene`, it compares only
-the shots of one scene, and only by the grades that all of them have. So a face
-that one shot lacks never decides. An app puts the favorites first, because a
-favorite can change between two runs.
+A smiling face counts as open, because people narrow their eyes when they laugh.
+A photo without a readable face has no `eyes` and no `smile`.
+
+A weighted grade is the weighted mean of other grades:
+
+| Grade | Mean of | Use |
+|---|---|---|
+| `quality` | sharpness, exposure | any two photos |
+| `shot` | quality, eyes, smile | the best shot of a scene |
+| `best` | quality, taste | the order of a view |
+
+- A missing grade stays out of the mean, so a landscape loses nothing.
+- With `within: scene`, a grade counts only when all shots of the scene have it. One
+  shot without a readable face turns `eyes` and `smile` off for its scene.
+
+Example: shot A has quality 85, eyes 100 and smile 20, so its `shot` is 68. Shot B
+has 80, 100 and 100, so 93. Shot B wins.
+
+An app puts the favorites first, because a favorite can change between two runs.
+
+### Limits of the grades
+
+- `quality` is technical. A night shot or a wanted blur gets a low grade.
+- In a scene, `smile` and `eyes` decide more often than `quality`, because they
+  differ more between the shots.
+- A face that turns away does not lower a grade. Only readable faces count.
 
 ## Config
 
 `src/photosieve/config.yaml` holds the limits and weights. A file for `--config`
-names only the options that differ. A weighted grade can read another one. An
-unknown name is an error. Safety rules are not in the config. They belong to the app that deletes files.
+names only the options that differ. It can add a weighted grade, and a weighted
+grade can read another one. An unknown name is an error. Safety rules are not in
+the config. They belong to the app that deletes files.
+
+| Option | Default |
+|---|---|
+| `groups.place.radius_km` | 10 |
+| `groups.trip.regular_months` | 6 |
+| `groups.trip.main_share` | 0.8 |
+| `groups.trip.near_km` | 50 |
+| `groups.trip.max_gap_days` | 14 |
+| `groups.trip.min_photos` | 20 |
+| `groups.motif.min_cos` | 0.9 |
+| `groups.motif.link_cos` | 0.95 |
+| `groups.scene.gap_s` | 30 |
+| `groups.scene.max_hamming` | 8 |
+| `groups.scene.min_cos` | 0.95 |
+| `groups.duplicate.max_hamming` | 4 |
+| `groups.duplicate.min_cos` | 0.98 |
+| `groups.duplicate.max_aspect` | 0.01 |
+| `groups.duplicate.gap_s` | 2 |
+| `grades.eyes.max_blink` | 0.5 |
+| `grades.eyes.min_smile` | 0.75 |
+| `grades.smile.min_smile` | 0.75 |
+| `weighted.quality.weights.sharpness` | 1 |
+| `weighted.quality.weights.exposure` | 1 |
+| `weighted.shot.within` | scene |
+| `weighted.shot.weights.quality` | 1 |
+| `weighted.shot.weights.eyes` | 1 |
+| `weighted.shot.weights.smile` | 1 |
+| `weighted.best.weights.quality` | 1 |
+| `weighted.best.weights.taste` | 1 |
+| `fit.taste.min_liked` | 50 |
+| `fit.taste.min_years` | 3 |
+| `fit.taste.min_gain` | 0.1 |
+| `fit.taste.alpha` | 1000 |
 
 `compare` tests a config. It counts how often each grade puts a favorite on top of
 its scene, beside what chance gives.
@@ -112,15 +246,13 @@ face positions thus recompute `faces` only. A photo that a feature cannot read g
 
 ## Taste
 
-`fit` trains a logistic regression on the embedding, the sharpness and the
-exposure. The other shots in the scene of a favorite are no counterexamples:
-the user picked one shot of a scene that they like. Each year with enough favorites
-is the test year once, and the model learns from the others. `fit` writes the
-model only when it finds more favorites than `quality` does. Else it deletes the old
-file, because that model no longer wins.
+`fit` trains the logistic regression with the strength `alpha`. A larger `alpha` keeps the
+model simpler. The other shots in the scene of a favorite are no counterexamples:
+the user picked one shot of a scene that they like.
 
-## Faces
-
-The model misses small faces in a whole photo. It gets each face as a cut-out at
-the position in the table, down to 24 pixels. So photosieve needs an app that finds
-the faces, such as Recognize.
+Each year with `min_liked` favorites is the test year once, and the model learns from
+the others. The test needs `min_years` such years. It counts the favorites among the
+best photos, one per scene and twice as many as there are favorites. `fit` writes the
+model only when it finds `min_gain` more of the favorites than `quality` does. Else it
+deletes the old file, because that model no longer wins. Without a model, `taste` is
+empty and `best` equals `quality`.

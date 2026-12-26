@@ -4,6 +4,7 @@
 # %% Imports
 import numpy as np
 import pandas as pd
+from sklearn.neighbors import BallTree
 
 # %% Globals
 EARTH_KM = 6371.0088
@@ -21,7 +22,7 @@ def distance_km(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def place(table: pd.DataFrame, radius_km: float) -> pd.Series:
-    """Label the place of each photo with a position.
+    """Label the place of each photo with the smallest id of its own photos.
 
     The cells of about 2 km with own photos on the most days become centers,
     unless a center lies within ``radius_km``. Each photo joins the closest
@@ -34,19 +35,17 @@ def place(table: pd.DataFrame, radius_km: float) -> pd.Series:
     cells = own.groupby(cell).agg(
         days=("day", "nunique"), y=("lat", "median"), x=("lon", "median")
     )
-    centers = np.zeros((0, 2))
+    centers = []
     ordered = cells.sort_values("days", ascending=False, kind="stable")
     for center in ordered[["y", "x"]].to_numpy():
-        if not (distance_km(center, centers) <= radius_km).any():
-            centers = np.vstack([centers, center])
-    if not len(centers):
+        if all(distance_km(center, other) > radius_km for other in centers):
+            centers.append(center)
+    if not centers:
         return label
-    spots = found[["lat", "lon"]].to_numpy()
-    near, km = np.zeros(len(spots), np.int64), np.full(len(spots), np.inf)
-    for i, center in enumerate(centers):
-        away = distance_km(spots, center)
-        near, km = np.where(away < km, i, near), np.minimum(away, km)
-    near = pd.Series(near, index=found.index)[found["own"] | (km <= radius_km)]
+    tree = BallTree(np.radians(centers), metric="haversine")
+    radians, nearest = tree.query(np.radians(found[["lat", "lon"]].to_numpy()))
+    near = pd.Series(nearest[:, 0], index=found.index)
+    near = near[found["own"] | (radians[:, 0] * EARTH_KM <= radius_km)]
     first = near[found["own"].reindex(near.index)].index.to_series()
     names = first.groupby(near.reindex(first.index)).min()
     label[near.index] = near.map(names).to_numpy()

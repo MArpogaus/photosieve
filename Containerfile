@@ -43,5 +43,6 @@ RUN apt-get update \
 	&& rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/photosieve /opt/photosieve
 RUN photosieve --help >/dev/null \
-	&& python -c 'from photosieve.features import embedding, faces; from photosieve.main import read_config; c = read_config(None)["features"]; embedding.load(**c["embedding"]); faces.load(**c["faces"])'
+	&& python -c 'from photosieve.features import embedding, faces; from photosieve.config import read_config; c = read_config(None)["features"]; embedding.load(**c["embedding"]); faces.load(**c["faces"])'
+WORKDIR /data
 ENTRYPOINT ["photosieve"]

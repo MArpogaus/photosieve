@@ -105,13 +105,6 @@ extend-select = [
   "PTH",
   "RET"
 ]
-ignore = [
-  "RUF001",
-  "RUF002",
-  "RUF003",
-  "C408",
-  "SIM108"
-]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 8

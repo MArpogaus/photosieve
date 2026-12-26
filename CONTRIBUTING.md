@@ -34,7 +34,7 @@ CI runs them on Python 3.12, 3.13 (the image) and 3.14.
    it again.
 
 `test_style.py` checks the layout of the files. The tests "rules of every group"
-and "rules of every grade" cover the new file at once.
+and "rules of every grade" cover the new file at once. Add a test for its own rule.
 
 ## Code conventions
 

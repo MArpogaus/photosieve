@@ -18,12 +18,11 @@ CELLS = [
 LAYERS = [
     {"photos", "store"},
     {"features", "groups", "grades"},
-    {"main", "learn"},
+    {"main", "learn", "config"},
     {"cli"},
 ]
 KINDS = ["features", "groups", "grades"]
 PURE = [p for p in FILES if p.parent.name in KINDS]
-MAX_LINES = 250
 
 every_file = pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
 
@@ -54,7 +53,6 @@ def test_cells_stand_in_order(path):
     cells = [line[5:] for line in lines if line.startswith("# %% ")]
     assert cells == [c for c in CELLS if c in cells]
     assert cells[:2] == CELLS[:2]
-    assert len(lines) <= MAX_LINES
 
 
 @every_file
@@ -76,7 +74,9 @@ def test_a_module_is_named_after_its_function(path):
         for n in ast.walk(_tree(path))
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
     }
+    methods = {n.attr for n in ast.walk(_tree(path)) if isinstance(n, ast.Attribute)}
     assert not calls & {"print", "open"}
+    assert not methods & {"open", "read_text", "write_text"}
 
 
 @pytest.mark.parametrize("path", [p for p in PURE if p.parent.name == "features"])

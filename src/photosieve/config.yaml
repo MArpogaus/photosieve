@@ -44,7 +44,8 @@ weighted:
       quality: 1
       taste: 1
 fit:
-  min_liked: 50
-  min_years: 3
-  min_gain: 0.1
-  alpha: 1000
+  taste:
+    min_liked: 50
+    min_years: 3
+    min_gain: 0.1
+    alpha: 1000

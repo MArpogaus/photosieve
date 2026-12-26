@@ -5,9 +5,9 @@ import pandas as pd
 import pytest
 from tables import table
 
+from photosieve.config import read_config
 from photosieve.grades import GRADES
 from photosieve.grades.weighted import weighted
-from photosieve.main import read_config
 
 CONFIG = read_config(None)["grades"]
 
@@ -17,7 +17,7 @@ def _faces(name, faces):
 
 
 def test_smile_is_the_share_of_the_readable_faces():
-    faces = [[0.1, 0.8]] * 5 + [[0.1, 0.74]] * 5 + [None]
+    faces = [[0.1, 0.75]] * 5 + [[0.1, 0.74]] * 5 + [None]
     assert _faces("smile", faces) == 50
 
 

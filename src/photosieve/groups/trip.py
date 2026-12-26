@@ -9,12 +9,14 @@ night, or when no place holds most of its photos.
 # %% Imports
 import numpy as np
 import pandas as pd
+from pandas.api.indexers import FixedForwardWindowIndexer
 
 from photosieve.groups.place import distance_km
 
 # %% Globals
 COLUMNS = ["trip", "trip_source"]
 WINDOW = 12
+FORWARD = FixedForwardWindowIndexer(window_size=WINDOW)
 NIGHT_END = pd.Timedelta(hours=5)
 NEAR_LIMIT_DAYS = 0.5
 FAR_LIMIT_DAYS = 3
@@ -27,7 +29,7 @@ def _regular(own: pd.DataFrame, months: int) -> pd.DataFrame:
     seen = own.groupby(["place", "month"]).size().unstack(fill_value=0) > 0
     span = range(own["month"].min() - WINDOW + 1, own["month"].max() + WINDOW)
     seen = seen.reindex(columns=span, fill_value=False).astype(int)
-    ahead = seen.T[::-1].rolling(WINDOW, min_periods=1).sum()[::-1]
+    ahead = seen.T.rolling(FORWARD, min_periods=1).sum()
     count = ahead.rolling(WINDOW, min_periods=1).max().T
     count = count[range(own["month"].min(), own["month"].max() + 1)]
     days = own.groupby("place")["day"].nunique()
@@ -56,9 +58,10 @@ def _runs(
 ) -> pd.Series:
     gap = away["taken"].diff().dt.total_seconds() / 86400
     km = np.minimum(away["km"], away["km"].shift())
-    limit = np.minimum(max_gap_days, FAR_LIMIT_DAYS + km / KM_PER_DAY)
-    limit = limit.where(km >= near_km, NEAR_LIMIT_DAYS)
-    limit = limit.where(visits.diff() == 0, np.minimum(1, km / HOME_KM_PER_DAY))
+    far = np.minimum(max_gap_days, FAR_LIMIT_DAYS + km / KM_PER_DAY)
+    limit = np.where(km < near_km, NEAR_LIMIT_DAYS, far)
+    via_home = np.minimum(1, km / HOME_KM_PER_DAY)
+    limit = np.where(visits.diff() == 0, limit, via_home)
     return (gap > limit).cumsum()
 
 

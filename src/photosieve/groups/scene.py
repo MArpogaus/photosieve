@@ -17,7 +17,7 @@ def scene(
     photo without a time has no scene.
     """
     label = pd.Series(pd.NA, index=table.index, name="scene", dtype=object)
-    dated = table[table["taken"].notna() & table["embedding"].notna()]
+    dated = table.dropna(subset=["taken", "embedding", "dhash"])
     if dated.empty:
         return label
     dated = dated.sort_index().sort_values("taken", kind="stable")

@@ -7,8 +7,8 @@
 photosieve is a command line program for a folder of photos, or for a table
 that names them. It works in two steps:
 
-1. `extract` reads each photo once and stores its features: an embedding, a
-   hash, the sharpness, the exposure, and the eyes and smiles of the faces.
+1. `extract` computes the features of each photo once: an embedding, a hash, the
+   sharpness, the exposure, and the eyes and smiles of the faces.
 2. `rate` groups the photos into places, trips, motifs, scenes and duplicates.
    It grades each photo from 0 to 100 and writes one row per photo.
 
@@ -25,7 +25,14 @@ Nextcloud. The design and its reasons are in
 ### Installation
 
 CI builds and signs the image `ghcr.io/marpogaus/photosieve`. It holds the
-two models. The development setup is in
+two models:
+
+```
+podman run --rm --network none -v "$PWD":/data \
+  ghcr.io/marpogaus/photosieve:<tag> extract photos
+```
+
+Verify the image with `cosign verify --key cosign.pub`. The development setup is in
 [CONTRIBUTING.md](https://github.com/MArpogaus/photosieve/blob/main/CONTRIBUTING.md).
 
 ### Usage
@@ -37,16 +44,24 @@ photosieve compare PHOTOS                        test the grades on your favorit
 photosieve fit     PHOTOS --out taste.json       learn your taste from your favorites
 ```
 
-`PHOTOS` is a folder or a table. `--store` names the file of the features and
-`--config` a file with your own limits and weights. With `--taste taste.json`,
-`rate` also grades by your taste.
+`PHOTOS` is a folder, or a tab-separated table with a column `path`. `fit` and
+`compare` also need the column `liked`, and the grades of faces need `faces`.
+[docs/design.md](https://github.com/MArpogaus/photosieve/blob/main/docs/design.md)
+lists all columns. `--store` names the file of the features. With
+`--taste taste.json`, `rate` also grades by your taste.
 
-An own grade needs three lines in the config file:
+`--config` names a file with your own limits and weights. It holds only what
+differs from
+[config.yaml](https://github.com/MArpogaus/photosieve/blob/main/src/photosieve/config.yaml).
+
+This one adds a grade and lets open eyes count between the shots of a scene:
 
 ```yaml
 weighted:
   portrait:
     weights: {smile: 2, eyes: 2, sharpness: 1}
+  shot:
+    weights: {quality: 2, eyes: 1}
 ```
 
 ## Contributing

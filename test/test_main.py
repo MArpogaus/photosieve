@@ -5,11 +5,13 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
+from PIL import Image
 
 from photosieve.cli import cli
+from photosieve.config import read_config
 from photosieve.features import FEATURES
 from photosieve.learn import compare, fit
-from photosieve.main import extract, rate, read_config, save
+from photosieve.main import extract, rate, to_tsv
 from photosieve.store import open_store
 
 FIT = {"min_liked": 5, "min_years": 3, "min_gain": 0.1, "alpha": 100}
@@ -45,21 +47,50 @@ def test_a_photo_that_fails_is_tried_again(photos, tmp_path):
     assert extract(some, con, ["dhash"], config) == 0
 
 
-def test_an_own_config_replaces_entries(photos, store, tmp_path):
-    path = tmp_path / "own.yaml"
-    path.write_text("weighted: {portrait: {weights: {smile: 2, exposure: 1}}}")
-    config = read_config(path)
-    table = rate(photos, store, config, None)
-    known = table["exposure"].notna()
-    assert np.allclose(table["portrait"][known], table["exposure"][known])
-    assert "quality" in table
-    path.write_text("weights: {}")
-    with pytest.raises(ValueError, match="unknown sections"):
-        read_config(path)
+def test_only_the_changed_input_recomputes(photos, tmp_path, monkeypatch):
+    con, config, seen = open_store(tmp_path / "s"), read_config(None), []
+    some, names = photos.head(5), ["exposure", "faces"]
+    for name in names:
+        monkeypatch.setattr(
+            FEATURES[name],
+            "load",
+            lambda name=name, **_: lambda p: seen.append(name) or 1,
+        )
+
+    def computed(table, config=config):
+        seen.clear()
+        extract(table, con, names, config)
+        return set(seen)
+
+    assert computed(some) == set(names)
+    assert computed(some.assign(faces="[]")) == {"faces"}
+    moved = {**config, "features": {"faces": {"model": "/else/face_landmarker.task"}}}
+    assert computed(some.assign(faces="[]"), moved) == set()
+    other = {**config, "features": {"faces": {"model": "/else/new.task"}}}
+    assert computed(some.assign(faces="[]"), other) == {"faces"}
+    monkeypatch.setattr(FEATURES["exposure"], "VERSION", 99)
+    assert computed(some.assign(faces="[]"), other) == {"exposure"}
 
 
-def test_save_writes_labels_as_they_are(rated, tmp_path):
-    save(rated, tmp_path / "grades.tsv")
+def test_a_huge_picture_does_not_stop_the_others(photos, tmp_path, monkeypatch):
+    con = open_store(tmp_path / "s")
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
+    assert extract(photos.head(3), con, ["dhash"], read_config(None)) == 3
+
+
+def test_a_store_without_features_gives_no_grades(photos, tmp_path):
+    with pytest.raises(ValueError, match="run extract first"):
+        rate(photos, open_store(tmp_path / "s"), read_config(None), None)
+
+
+def test_shot_compares_the_scene_only(rated):
+    known = rated["scene"].notna()
+    assert np.allclose(rated["shot"][known], rated["quality"][known])
+    assert rated["shot"][~known].isna().all()
+
+
+def test_the_file_holds_labels_as_they_are(rated, tmp_path):
+    (tmp_path / "grades.tsv").write_text(to_tsv(rated))
     text = pd.read_csv(tmp_path / "grades.tsv", sep="\t", dtype=str).set_index("id")
     assert len(text) == len(rated)
     assert set(text.columns) == {
@@ -73,7 +104,6 @@ def test_save_writes_labels_as_they_are(rated, tmp_path):
     assert (
         unread[["motif", "scene", "duplicate", "quality", "best"]].isna().all(axis=None)
     )
-    assert [p.name for p in tmp_path.iterdir()] == ["grades.tsv"]
 
 
 def test_taste_finds_the_planted_taste(rated):
@@ -96,7 +126,7 @@ def test_compare_counts_scenes_with_a_liked_photo(rated):
 
 
 def test_the_commands_work_together(library, tmp_path, capsys):
-    (tmp_path / "own.yaml").write_text(json.dumps({"fit": FIT}))
+    (tmp_path / "own.yaml").write_text(json.dumps({"fit": {"taste": FIT}}))
     given = [str(library[0] / "photos.tsv"), "--store", str(tmp_path / "store")]
     given += ["--config", str(tmp_path / "own.yaml")]
     taste, out = tmp_path / "taste.json", tmp_path / "grades.tsv"
@@ -114,7 +144,10 @@ def test_an_error_is_one_line(tmp_path, capsys):
     assert capsys.readouterr().err.count("\n") == 1
 
 
-def test_empty_folder(tmp_path):
-    given = [str(tmp_path), "--store", str(tmp_path / "store")]
-    assert cli(["extract", *given]) == 0
-    assert cli(["rate", *given, "--out", str(tmp_path / "grades.tsv")]) == 0
+def test_an_empty_folder_keeps_the_old_file(tmp_path):
+    out = tmp_path / "grades.tsv"
+    out.write_text("old")
+    (tmp_path / "empty").mkdir()
+    given = [str(tmp_path / "empty"), "--store", str(tmp_path / "store")]
+    assert cli(["rate", *given, "--out", str(out)]) == 1
+    assert out.read_text() == "old"

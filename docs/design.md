@@ -23,7 +23,7 @@ order is free. photosieve ignores other columns.
 | Column | Meaning | When missing |
 |---|---|---|
 | `path` | image file, relative to the table; empty: no picture to read | required |
-| `id` | identity of the photo | `path` |
+| `id` | identity of the photo | `path`; for a folder the path below it |
 | `version` | changes when the file changes | empty; for a folder the file time |
 | `taken` | local capture time, `YYYY-MM-DD HH:MM:SS`; empty when unknown | empty; for a folder from EXIF |
 | `name` | original file name; it gives the day when `taken` is empty | name of `path` |
@@ -33,7 +33,7 @@ order is free. photosieve ignores other columns.
 | `faces` | JSON list of `[x, y, width, height]`, as shares of the picture | no eyes and smile |
 | `liked` | 1 for a favorite | 0 |
 
-A wrong value stops the command. It never becomes a default without notice.
+A wrong value or a table without photos stops the command, and the old output stays.
 
 ## Output
 
@@ -41,8 +41,9 @@ One row per photo with `id`, `version`, the groups, the grades and the weighted
 grades. An empty field means "unknown" and never 0. The file appears under its
 name only when it is complete.
 
-The label of a place, motif or scene is the smallest `id` in it. The label of
-a trip is its first day.
+The label of a motif or scene is the smallest `id` in it. The label of a place is
+the smallest `id` of an own photo in it. The label of a trip is its first day,
+with `-2` for a second trip that starts on that day.
 
 | Group | Rule |
 |---|---|
@@ -50,15 +51,16 @@ a trip is its first day.
 | `trip` | a run of own photos away from the places of everyday life; it spans a night or has no main place |
 | `trip_source` | `time`, or `name` when only the file name gives the day |
 | `motif` | photos of one day, or of one month of a trip, that all look alike; near copies of other days of the year join |
-| `scene` | shots of one motif within `gap_s` seconds of each other |
+| `scene` | look-alike shots of one motif within `gap_s` seconds of each other |
 | `duplicate` | the `id` of the original; empty for an original |
 | `duplicate_source` | `time` (same moment), `undated` or `other` |
 
 A place is regular in a month when it has photos in `regular_months` months of a year
 around it. No setting names a home.
 
-A photo without a day joins the motif of its closest dated photo. It has no
-scene.
+A photo without a day joins the motif of its closest dated photo when their
+similarity is at least `link_cos`. It has no scene and no trip. When it is a
+`duplicate` of a photo of a trip, the app can show it there as a copy.
 
 `duplicate` is a hint. Two frames of one burst can pass its test. An app must
 compare the content of the files before it selects one for deletion.
@@ -66,7 +68,7 @@ compare the content of the files before it selects one for deletion.
 | Grade | Meaning, 0 to 100 |
 |---|---|
 | `sharpness` | share of the library that is less sharp |
-| `exposure` | share of the picture that is neither black nor white |
+| `exposure` | 100 minus the larger share of the pixels, black or white |
 | `eyes` | share of the readable faces with open eyes; a smiling face counts as open |
 | `smile` | share of the readable faces that smile |
 | `taste` | share of the library that the taste model puts lower |
@@ -74,13 +76,14 @@ compare the content of the files before it selects one for deletion.
 
 A weighted grade leaves out a missing grade. With `within: scene`, it compares only
 the shots of one scene, and only by the grades that all of them have. So a face
-that one shot lacks never decides.
+that one shot lacks never decides. An app puts the favorites first, because a
+favorite can change between two runs.
 
 ## Config
 
-`src/photosieve/config.yaml` holds each limit and weight. A file for `--config`
-replaces single entries: it names a section and the whole entry. Safety rules are
-not in the config. They belong to the app that deletes files.
+`src/photosieve/config.yaml` holds the limits and weights. A file for `--config`
+names only the options that differ. A weighted grade can read another one. An
+unknown name is an error. Safety rules are not in the config. They belong to the app that deletes files.
 
 `compare` tests a config. It counts how often each grade puts a favorite on top of
 its scene, beside what chance gives.
@@ -90,6 +93,7 @@ its scene, beside what chance gives.
 ```
 cli.py        arguments
 main.py       extract, rate
+config.py     the limits and weights
 learn.py      fit, compare
 photos.py     the table of the photos, and their pixels
 store.py      the SQLite file
@@ -98,13 +102,14 @@ groups/       table -> labels
 grades/       table -> 0 to 100, or empty
 ```
 
-Imports go down only. Each file in `features/`, `groups/` and `grades/` holds one
-public function with the name of the file. The dictionaries `FEATURES`, `GROUPS`
-and `GRADES` list them. `test_style.py` checks this.
+Imports go down only. Each file in `features/`, `groups/` and `grades/` has a
+public function with the name of the file. `extract` and `rate` go through the
+dictionaries `FEATURES`, `GROUPS` and `GRADES`. `rate` then calls `taste` and
+`weighted`. `test_style.py` checks the layout.
 
 The store keeps one value per feature and photo. The key of a value holds the
-`VERSION` of the feature and the inputs it read. New face positions thus recompute
-`faces` only. A photo that a feature cannot read gets another try in the next run.
+`VERSION` of the feature, the file names of its models and the inputs it read. New
+face positions thus recompute `faces` only. A photo that a feature cannot read gets another try in the next run.
 
 ## Taste
 
@@ -112,7 +117,8 @@ The store keeps one value per feature and photo. The key of a value holds the
 exposure. The other shots in the scene of a favorite are no counterexamples:
 the user picked one shot of a scene that they like. Each year with enough favorites
 is the test year once, and the model learns from the others. `fit` writes the
-model only when it finds more favorites than `quality` does.
+model only when it finds more favorites than `quality` does. Else it deletes the old
+file, because that model no longer wins.
 
 ## Faces
 

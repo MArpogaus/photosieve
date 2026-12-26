@@ -56,6 +56,7 @@ def test_table_needs_only_the_path(tmp_path):
         "path\town\na.jpg\tyes\n",
         "path\ttaken\na.jpg\tlast week\n",
         "path\tlat\na.jpg\tnorth\n",
+        "path\tlat\n",
     ],
 )
 def test_wrong_table_is_refused(tmp_path, text):
@@ -83,6 +84,8 @@ def test_folder_reads_exif(tmp_path):
     assert (first["lat"], first["lon"]) == (-10.5, 20.01)
     assert pd.isna(photos["taken"].iloc[1])
     assert read_image(first["path"], 512).size == (20, 40)
+    assert (first["width"], first["height"]) == (20, 40)
+    assert list(photos.index) == ["a.jpg", "b.png"]
 
 
 def test_a_broken_exif_time_is_unknown(tmp_path):
@@ -93,3 +96,10 @@ def test_a_broken_exif_time_is_unknown(tmp_path):
     Image.new("RGB", (40, 20)).save(tmp_path / "a.jpg", exif=exif)
     (tmp_path / "broken.jpg").write_text("no picture")
     assert read_photos(tmp_path)["taken"].isna().all()
+
+
+def test_a_strange_exif_position_stops_nothing(tmp_path):
+    exif = Image.Exif()
+    exif.get_ifd(ExifTags.IFD.GPSInfo)[ExifTags.GPS.GPSLatitude] = (1, 2)
+    Image.new("RGB", (40, 20)).save(tmp_path / "a.jpg", exif=exif)
+    assert read_photos(tmp_path)["lat"].isna().all()

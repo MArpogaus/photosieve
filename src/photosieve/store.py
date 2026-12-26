@@ -2,8 +2,7 @@
 """Store: the features of the photos in one SQLite file.
 
 One row holds one feature of one photo. Its ``key`` names what the value came
-from, so a value with another key is out of date. A missing value marks a photo
-that the feature could not read; the next run tries it again.
+from, so a value with another key is out of date.
 """
 
 # %% Imports
@@ -16,7 +15,7 @@ import pandas as pd
 
 # %% Globals
 TABLE = """CREATE TABLE IF NOT EXISTS feature (
-    name TEXT NOT NULL, id NOT NULL, key TEXT NOT NULL, value,
+    name TEXT NOT NULL, id NOT NULL, key TEXT NOT NULL, value NOT NULL,
     PRIMARY KEY (name, id)
 )"""
 
@@ -35,33 +34,31 @@ def _decode(value: object) -> object:
 
 
 def _values(con: sqlite3.Connection, name: str) -> dict:
-    query = "SELECT id, key, value FROM feature WHERE name = ? AND value IS NOT NULL"
+    query = "SELECT id, key, value FROM feature WHERE name = ?"
     return {i: (key, value) for i, key, value in con.execute(query, (name,))}
 
 
 # %% Public functions
 def open_store(path: Path) -> sqlite3.Connection:
     """Open the file, or create it."""
-    con = sqlite3.connect(path)
-    con.execute("PRAGMA journal_mode=WAL")
-    con.execute(TABLE)
+    try:
+        con = sqlite3.connect(path)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute(TABLE)
+    except sqlite3.Error as err:
+        raise OSError(f"cannot open the store {path}: {err}") from err
     return con
 
 
 def current(con: sqlite3.Connection, name: str, keys: pd.Series) -> pd.Series:
     """Return the value of a feature for each photo id with the same key.
 
-    ``keys`` holds the expected key per id. The other photos are left out.
+    ``keys`` holds the expected key per id. The result has no row for the other photos.
     """
     stored = _values(con, name)
-    fresh = {
-        i: _decode(stored[i][1])
-        for i, key in keys.items()
-        if i in stored and stored[i][0] == key
-    }
-    return pd.Series(fresh, name=name, dtype=object).reindex(
-        pd.Index(list(fresh), dtype=keys.index.dtype)
-    )
+    fresh = keys.index[[stored.get(i, ("",))[0] == key for i, key in keys.items()]]
+    values = [_decode(stored[i][1]) for i in fresh]
+    return pd.Series(values, index=fresh, name=name, dtype=object)
 
 
 def write(con: sqlite3.Connection, rows: list[tuple]) -> None:

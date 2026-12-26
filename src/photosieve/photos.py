@@ -15,6 +15,9 @@ import pandas as pd
 from PIL import ExifTags, Image, ImageOps
 
 # %% Globals
+COLUMNS = [
+    "path", "version", "taken", "day", "own", "liked", "lat", "lon", "width", "height"
+]  # fmt: skip
 DEFAULTS = {
     "id": "",
     "version": "",
@@ -34,6 +37,8 @@ NAME_DATE = (
     r"(?<!\d)((?:19|20)\d\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?!\d)"
 )
 DEGREES = np.array([1, 1 / 60, 1 / 3600])
+LUMA = np.array([0.299, 0.587, 0.114], np.float32)
+SIDEWAYS = (5, 6, 7, 8)
 
 
 # %% Classes
@@ -57,13 +62,18 @@ def _degrees(gps: dict, value: int, ref: int, negative: str) -> str:
 def _exif(path: Path) -> dict[str, str]:
     try:
         with Image.open(path) as img:
-            exif, size = img.getexif(), img.size
-    except OSError:
+            return _tags(img.getexif(), img.size)
+    except Exception:  # noqa: BLE001
         return {}
+
+
+def _tags(exif: Image.Exif, size: tuple[int, int]) -> dict[str, str]:
     taken = exif.get_ifd(ExifTags.IFD.Exif).get(ExifTags.Base.DateTimeOriginal, "")
     gps = exif.get_ifd(ExifTags.IFD.GPSInfo)
     tag = ExifTags.GPS
     time = pd.to_datetime(str(taken), format="%Y:%m:%d %H:%M:%S", errors="coerce")
+    if exif.get(ExifTags.Base.Orientation) in SIDEWAYS:
+        size = size[::-1]
     return {
         "taken": "" if pd.isna(time) else str(time),
         "lat": _degrees(gps, tag.GPSLatitude, tag.GPSLatitudeRef, "S"),
@@ -77,7 +87,13 @@ def _read_folder(folder: Path) -> pd.DataFrame:
     known = Image.registered_extensions()
     files = sorted(p for p in folder.rglob("*") if p.suffix.lower() in known)
     rows = [
-        {**DEFAULTS, "path": str(p), "version": str(p.stat().st_mtime_ns), **_exif(p)}
+        {
+            **DEFAULTS,
+            "id": str(p.relative_to(folder)),
+            "path": str(p),
+            "version": str(p.stat().st_mtime_ns),
+            **_exif(p),
+        }
         for p in files
     ]
     return pd.DataFrame(rows, columns=["path", *DEFAULTS])
@@ -110,11 +126,14 @@ def _flag(column: pd.Series) -> pd.Series:
 def read_photos(source: Path) -> pd.DataFrame:
     """Return one row per photo of a folder or a table, the index is the id.
 
-    A relative ``path`` starts at the folder of the table. ``taken`` is the local
-    time and ``day`` its date. Without ``taken``, the date in ``name`` gives
-    ``day``. Unknown values are missing, and unknown columns stay out.
+    The id of a photo in a folder is its path below that folder. A
+    relative ``path`` starts at the folder of the table. ``taken`` is the local time
+    and ``day`` its date. Without ``taken``, the date in ``name`` gives ``day``.
+    Unknown values are missing, and unknown columns stay out.
     """
     raw = _read_folder(source) if source.is_dir() else _read_table(source)
+    if raw.empty:
+        raise ValueError(f"{source}: no photos")
     name = raw["name"].where(raw["name"] != "", raw["path"].map(lambda p: Path(p).name))
     taken = pd.to_datetime(raw["taken"].replace("", None), format="ISO8601")
     parts = name.str.extract(NAME_DATE)
@@ -135,3 +154,10 @@ def read_image(path: str, size: int) -> Image.Image:
     with Image.open(path) as img:
         img.draft("RGB", (size, size))
         return ImageOps.exif_transpose(img).convert("RGB")
+
+
+def read_gray(path: str, size: int) -> np.ndarray:
+    """Return the brightness of the picture, 0 to 1, within ``size`` pixels."""
+    img = read_image(path, size)
+    img.thumbnail((size, size), Image.Resampling.BILINEAR)
+    return np.asarray(img, np.float32) / 255 @ LUMA

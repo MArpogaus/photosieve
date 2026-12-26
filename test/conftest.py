@@ -9,8 +9,9 @@ import pandas as pd
 import pytest
 import simulations
 
+from photosieve.config import read_config
 from photosieve.features import FEATURES, embedding
-from photosieve.main import extract, rate, read_config
+from photosieve.main import extract, rate
 from photosieve.photos import read_photos
 from photosieve.store import open_store
 

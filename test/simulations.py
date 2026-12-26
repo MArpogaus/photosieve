@@ -12,7 +12,6 @@ warm (hue near red-orange) with probability ``p_like_warm``, else with
 
 # %% Imports
 import hashlib
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -238,51 +237,22 @@ def warm_taste(
     trips_per_year: int = 0,
     gps_share: float = 0.9,
 ) -> dict:
-    """Write a photo table, previews and ``truth.json`` with a planted taste.
+    """Write a photo table and previews with a planted taste; return the truth.
 
     With ``trips_per_year`` above 0, photos get positions: near ``HOME``,
     or at the destination of a planted trip on its days. Trips add 1 to 3
     moments per day. A second random stream draws trips and positions, so
     the photos without trips stay the same.
-
-    Parameters
-    ----------
-    outdir : Path
-        Gets ``photos.tsv``, ``previews/`` and ``truth.json``.
-    seed : int, optional
-        Random seed, by default 0.
-    years : tuple[int, ...], optional
-        Calendar years, by default 2019 to 2024.
-    moments_per_year : int, optional
-        Moments per year, by default 60.
-    p_like_warm : float, optional
-        Probability to like a warm moment, by default 0.85.
-    p_like_other : float, optional
-        Probability to like any other moment, by default 0.04.
-    missing_share : float, optional
-        Share of photos without a preview, by default 0.01.
-    trips_per_year : int, optional
-        Planted trips per year, at most 16, by default 0.
-    gps_share : float, optional
-        Share of photos outside trips with a position, by default 0.9.
-        Trip photos always have one.
-
-    Returns
-    -------
-    dict
-        The content of ``truth.json``.
     """
     rng = np.random.default_rng(seed)
     trip_rng = np.random.default_rng([seed, 1])
     hue_center, hue_halfwidth = 0.05, 0.12
     taste = (hue_center, hue_halfwidth, p_like_warm, p_like_other)
     previews = outdir / "previews"
-    rows, moment_of, liked, trips = [], {}, [], []
+    rows, moment_of, trips = [], {}, []
     per_year = (trips_per_year, moments_per_year)
     moments = _planned_moments(rng, trip_rng, years, per_year, taste, trips)
-    for moment_id, (plan, is_liked, shots) in enumerate(moments):
-        if is_liked:
-            liked.append(moment_id)
+    for moment_id, (plan, _, shots) in enumerate(moments):
         for shot in shots:
             fileid = FIRST_FILEID + len(rows)
             position = _position(plan, trip_rng, int(shot[0]) + UTC_OFFSET_S, gps_share)
@@ -292,20 +262,4 @@ def warm_taste(
             moment_of[fileid] = moment_id
     outdir.mkdir(parents=True, exist_ok=True)
     _write_table(outdir / "photos.tsv", rows)
-    truth = {
-        "generator": "warm_taste",
-        "seed": seed,
-        "years": list(years),
-        "hue_center": hue_center,
-        "hue_halfwidth": hue_halfwidth,
-        "p_like_warm": p_like_warm,
-        "p_like_other": p_like_other,
-        "favorite_rule": "sharpest photo of a liked moment",
-        "moment_of": {str(k): v for k, v in moment_of.items()},
-        "liked_moments": liked,
-    }
-    if trips_per_year:
-        truth["home"] = list(HOME)
-        truth["trips"] = trips
-    (outdir / "truth.json").write_text(json.dumps(truth, indent=1))
-    return truth
+    return {"moment_of": moment_of, "trips": trips}

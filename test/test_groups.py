@@ -5,8 +5,8 @@ import pandas as pd
 import pytest
 from tables import table, vector
 
+from photosieve.config import read_config
 from photosieve.groups import GROUPS
-from photosieve.main import read_config
 
 CONFIG = read_config(None)["groups"]
 HOME, AWAY = (50.0, 10.0), (40.0, 20.0)
@@ -179,3 +179,47 @@ def test_an_unrelated_photo_changes_no_label(name, rated):
 def test_near_copies_of_one_day_form_no_chain():
     rows = [_shot(60 * i, 15 * i) for i in range(6)]
     assert len(set(_labels(_group("motif", rows)))) > 1
+
+
+def test_scene_does_not_depend_on_the_order_of_one_second():
+    rows = table([_shot(0, a, dhash=d) for a, d in ((0, 0), (50, -1), (5, 0))])
+    label = GROUPS["scene"](rows, **CONFIG["scene"])
+    again = GROUPS["scene"](rows.iloc[[0, 2, 1]], **CONFIG["scene"])
+    pd.testing.assert_series_equal(again.sort_index(), label)
+
+
+def test_an_unknown_size_does_not_hide_a_copy():
+    rows = [_shot(0, 0), _shot(0, 0, width=np.nan, height=np.nan)]
+    assert _labels(_group("duplicate", rows)["duplicate"]) == [None, 1]
+
+
+@pytest.mark.parametrize("name", ["motif", "scene", "duplicate"])
+@pytest.mark.parametrize("missing", ["embedding", "dhash"])
+def test_a_missing_feature_gives_no_label(name, missing, rated):
+    bare = rated.assign(**{missing: None})
+    label = pd.DataFrame(GROUPS[name](bare, **CONFIG[name]))
+    assert label.isna().all(axis=None) or (name, missing) == ("motif", "dhash")
+
+
+def test_two_trips_of_one_day_have_two_names():
+    day, near = pd.Timestamp("2020-02-03"), (51.0, 10.0)
+    spots = [
+        (5, near),
+        (6, (51.5, 10.0)),
+        (7, near),
+        (12, HOME),
+        (22, AWAY),
+        (30, AWAY),
+    ]
+    rows = [
+        {
+            "taken": day + pd.Timedelta(hours=h, minutes=m),
+            "lat": spot[0],
+            "lon": spot[1],
+            "embedding": vector(0),
+        }
+        for h, spot in spots
+        for m in range(20)
+    ]
+    found = _trips([r for r in _year(set()) if r["taken"].date() != day.date()] + rows)
+    assert set(found["trip"].dropna()) == {"2020-02-03", "2020-02-03-2"}

@@ -6,7 +6,7 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
-from photosieve.grades.taste import inputs, taste
+from photosieve.grades.taste import INPUTS, inputs, taste
 
 
 # %% Private helpers
@@ -33,7 +33,8 @@ def _model(table: pd.DataFrame, alpha: float) -> dict[str, list[float]]:
 
 
 def _recall(grade: pd.Series, table: pd.DataFrame) -> float:
-    one = table.assign(grade=grade).sort_values("grade", ascending=False)
+    mixed = table.assign(grade=grade).sample(frac=1, random_state=0)
+    one = mixed.sort_values("grade", ascending=False, kind="stable")
     shown = one[one["scene"].isna() | ~one["scene"].duplicated()]
     count = int(table["liked"].sum())
     return float(shown["liked"].head(2 * count).sum() / count)
@@ -72,18 +73,15 @@ def fit(
     ``quality`` does, or when fewer than ``min_years`` such years exist. A larger
     ``alpha`` keeps the model simpler.
     """
-    known = table[table["embedding"].notna() & table["day"].notna()]
-    year = known["day"].dt.year
-    liked = known.groupby(year)["liked"].sum()
-    years = liked.index[liked >= min_liked]
-    known, rows = known[year.isin(years)], []
-    for held in years if len(years) >= min_years else []:
-        test, train = (
-            known[known["day"].dt.year == held],
-            known[known["day"].dt.year != held],
-        )
-        grade = taste(test, _model(train, alpha))
-        rows.append((held, _recall(grade, test), _recall(test["quality"], test)))
+    known = table.dropna(subset=[*INPUTS, "day"])
+    known = known.assign(year=known["day"].dt.year)
+    liked = known.groupby("year")["liked"].sum()
+    known = known[known["year"].isin(liked.index[liked >= min_liked])]
+    rows = []
+    if known["year"].nunique() >= min_years:
+        for year, test in known.groupby("year"):
+            grade = taste(test, _model(known.drop(test.index), alpha))
+            rows.append((year, _recall(grade, test), _recall(test["quality"], test)))
     report = pd.DataFrame(rows, columns=["year", "taste", "quality"]).round(3)
     gain = (report["taste"] - report["quality"]).mean()
     return (_model(known, alpha) if gain >= min_gain else None), report

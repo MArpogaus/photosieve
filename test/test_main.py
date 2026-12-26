@@ -157,14 +157,19 @@ def test_people_writes_one_line_per_face(photos, library, tmp_path, monkeypatch)
         FEATURES["faces"], "load", lambda **_: lambda p: np.r_[face(), face(x=0.5)]
     )
     con, some = open_store(tmp_path / "store"), photos[photos["path"] != ""].head(3)
-    extract(some, con, ["faces"], read_config(None))
+    config = tmp_path / "own.yaml"
+    config.write_text("features: {faces: {identify: who.onnx}}")
+    extract(some, con, ["faces"], read_config(config))
     known = tmp_path / "known.tsv"
     known.write_text(
         f"id\tx\ty\twidth\theight\tperson\n{some.index[0]}\t0\t0\t0.1\t0.1\tAda\n"
     )
     given = [str(library[0] / "photos.tsv"), "--store", str(tmp_path / "store")]
     out = tmp_path / "faces.tsv"
-    assert cli(["people", *given, "--known", str(known), "--out", str(out)]) == 0
+    given += ["--known", str(known), "--out", str(out)]
+    assert cli(["people", *given]) == 1
+    given += ["--config", str(config)]
+    assert cli(["people", *given]) == 0
     faces = pd.read_csv(out, sep="\t")
     assert len(faces) == 6
     named = faces[faces["id"] == some.index[0]].sort_values("face")
@@ -172,7 +177,7 @@ def test_people_writes_one_line_per_face(photos, library, tmp_path, monkeypatch)
     vector = np.frombuffer(base64.b64decode(faces["vector"][0]), "<f4")
     assert vector[:2].tolist() == [1, 0]
     known.write_text("id\tx\n1\t0\n")
-    assert cli(["people", *given, "--known", str(known), "--out", str(out)]) == 1
+    assert cli(["people", *given]) == 1
 
 
 def test_an_error_is_one_line(tmp_path, capsys):

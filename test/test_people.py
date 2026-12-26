@@ -2,11 +2,11 @@
 
 import numpy as np
 import pandas as pd
-import pytest
 from tables import face, table
 
 from photosieve.config import read_config
 from photosieve.main import people
+from photosieve.photos import FACE, VECTOR
 
 CONFIG = read_config(None)["people"]
 
@@ -21,6 +21,10 @@ def _name(shots, known):
     known = pd.DataFrame(known, columns=columns)
     faces = people(table(rows), known, **CONFIG)[0]
     return faces.astype(object).where(faces.notna(), None)
+
+
+def _tiny():
+    return np.r_[face()[: len(FACE)], np.full(VECTOR, np.nan, np.float32)]
 
 
 def _at(photo, person, x=0.0):
@@ -97,11 +101,11 @@ def test_a_person_is_once_in_a_photo():
     assert faces["person"].tolist() == ["Ada", "Ada", None, "Ada"]
 
 
-def test_faces_without_vectors_stop_the_command():
-    blind = face()
-    blind[-512:] = np.nan
-    with pytest.raises(ValueError, match="identify"):
-        _name([(1, [blind])], [])
+def test_faces_without_a_vector_have_no_person():
+    """A library can have only tiny faces, and they get a position only."""
+    faces = _name([(1, [_tiny()]), (1, [_tiny()])], [])
+    assert faces["person"].tolist() == [None, None]
+    assert faces["track"].tolist() == [0, 1]
 
 
 def test_no_known_face_names_nobody():

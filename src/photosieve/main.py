@@ -167,8 +167,6 @@ def people(
     persons gives no name to its other faces.
     """
     faces, vectors = read_faces(table["faces"])
-    if len(faces) and np.isnan(vectors).all():
-        raise ValueError("the faces have no vectors, set features.faces.identify")
     vectors = np.nan_to_num(vectors)
     faces["moment"] = faces["id"].map(moments(table))
     faces["person"] = same_place(faces, known, **match)

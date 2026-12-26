@@ -63,6 +63,8 @@ def _rate(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
 
 
 def _people(photos: pd.DataFrame, args: argparse.Namespace, config: dict) -> None:
+    if not config["features"]["faces"]["identify"]:
+        raise ValueError("people needs an ArcFace file, set features.faces.identify")
     known = read_known(args.known)
     faces, vectors = people(_rated(photos, args, config), known, **config["people"])
     save(faces_to_tsv(faces, vectors), args.out)

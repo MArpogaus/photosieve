@@ -6,6 +6,7 @@ at the position that the photo table gives.
 """
 
 # %% Imports
+import atexit
 import json
 from collections.abc import Callable
 
@@ -47,6 +48,7 @@ def load(model: str) -> Callable[[Photo], list]:
         output_face_blendshapes=True,
     )
     landmarker = vision.FaceLandmarker.create_from_options(options)
+    atexit.register(landmarker.close)
 
     def scores(face: Image.Image) -> dict[str, float] | None:
         image = mediapipe.Image(mediapipe.ImageFormat.SRGB, np.array(face))

@@ -24,8 +24,8 @@ Nextcloud. The design and its reasons are in
 
 ### Installation
 
-CI builds and signs the image `ghcr.io/marpogaus/photosieve`. It holds the
-two models:
+CI builds and signs the image `ghcr.io/marpogaus/photosieve`. It holds
+all models except the one that tells people apart:
 
 ```
 podman run --rm --network none -v "$PWD":/data \
@@ -46,7 +46,7 @@ photosieve fit     PHOTOS --out taste.json       learn your taste from your favo
 ```
 
 `PHOTOS` is a folder, or a tab-separated table with a column `path`. `fit` and
-`compare` also need the column `liked`, and the grades of faces need `faces`.
+`compare` also need the column `liked`.
 [docs/design.md](https://github.com/MArpogaus/photosieve/blob/main/docs/design.md)
 lists all columns. `--store` names the file of the features. With
 `--taste taste.json`, `rate` also grades by your taste.
@@ -54,7 +54,7 @@ lists all columns. `--store` names the file of the features. With
 `--config` names a file with your own limits and weights. It holds only what
 differs from
 [config.yaml](https://github.com/MArpogaus/photosieve/blob/main/src/photosieve/config.yaml).
-Outside the image, it must name your files of the two models.
+Outside the image, it must name your files of the models.
 
 This one adds a grade, and compares the shots of a scene without the faces:
 
@@ -80,6 +80,7 @@ This project was developed with the help of LLM coding assistants. The authors r
 Distributed under the [MIT
 License](https://github.com/MArpogaus/photosieve/blob/main/LICENSE).
 The SigLIP 2 weights and the MediaPipe face model in the image are Apache-2.0.
+The YuNet face model is MIT.
 
 ## Contact
 

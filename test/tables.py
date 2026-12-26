@@ -3,6 +3,8 @@
 import numpy as np
 import pandas as pd
 
+from photosieve.photos import FACE, VECTOR
+
 COLUMNS = {
     "version": "1",
     "path": "x.jpg",
@@ -39,3 +41,12 @@ def table(rows: list[dict]) -> pd.DataFrame:
     made["taken"] = pd.to_datetime(made["taken"])
     made["day"] = pd.to_datetime(made["day"]).fillna(made["taken"].dt.normalize())
     return made
+
+
+def face(**values: float) -> np.ndarray:
+    """Return the feature value of one face; ``angle`` sets who it is."""
+    defaults = {"width": 0.1, "height": 0.1, "score": 0.9, "yaw": 0.0, "smile": 0.0}
+    known = {**dict.fromkeys(FACE, 0.0), **defaults, **values}
+    who = np.zeros(VECTOR, np.float32)
+    who[:2] = vector(known.pop("angle", 0.0))
+    return np.r_[np.array([known[c] for c in FACE], np.float32), who]

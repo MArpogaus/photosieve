@@ -28,7 +28,6 @@ DEFAULTS = {
     "width": "",
     "height": "",
     "own": "1",
-    "faces": "",
     "liked": "0",
 }
 NUMBERS = ("lat", "lon", "width", "height")
@@ -39,16 +38,19 @@ NAME_DATE = (
 DEGREES = np.array([1, 1 / 60, 1 / 3600])
 LUMA = np.array([0.299, 0.587, 0.114], np.float32)
 SIDEWAYS = (5, 6, 7, 8)
+FACE = [
+    "x", "y", "width", "height", "score", "yaw", "roll", "blink", "smile"
+]  # fmt: skip
+VECTOR = 512
 
 
 # %% Classes
 class Photo(NamedTuple):
-    """What a feature reads: the file, its version and the face positions."""
+    """What a feature reads: the file and its version."""
 
     id: object
     version: str
     path: str
-    faces: str = ""
 
 
 # %% Private helpers
@@ -100,9 +102,7 @@ def _read_folder(folder: Path) -> pd.DataFrame:
 
 
 def _read_table(path: Path) -> pd.DataFrame:
-    raw = pd.read_csv(
-        path, sep="\t", dtype=str, keep_default_na=False, quoting=csv.QUOTE_NONE
-    )
+    raw = _flat(path)
     if "path" not in raw:
         raise ValueError(f"{path}: the column path is missing")
     raw = raw.assign(**{c: v for c, v in DEFAULTS.items() if c not in raw})
@@ -113,8 +113,6 @@ def _read_table(path: Path) -> pd.DataFrame:
 
 def _ids(raw: pd.DataFrame) -> pd.Series:
     ids = raw["id"]
-    if ids.duplicated().any():
-        raise ValueError("two photos have the same id")
     return ids.astype("int64") if ids.str.fullmatch(r"\d{1,18}").all() else ids
 
 
@@ -131,6 +129,12 @@ def _number(column: pd.Series) -> pd.Series:
         raise ValueError(f"the column {column.name} must hold numbers: {err}") from err
 
 
+def _flat(path: Path) -> pd.DataFrame:
+    return pd.read_csv(
+        path, sep="\t", dtype=str, keep_default_na=False, quoting=csv.QUOTE_NONE
+    )
+
+
 # %% Public functions
 def read_photos(source: Path) -> pd.DataFrame:
     """Return one row per photo of a folder or a table, the index is the id.
@@ -143,11 +147,13 @@ def read_photos(source: Path) -> pd.DataFrame:
     raw = _read_folder(source) if source.is_dir() else _read_table(source)
     if raw.empty:
         raise ValueError(f"{source}: no photos")
+    if raw["id"].duplicated().any():
+        raise ValueError("two photos have the same id")
     name = raw["name"].where(raw["name"] != "", raw["path"].map(lambda p: Path(p).name))
     taken = pd.to_datetime(raw["taken"].replace("", None), format="ISO8601")
     parts = name.str.extract(NAME_DATE)
     named = pd.to_datetime(parts[0] + parts[1] + parts[2], errors="coerce")
-    table = raw[["path", "version", "faces"]].assign(
+    table = raw[["path", "version"]].assign(
         id=_ids(raw),
         taken=taken,
         day=taken.dt.normalize().fillna(named),
@@ -170,3 +176,19 @@ def read_gray(path: str, size: int) -> np.ndarray:
     img = read_image(path, size)
     img.thumbnail((size, size), Image.Resampling.BILINEAR)
     return np.asarray(img, np.float32) / 255 @ LUMA
+
+
+def read_faces(faces: pd.Series) -> tuple[pd.DataFrame, np.ndarray]:
+    """Return a table with one row per face, and the vectors of the faces.
+
+    ``faces`` holds the value of the feature per photo id. ``id`` names the photo and
+    ``face`` counts its faces from 0.
+    """
+    known = faces.dropna()
+    width = len(FACE) + VECTOR
+    count = [len(value) // width for value in known]
+    values = np.concatenate([np.zeros(0, np.float32), *known]).reshape(-1, width)
+    table = pd.DataFrame(values[:, : len(FACE)], columns=FACE)
+    table.insert(0, "id", known.index.repeat(count))
+    table.insert(1, "face", table.groupby("id").cumcount())
+    return table, values[:, len(FACE) :]

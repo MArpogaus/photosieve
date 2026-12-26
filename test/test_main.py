@@ -34,7 +34,7 @@ def test_extract_computes_only_what_is_missing(photos, tmp_path, monkeypatch):
     extract(changed, con, ["exposure"], config)
     assert seen == [readable[3]]
     seen.clear()
-    extract(some.assign(faces="[]"), con, ["exposure"], config)
+    extract(some, con, ["exposure"], config)
     assert seen == [readable[3]]
 
 
@@ -63,13 +63,17 @@ def test_only_the_changed_input_recomputes(photos, tmp_path, monkeypatch):
         return set(seen)
 
     assert computed(some) == set(names)
-    assert computed(some.assign(faces="[]")) == {"faces"}
-    moved = {**config, "features": {"faces": {"model": "/else/face_landmarker.task"}}}
-    assert computed(some.assign(faces="[]"), moved) == set()
-    other = {**config, "features": {"faces": {"model": "/else/new.task"}}}
-    assert computed(some.assign(faces="[]"), other) == {"faces"}
+    assert computed(some.assign(taken=pd.NaT)) == set()
+    models = config["features"]["faces"]
+    moved = {
+        **config,
+        "features": {"faces": {**models, "read": "/else/face_landmarker.task"}},
+    }
+    assert computed(some, moved) == set()
+    more = {**config, "features": {"faces": {**models, "identify": "/else/who.onnx"}}}
+    assert computed(some, more) == {"faces"}
     monkeypatch.setattr(FEATURES["exposure"], "VERSION", 99)
-    assert computed(some.assign(faces="[]"), other) == {"exposure"}
+    assert computed(some, more) == {"exposure"}
 
 
 def test_a_huge_picture_does_not_stop_the_others(photos, tmp_path, monkeypatch):

@@ -30,7 +30,6 @@ order is free. photosieve ignores other columns.
 | `lat`, `lon` | position in degrees | empty; for a folder from EXIF |
 | `width`, `height` | pixels of the original | empty; for a folder from the file |
 | `own` | 1, or 0 for a photo of another person | 1 |
-| `faces` | JSON list of `[x, y, width, height]`, as shares of the picture | no eyes and smile |
 | `liked` | 1 for a favorite | 0 |
 
 A wrong value or a table without photos stops the command, and the old output stays.
@@ -50,11 +49,14 @@ with `-2` for a second trip that starts on that day.
 | Model | Input | Result | Origin |
 |---|---|---|---|
 | SigLIP 2, ViT-B/16 | the picture at 224 x 224 pixels | 768 numbers | trained, in the image |
-| MediaPipe Face Landmarker | one cut-out per face at 256 x 256 pixels | blink and smile, 0 to 1 | trained, in the image |
+| YuNet | the picture within 1024 pixels | position, eyes, nose and mouth of each face | trained, in the image |
+| MediaPipe Face Landmarker | one cut-out per face at 256 x 256 pixels | turn of the head, blink, smile | trained, in the image |
+| ArcFace, ResNet-50 | one upright cut-out per face at 112 x 112 pixels | 512 numbers | trained, not in the image |
 | logistic regression | embedding, sharpness and exposure | taste | `fit` trains it from the favorites |
 
-The Containerfile pins both trained models by checksum. photosieve does not search
-for faces. An app such as Recognize gives their positions.
+The Containerfile pins its models by checksum. The usual weights of ArcFace are for
+noncommercial research only, so you add that file yourself and name it in
+`features.faces.identify`. Without it, the faces have no vector.
 
 ## Features
 
@@ -66,10 +68,10 @@ for faces. An app such as Recognize gives their positions.
 | `dhash` | 64 bits: is a pixel of the 9 x 8 gray picture brighter than its left neighbor? The distance is the number of different bits |
 | `sharpness` | log variance of the Laplacian at 512 pixels |
 | `exposure` | 1 minus the larger share of the pixels: below 3 % or above 97 % brightness |
-| `faces` | per face the mean blink and the mean smile of both sides |
+| `faces` | per face the position, the turn and tilt of the head, the mean blink and the mean smile of both sides, and the vector |
 
-The cut-out of a face is twice as large as its position in the table. A face below
-24 pixels, or without a result of the model, is not readable.
+The cut-out for the landmarker is twice as large as the face. A face is readable when the
+landmarker gives a result. A face below 24 pixels gets a position only.
 
 ## Groups
 
@@ -148,12 +150,14 @@ Each grade goes from 0 to 100, and higher is better.
 |---|---|
 | `sharpness` | share of the library that is not sharper |
 | `exposure` | the feature as a percentage |
-| `eyes` | share of the readable faces with open eyes: blink at most `max_blink`, or smile at least `min_smile` |
-| `smile` | share of the readable faces with a smile of at least `min_smile` |
+| `eyes` | share of the people with open eyes who face the camera: blink at most `max_blink`, turn at most `max_yaw` degrees |
+| `smile` | share of the people with a smile of at least `min_smile` |
 | `taste` | share of the library that the taste model does not put higher |
 
-A smiling face counts as open, because people narrow their eyes when they laugh.
-A photo without a readable face has no `eyes` and no `smile`.
+The shot with the most readable faces says how many people a scene has. A person
+whose face is missing in a shot fails there. A face smaller than `min_size` of the
+largest one of the scene is in the background and does not count. A scene without
+a readable face has no `eyes` and no `smile`.
 
 A weighted grade is the weighted mean of other grades:
 
@@ -164,8 +168,7 @@ A weighted grade is the weighted mean of other grades:
 | `best` | quality, taste | the order of a view |
 
 - A missing grade stays out of the mean, so a landscape loses nothing.
-- With `within: scene`, a grade counts only when all shots of the scene have it. One
-  shot without a readable face turns `eyes` and `smile` off for its scene.
+- With `within: scene`, a grade counts only when all shots of the scene have it.
 
 Example: shot A has quality 85, eyes 100 and smile 20, so its `shot` is 68. Shot B
 has 80, 100 and 100, so 93. Shot B wins.
@@ -177,7 +180,8 @@ An app puts the favorites first, because a favorite can change between two runs.
 - `quality` is technical. A night shot or a wanted blur gets a low grade.
 - In a scene, `smile` and `eyes` decide more often than `quality`, because they
   differ more between the shots.
-- A face that turns away does not lower a grade. Only readable faces count.
+- `eyes` tests the head and the lids. It does not see eyes that look elsewhere.
+- A person who joins for one shot lowers the grades of the other shots.
 
 ## Config
 
@@ -204,8 +208,10 @@ the config. They belong to the app that deletes files.
 | `groups.duplicate.max_aspect` | 0.01 |
 | `groups.duplicate.gap_s` | 2 |
 | `grades.eyes.max_blink` | 0.5 |
-| `grades.eyes.min_smile` | 0.75 |
+| `grades.eyes.max_yaw` | 25 |
+| `grades.eyes.min_size` | 0.33 |
 | `grades.smile.min_smile` | 0.75 |
+| `grades.smile.min_size` | 0.33 |
 | `weighted.quality.weights.sharpness` | 1 |
 | `weighted.quality.weights.exposure` | 1 |
 | `weighted.shot.within` | scene |
@@ -241,8 +247,8 @@ dictionaries `FEATURES`, `GROUPS` and `GRADES`. `rate` then calls `taste` and
 `weighted`. `test_style.py` checks the layout.
 
 The store keeps one value per feature and photo. The key of a value holds the
-`VERSION` of the feature, the file names of its models and the inputs it read. New
-face positions thus recompute `faces` only. A photo that a feature cannot read gets another try in the next run.
+`VERSION` of the feature, the file names of its models and the inputs it read. A
+new face model thus recomputes `faces` only. A photo that a feature cannot read gets another try in the next run.
 
 ## Taste
 

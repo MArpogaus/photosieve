@@ -1,19 +1,13 @@
 # %% Description
-"""Smile grade: the share of the readable faces that smile."""
+"""Smile grade: the share of the people who smile."""
 
 # %% Imports
-import numpy as np
 import pandas as pd
+
+from photosieve.grades.share import share
 
 
 # %% Public functions
-def smile(table: pd.DataFrame, min_smile: float) -> pd.Series:
-    """Return the percentage of smiling faces, missing without a readable face."""
-
-    def share(faces: object) -> float:
-        read = [face for face in faces if face] if isinstance(faces, list) else []
-        return (
-            100 * float(np.mean([s >= min_smile for _, s in read])) if read else np.nan
-        )
-
-    return table["faces"].map(share).astype(float)
+def smile(table: pd.DataFrame, min_smile: float, min_size: float) -> pd.Series:
+    """Return the percentage per photo, missing for a scene without a face."""
+    return share(table, f"smile >= {min_smile}", min_size)

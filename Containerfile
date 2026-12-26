@@ -24,6 +24,13 @@ RUN python -c 'import sys, urllib.request; urllib.request.urlretrieve(*sys.argv[
 	/tmp/face_landmarker.task \
 	&& echo "${FACE_SHA256}  /tmp/face_landmarker.task" | sha256sum -c - \
 	&& install -m 0644 /tmp/face_landmarker.task /opt/photosieve/models/
+ARG YUNET_REVISION=eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4
+ARG YUNET_SHA256=8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+RUN python -c 'import sys, urllib.request; urllib.request.urlretrieve(*sys.argv[1:])' \
+	"https://media.githubusercontent.com/media/opencv/opencv_zoo/${YUNET_REVISION}/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" \
+	/tmp/yunet.onnx \
+	&& echo "${YUNET_SHA256}  /tmp/yunet.onnx" | sha256sum -c - \
+	&& install -m 0644 /tmp/yunet.onnx /opt/photosieve/models/
 COPY README.md LICENSE ./
 COPY src ./src
 ARG VERSION=0.0.0

@@ -2,8 +2,7 @@
 
 This file lists the open items only. Done work is in `CHANGELOG.md`.
 
-- **Faces in a plain folder.** Without positions in the table, no photo has a grade
-  for eyes and smile. A face detector as a feature can give the positions.
+- **Eyes that look elsewhere.** The landmarker also gives the direction of the eyes.
 - **Topic.** A text query to the SigLIP 2 text tower.
 - **Junk.** Screenshots and receipts as a group. It needs the text tower or labels.
 - **Stops of a trip.** Split a long trip by its places.

@@ -32,7 +32,9 @@ def no_models() -> Iterator[None]:
         patch.setattr(
             embedding, "load", lambda weights: lambda p: embedding.embedding(p, thumb)
         )
-        patch.setattr(FEATURES["faces"], "load", lambda model: lambda p: [])
+        patch.setattr(
+            FEATURES["faces"], "load", lambda **files: lambda p: np.zeros(0, np.float32)
+        )
         yield
 
 

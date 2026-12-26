@@ -30,7 +30,9 @@ BATCH = 32
 def _stored(
     photos: pd.DataFrame, con: sqlite3.Connection, name: str, config: dict
 ) -> tuple[pd.Series, pd.Series]:
-    models = [Path(file).name for file in config["features"].get(name, {}).values()]
+    models = [
+        Path(file).name for file in config["features"].get(name, {}).values() if file
+    ]
     prefix = "|".join([str(FEATURES[name].VERSION), *models])
     keys = pd.Series(prefix, index=photos.index, dtype=object)
     for column in FEATURES[name].INPUTS:

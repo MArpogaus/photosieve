@@ -9,7 +9,6 @@ the order of the feed.
 """
 
 # %% Imports
-from dataclasses import replace
 from math import comb
 
 import numpy as np
@@ -17,7 +16,7 @@ import pandas as pd
 
 from photosieve.data import YearData
 from photosieve.feed import Structure, quality_score, structure
-from photosieve.models import Ranker, fit, select
+from photosieve.models import Ranker, fit
 
 # %% Globals
 PASS_MARGIN = 0.10
@@ -39,19 +38,6 @@ def _column_order(metric: str) -> tuple[bool, bool]:
     return family != "recall", k != "2fav"
 
 
-def _without_feed(target: YearData) -> YearData:
-    if not target.feed_favorite.any():
-        return target
-    keep = ~target.feed_favorite
-    return replace(
-        target,
-        meta=target.meta[keep].reset_index(drop=True),
-        emb=target.emb[keep],
-        favorite=target.favorite[keep],
-        feed_favorite=target.feed_favorite[keep],
-    )
-
-
 def _firsts(
     rows: np.ndarray, group: np.ndarray, fileid: np.ndarray, score: np.ndarray
 ) -> np.ndarray:
@@ -66,20 +52,7 @@ def _verdict(passed: bool) -> str:
 
 # %% Public functions
 def recall(selected: np.ndarray, positives: np.ndarray) -> float:
-    """Share of positives that were selected.
-
-    Parameters
-    ----------
-    selected : np.ndarray
-        Selected fileids.
-    positives : np.ndarray
-        Favorite fileids.
-
-    Returns
-    -------
-    float
-        Recall; NaN without positives.
-    """
+    """Share of positives that were selected; NaN without positives."""
     if len(positives) == 0:
         return float("nan")
     return float(np.isin(positives, selected).mean())
@@ -88,24 +61,7 @@ def recall(selected: np.ndarray, positives: np.ndarray) -> float:
 def moment_recall(
     selected: np.ndarray, positives: np.ndarray, fileid: np.ndarray, moment: np.ndarray
 ) -> float:
-    """Share of moments with a favorite in which something was selected.
-
-    Parameters
-    ----------
-    selected : np.ndarray
-        Selected fileids.
-    positives : np.ndarray
-        Favorite fileids.
-    fileid : np.ndarray
-        All fileids of the year.
-    moment : np.ndarray
-        Moment label per fileid.
-
-    Returns
-    -------
-    float
-        Moment recall; NaN without positives.
-    """
+    """Share of moments with a favorite in which something was selected."""
     fav_moments = np.unique(moment[np.isin(fileid, positives)])
     if len(fav_moments) == 0:
         return float("nan")
@@ -113,47 +69,33 @@ def moment_recall(
     return float(np.isin(fav_moments, hit).mean())
 
 
+def select(
+    fileid: np.ndarray, score: np.ndarray, moment: np.ndarray, k: int
+) -> np.ndarray:
+    """Pick the best photo of each moment and keep the ``k`` best of them.
+
+    Equal scores go by fileid. The picks come in descending score.
+    """
+    tops = _firsts(np.arange(len(fileid)), moment, fileid, score)
+    best = tops[np.lexsort((fileid[tops], -score[tops]))]
+    return fileid[best[:k]]
+
+
 def baseline_quality(meta: pd.DataFrame, moment: np.ndarray, k: int) -> np.ndarray:
     """Pick the photos with the best quality score, at most one per moment.
 
     The score is the one of the feed (:func:`photosieve.feed.quality_score`),
     so the taste check compares the taste with the order that it replaces.
-
-    Parameters
-    ----------
-    meta : pd.DataFrame
-        Quality columns, rows in moment order.
-    moment : np.ndarray
-        Moment labels.
-    k : int
-        Number of photos.
-
-    Returns
-    -------
-    np.ndarray
-        Selected fileids.
     """
     score = quality_score(meta)
-    return select(meta["fileid"].to_numpy(), score, moment, k, per_moment=True)
+    return select(meta["fileid"].to_numpy(), score, moment, k)
 
 
 def training_years(year: int, book_years: list[int], n_years: int) -> list[int]:
     """Return the ``n_years`` book years nearest to ``year``, before or after.
 
-    Parameters
-    ----------
-    year : int
-        Test year.
-    book_years : list[int]
-        Years with enough favorites.
-    n_years : int
-        Most training years.
-
-    Returns
-    -------
-    list[int]
-        Sorted training years; ``year`` is never one of them. At equal
-        distance the earlier year comes first.
+    ``year`` is never one of them. At equal distance the earlier year comes
+    first.
     """
     others = sorted(set(book_years) - {year}, key=lambda b: (abs(b - year), b))
     return sorted(others[:n_years])
@@ -165,17 +107,6 @@ def blind_rank(
     """Fit on the training years of ``year`` and rank it without labels.
 
     The training years come from :func:`training_years`.
-
-    Parameters
-    ----------
-    years : dict[int, YearData]
-        Loaded years.
-    year : int
-        Year to rank.
-    book_years : list[int]
-        Years with enough favorites.
-    config : dict
-        Variant config, the content of ``params/<variant>.yaml``.
 
     Returns
     -------
@@ -193,12 +124,8 @@ def burst_hits(s: Structure) -> tuple[int, int, int, int]:
     """Count the bursts that test the top photo of a burst.
 
     Such a burst holds an own favorite and an own photo that is no
-    favorite. Only the own photos of a burst count, as for the keeper.
-
-    Parameters
-    ----------
-    s : Structure
-        A year with the out-of-fold taste score as ``score``.
+    favorite. Only the own photos of a burst count, as for the keeper. The
+    structure holds the out-of-fold taste score as ``score``.
 
     Returns
     -------
@@ -269,7 +196,7 @@ def taste_check(
     years : dict[int, YearData]
         The book years, loaded.
     config : dict
-        Variant config, the content of ``params/<variant>.yaml``.
+        Content of ``params/moment.yaml``.
     feed : dict
         Content of ``params/feed.yaml``, for the bursts.
     where : pd.DataFrame
@@ -293,8 +220,7 @@ def taste_check(
     books = sorted(years)
     if len(books) < MIN_BOOK_YEARS:
         raise ValueError(f"need at least {MIN_BOOK_YEARS} book years, have {books}")
-    years = {y: _without_feed(d) for y, d in years.items()}
-    per_moment = bool(config["select"]["per_moment"])
+    years = {y: d.take(~d.feed_favorite) for y, d in years.items()}
     rows, coverage, counts = [], {}, []
     for year in books:
         _, moment, score = blind_rank(years, year, books, config)
@@ -311,7 +237,7 @@ def taste_check(
         for mult in (1, 2):
             k = mult * book
             picks = {
-                "model": select(fileid, score, moment, k, per_moment),
+                "model": select(fileid, score, moment, k),
                 "quality": baseline_quality(target.meta, moment, k),
             }
             for method, chosen in picks.items():
@@ -339,22 +265,19 @@ def taste_check(
         "coverage": coverage,
         "decision": {
             "metric": DECISION,
-            "per_moment": per_moment,
             "margin": margin,
             "required": PASS_MARGIN,
-            "pass": bool(per_moment and margin >= PASS_MARGIN),
+            "pass": bool(margin >= PASS_MARGIN),
         },
         "burst": burst_measure(counts),
     }
 
 
-def report(name: str, result: dict) -> str:
+def report(result: dict) -> str:
     """Format a taste check as plain text.
 
     Parameters
     ----------
-    name : str
-        Variant name.
     result : dict
         Output of :func:`taste_check`.
 
@@ -369,9 +292,7 @@ def report(name: str, result: dict) -> str:
     table = pd.DataFrame.from_dict(result["summary"], orient="index")
     table = table[sorted(table.columns, key=_column_order)]
     verdict = _verdict(d["pass"])
-    if not d["per_moment"]:
-        verdict += " (only a per-moment variant can pass)"
-    lines = [f"variant {name}, test years {result['book_years']}"]
+    lines = [f"test years {result['book_years']}"]
     for year, c in result["coverage"].items():
         lines.append(
             f"{year}: {c['without_preview']} of {c['photos']} photos and "

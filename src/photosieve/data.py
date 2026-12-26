@@ -1,5 +1,5 @@
 # %% Description
-"""Manifest, per-year split, preview loading and the data of a ranked year.
+"""Manifest, preview loading and the data of a ranked year.
 
 The manifest is the TSV that the adapter's export query (rueckschau)
 writes: one row per photo of one Nextcloud user, without a header,
@@ -10,7 +10,7 @@ writes: one row per photo of one Nextcloud user, without a header,
 import csv
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -35,22 +35,6 @@ MANIFEST_COLUMNS = (
     "place",
     "own",
     "feed_favorite",
-    "country",
-    "people",
-)
-META_COLUMNS = (
-    "fileid",
-    "etag",
-    "epoch",
-    "datetaken",
-    "w",
-    "h",
-    "lat",
-    "lon",
-    "faces",
-    "face_max_area",
-    "place",
-    "own",
     "country",
     "people",
 )
@@ -143,116 +127,11 @@ def read_manifest(path: Path) -> pd.DataFrame:
     return df
 
 
-def year_rows(
-    manifest: pd.DataFrame, year: int, window: tuple[str, str] | None = None
-) -> pd.DataFrame:
-    """Return the rows of one year, limited to the days of a window.
-
-    Parameters
-    ----------
-    manifest : pd.DataFrame
-        Output of :func:`read_manifest`.
-    year : int
-        Calendar year of ``datetaken``.
-    window : tuple[str, str] | None
-        First and last day (``YYYY-MM-DD``, both included) to keep.
-        ``None`` keeps the whole year.
-
-    Returns
-    -------
-    pd.DataFrame
-        The selected rows of ``manifest``.
-    """
-    sub = manifest[manifest["year"] == year]
-    if window is None:
-        return sub
-    day = sub["datetaken"].dt.strftime("%Y-%m-%d")
-    return sub[(day >= window[0]) & (day <= window[1])]
-
-
-def split_year(
-    manifest: pd.DataFrame,
-    year: int,
-    outdir: Path,
-    window: tuple[str, str] | None = None,
-) -> int:
-    """Write the list, meta and label files of one year.
-
-    The files are sorted by fileid, so the same photos give the same bytes
-    whatever the row order of the manifest.
-
-    Parameters
-    ----------
-    manifest : pd.DataFrame
-        Output of :func:`read_manifest`.
-    year : int
-        Calendar year of ``datetaken``.
-    outdir : Path
-        Directory for ``<year>.list.tsv``, ``<year>.meta.feather`` and
-        ``<year>.labels.tsv``.
-    window : tuple[str, str] | None
-        First and last day (``YYYY-MM-DD``, both included) of the photos to
-        keep, for example one trip. ``None`` keeps the whole year.
-
-    Returns
-    -------
-    int
-        Number of photos of the year.
-    """
-    sub = year_rows(manifest, year, window).sort_values("fileid")
-    sub = sub.reset_index(drop=True)
-    outdir.mkdir(parents=True, exist_ok=True)
-    sub[["fileid", "etag", "preview"]].to_csv(
-        outdir / f"{year}.list.tsv", sep="\t", index=False
-    )
-    sub[list(META_COLUMNS)].to_feather(outdir / f"{year}.meta.feather")
-    labels = sub[["fileid"]].assign(
-        favorite=sub["favorite"].astype(int),
-        feed_favorite=sub["feed_favorite"].astype(int),
-    )
-    labels.to_csv(outdir / f"{year}.labels.tsv", sep="\t", index=False)
-    return len(sub)
-
-
-def read_list(path: Path) -> pd.DataFrame:
-    """Read a ``<year>.list.tsv`` file.
-
-    Parameters
-    ----------
-    path : Path
-        File written by :func:`split_year`.
-
-    Returns
-    -------
-    pd.DataFrame
-        Columns ``fileid``, ``etag`` and ``preview`` (empty when missing).
-    """
-    return pd.read_csv(
-        path,
-        sep="\t",
-        dtype={"fileid": "int64", "etag": str, "preview": str},
-        keep_default_na=False,
-        quoting=csv.QUOTE_NONE,
-    )
-
-
 def load_preview(root: Path, rel: str, size: int) -> Image.Image:
     """Open a preview and decode it at about ``size`` pixels.
 
-    Parameters
-    ----------
-    root : Path
-        Preview root, ``<datadir>/appdata_<instanceid>/preview``.
-    rel : str
-        Path relative to ``root``, checked against ``PREVIEW_RE``.
-    size : int
-        Smallest long side wanted. JPEG decoding skips to the smallest
-        scale at or above it.
-
-    Returns
-    -------
-    Image.Image
-        RGB image.
+    ``rel`` is checked against ``PREVIEW_RE``. JPEG decoding skips to the
+    smallest scale at or above ``size``.
 
     Raises
     ------
@@ -277,7 +156,8 @@ class YearData:
     year : int
         Calendar year.
     meta : pd.DataFrame
-        ``META_COLUMNS`` plus the quality columns.
+        The columns of ``MANIFEST_COLUMNS`` without ``year``, ``preview`` and
+        the favorite flags, plus the quality columns.
     emb : np.ndarray
         Image embeddings, shape ``(n, d)``, float32, L2-normalized.
     favorite : np.ndarray
@@ -302,3 +182,24 @@ class YearData:
     def fileid(self) -> np.ndarray:
         """Fileids in row order."""
         return self.meta["fileid"].to_numpy()
+
+    def take(self, keep: np.ndarray) -> "YearData":
+        """Return the rows where ``keep`` is true.
+
+        Parameters
+        ----------
+        keep : np.ndarray
+            Boolean mask, one value per row.
+
+        Returns
+        -------
+        YearData
+            The same year without the other rows. ``missing`` stays.
+        """
+        return replace(
+            self,
+            meta=self.meta[keep].reset_index(drop=True),
+            emb=self.emb[keep],
+            favorite=self.favorite[keep],
+            feed_favorite=self.feed_favorite[keep],
+        )

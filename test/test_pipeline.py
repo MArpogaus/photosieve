@@ -1,6 +1,5 @@
 """S5: the driver through the image entry point."""
 
-import csv
 import json
 import os
 import re
@@ -11,7 +10,6 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-import pandas as pd
 import pytest
 import yaml
 from conftest import REPO
@@ -23,7 +21,7 @@ from photosieve.feed import PHOTO_COLUMNS
 pytestmark = pytest.mark.slow
 
 
-def _setup(root, library, min_favorites=50, **changes):
+def _setup(root, library, min_favorites=50):
     """Return a function that runs the entry point on a fresh state."""
     lib, truth = library
     src = root / "src"
@@ -40,10 +38,6 @@ def _setup(root, library, min_favorites=50, **changes):
     state = root / "state"
     (state / "export").mkdir(parents=True)
     shutil.copy(lib / "manifest.tsv", state / "export" / "manifest.tsv")
-    params = yaml.safe_load((REPO / "params.yaml").read_text())
-    params["years"] = truth["years"]
-    params.update(changes)
-    (state / "params.yaml").write_text(yaml.safe_dump(params))
     env = {
         **os.environ,
         "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
@@ -75,24 +69,6 @@ def run(library, tmp_path_factory):
     return _setup(tmp_path_factory.mktemp("pipeline"), library)
 
 
-def _edit_manifest(state, edit):
-    """Apply ``edit`` to the manifest of a state, one string column each."""
-    path = state / "export" / "manifest.tsv"
-    table = pd.read_csv(
-        path, sep="\t", header=None, names=data.MANIFEST_COLUMNS, dtype=str,
-        keep_default_na=False, quoting=csv.QUOTE_NONE,
-    )  # fmt: skip
-    edit(table)
-    table.to_csv(path, sep="\t", header=False, index=False, quoting=csv.QUOTE_NONE)
-
-
-def _edit_params(state, **changes):
-    path = state / "params.yaml"
-    params = yaml.safe_load(path.read_text())
-    params.update(changes)
-    path.write_text(yaml.safe_dump(params))
-
-
 def _to_do(stdout):
     """Return the count of photos that an index run had to index."""
     return [int(n) for n in re.findall(r"(\d+) to index", stdout)]
@@ -113,10 +89,6 @@ def _files(state, name):
     return {p.name: p.read_bytes() for p in sorted((state / name).iterdir())}
 
 
-def _feed_ids(state):
-    return set(pd.read_csv(state / "feed" / "photos.tsv", sep="\t")["fileid"])
-
-
 def test_rerun_reuses_every_row(run):
     """A second run indexes nothing and gives the same feed files."""
     _index_and_feed(run)
@@ -128,12 +100,11 @@ def test_rerun_reuses_every_row(run):
 def test_reordered_rows_keep_features(run):
     """Reordered manifest rows index nothing again and give the same files."""
     _index_and_feed(run)
-    split, feed = _files(run.state, "split"), _files(run.state, "feed")
+    feed = _files(run.state, "feed")
     manifest = run.state / "export" / "manifest.tsv"
     lines = manifest.read_text().splitlines(keepends=True)
     manifest.write_text("".join(reversed(lines)))
     assert _to_do(_index_and_feed(run)) == [0]
-    assert _files(run.state, "split") == split
     assert _files(run.state, "feed") == feed
 
 
@@ -149,52 +120,23 @@ def test_an_empty_export_replaces_the_last_feed(library, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("target", "changes", "message"),
+    ("target", "message"),
     [
-        (("select@2024",), {}, "invalid choice: 'select@2024'"),
-        (("2024",), {}, "invalid choice: '2024'"),
-        (("collection",), {}, "invalid choice: 'collection'"),
-        (("evaluate",), {}, "invalid choice: 'evaluate'"),
-        (("index", "--deadline", "0"), {}, "not a positive number of seconds: 0"),
-        (
-            ("index",),
-            {"years": [2023, 2023]},
-            "years must be a list of at most 100 unique 4-digit",
-        ),
-        (
-            ("feed",),
-            {"years": "2023"},
-            "years must be a list of at most 100 unique 4-digit",
-        ),
-        (("feed",), {"variant": "../x"}, "bad variant name '../x'"),
-        (("feed", "--check"), {"variant": "../x"}, "bad variant name '../x'"),
-        (("feed",), {"variant": "moment/../x"}, "bad variant name 'moment/../x'"),
-        (("feed",), {"variant": "moment\n"}, "bad variant name 'moment\\n'"),
-        (("feed",), {"variant": "moment x"}, "bad variant name 'moment x'"),
-        (("feed",), {"variant": ""}, "bad variant name ''"),
-        (("feed",), {"variant": "A"}, "bad variant name 'A'"),
-        (("feed",), {"variant": "a.b"}, "bad variant name 'a.b'"),
-        (("feed",), {"variant": "."}, "bad variant name '.'"),
+        (("select@2024",), "invalid choice: 'select@2024'"),
+        (("2024",), "invalid choice: '2024'"),
+        (("collection",), "invalid choice: 'collection'"),
+        (("evaluate",), "invalid choice: 'evaluate'"),
+        (("index", "--deadline", "0"), "not a positive number of seconds: 0"),
     ],
 )
-def test_bad_config_stops_before_any_work(library, tmp_path, target, changes, message):
-    """A config that does not fit the target exits 2 before split or index."""
-    run = _setup(tmp_path, library, **changes)
+def test_bad_target_stops_before_any_work(library, tmp_path, target, message):
+    """A target that does not fit exits 2 before the index."""
+    run = _setup(tmp_path, library)
     proc = run(*target, check=False)
     assert proc.returncode == 2
     assert message in proc.stderr
     assert "Traceback" not in proc.stderr
-    assert not (run.state / "split").exists()
     assert not (run.state / index.FILE).exists()
-
-
-def test_index_takes_the_years_of_params(library, tmp_path):
-    """The index run indexes every photo with a preview of the years in years."""
-    years = library[1]["years"]
-    run = _setup(tmp_path, library, years=years[2:])
-    run("index")
-    manifest = data.read_manifest(run.state / "export" / "manifest.tsv")
-    assert _indexed(run.state) == _with_preview(manifest, years[2:])
 
 
 def test_deadline_reaches_the_index(library, tmp_path):
@@ -231,7 +173,7 @@ def test_feed_check_finds_the_planted_taste(library, tmp_path):
     assert verdict["decision"]["pass"]
     assert verdict["model"] == {"sha256": run.model.sha256, "version": 1}
     report = (run.state / "feed" / "taste.txt").read_text()
-    assert report.startswith("variant moment, test years ")
+    assert report.startswith("test years ")
     assert report in out
     assert "score taste" in out
     again = run("feed", "--check").stdout
@@ -251,14 +193,6 @@ def test_feed_check_without_book_years_keeps_quality(library, tmp_path):
     assert len(books) < 3
     assert verdict["reason"] == f"need at least 3 book years, have {books}"
     assert "score quality" in out
-
-
-def test_variant_name_with_dash_and_digits_runs(library, tmp_path):
-    """A variant named a-b_2 is accepted and makes the feed."""
-    run = _setup(tmp_path, library, variant="a-b_2")
-    shutil.copy(run.src / "params" / "moment.yaml", run.src / "params" / "a-b_2.yaml")
-    _index_and_feed(run)
-    assert _feed_ids(run.state)
 
 
 def test_planted_modules_in_the_state_do_not_run(library, tmp_path):
@@ -290,53 +224,6 @@ def test_missing_target_is_a_usage_error(library, tmp_path):
     assert "usage: photosieve.run" in proc.stderr
 
 
-def test_window_run_then_full_run(library, tmp_path):
-    """A window cuts the index and the picks; the index keeps its rows after it."""
-    lib, truth = library
-    year = truth["years"][-1]
-    manifest = data.read_manifest(lib / "manifest.tsv")
-    rows = data.year_rows(manifest, year)
-    days = sorted(rows["datetaken"].dt.strftime("%Y-%m-%d").unique())
-    window = [days[20], days[30]]
-    inside = data.year_rows(manifest, year, tuple(window))
-    run = _setup(tmp_path, library, window={year: window})
-    others = _with_preview(manifest, [y for y in truth["years"] if y != year])
-    cut = set(inside.loc[inside["preview"] != "", "fileid"])
-    full = set(rows.loc[rows["preview"] != "", "fileid"])
-    assert 0 < len(inside) < len(rows)
-    assert 0 < len(cut) < len(full)
-
-    out = _index_and_feed(run)
-    assert (
-        f"split {year}: {len(inside)} photos from {window[0]} to {window[1]}\n" in out
-    )
-    assert _to_do(out) == [len(others) + len(cut)]
-    assert _indexed(run.state) == others | cut
-    ids = _feed_ids(run.state) & set(rows["fileid"])
-    assert ids
-    assert ids <= set(inside["fileid"])
-    windowed = _files(run.state, "feed")
-
-    _edit_params(run.state, window={})
-    out = _index_and_feed(run)
-    assert f"split {year}: {len(rows)} photos\n" in out
-    assert _to_do(out) == [len(full) - len(cut)]
-    assert _indexed(run.state) == others | full
-
-    _edit_params(run.state, window={year: window})
-    assert _to_do(_index_and_feed(run)) == [0]
-    assert _indexed(run.state) == others | full
-    assert _files(run.state, "feed") == windowed
-
-
-def test_empty_window_runs_like_no_window(library, tmp_path):
-    """A window key without entries is the same as no window."""
-    run = _setup(tmp_path, library, window=None)
-    _index_and_feed(run)
-    results = json.loads((run.state / "feed" / "results.json").read_text())
-    assert {r["year"] for r in results["results"]} == set(run.truth["years"])
-
-
 def test_all_years_build_the_embedder_once(library, tmp_path, monkeypatch):
     """The embedder is built once for all years of an index run."""
     run = _setup(tmp_path, library)
@@ -356,17 +243,12 @@ def test_all_years_build_the_embedder_once(library, tmp_path, monkeypatch):
 
 
 def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
-    """Index all years whole into a shared directory, then make a user's feed."""
-    lib, truth = library
-    year = truth["years"][-1]
-    rows = data.year_rows(data.read_manifest(lib / "manifest.tsv"), year)
-    days = sorted(rows["datetaken"].dt.strftime("%Y-%m-%d").unique())
+    """Index all years into a shared directory, then make a user's feed."""
     shared = tmp_path / "index"
     shared.mkdir()
     monkeypatch.setenv("PHOTOSIEVE_INDEX_DIR", str(shared))
-    window = {year: [days[20], days[30]]}
-    run = _setup(tmp_path, library, years=[year], window=window)
-    out = run("index", "--all-years").stdout
+    run = _setup(tmp_path, library)
+    out = run("index").stdout
     assert "index: done" in out
     manifest = data.read_manifest(run.state / "export" / "manifest.tsv")
     assert _indexed(shared) == _with_preview(manifest, run.truth["years"])
@@ -381,7 +263,7 @@ def test_feed_of_a_user_with_a_shared_index(library, tmp_path, monkeypatch):
     run("feed")
     summary = json.loads((run.state / "feed" / "results.json").read_text())
     assert list(summary) == ["results"]
-    assert {r["scope"] for r in summary["results"]} == {"days"}
+    assert {r["scope"] for r in summary["results"]} == {"days", "library"}
     assert {r["year"] for r in summary["results"]} == set(run.truth["years"])
     (run.state / "scopes.yaml").write_text("topics: []")
     proc = run("feed", check=False)

@@ -2,7 +2,6 @@ result
 view
 rank
 fileid
-score
 keeper
 etag
 keeper_etag

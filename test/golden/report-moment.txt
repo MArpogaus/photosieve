@@ -1,4 +1,4 @@
-variant moment, test years [2021, 2022, 2023]
+test years [2021, 2022, 2023]
 2021: 0 of 38 photos and 0 of 4 favorites without preview
 2022: 0 of 31 photos and 0 of 5 favorites without preview
 2023: 0 of 26 photos and 0 of 2 favorites without preview

@@ -59,26 +59,3 @@ class TestTrainingMask:
         moment = np.array([0, 0, 0, 1])
         mask = models.training_mask(fav, moment)
         np.testing.assert_array_equal(mask, [False, True, False, True])
-
-
-class TestSelect:
-    """Selection by score."""
-
-    fileid = np.array([10, 11, 12, 13, 14])
-    score = np.array([5.0, 4.0, 3.0, 2.0, 1.0])
-    moment = np.array([0, 0, 1, 1, 2])
-
-    def test_top_k(self):
-        """Variant (i) takes the K best scores."""
-        got = models.select(self.fileid, self.score, self.moment, 3, False)
-        np.testing.assert_array_equal(got, [10, 11, 12])
-
-    def test_one_per_moment(self):
-        """Variant (ii) takes at most one photo per moment."""
-        got = models.select(self.fileid, self.score, self.moment, 3, True)
-        np.testing.assert_array_equal(got, [10, 12, 14])
-
-    def test_ties_by_fileid(self):
-        """Equal scores are ordered by fileid."""
-        got = models.select(self.fileid[::-1], np.zeros(5), self.moment, 2, False)
-        np.testing.assert_array_equal(got, [10, 11])

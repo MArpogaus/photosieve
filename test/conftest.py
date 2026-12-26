@@ -1,5 +1,6 @@
 """Shared fixtures: one synthetic library per test worker."""
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -27,21 +28,29 @@ def library(tmp_path_factory) -> tuple[Path, dict]:
     return path, truth
 
 
-def _build_state(lib: Path, truth: dict, root: Path) -> Path:
-    manifest = data.read_manifest(lib / "manifest.tsv")
-    for year in truth["years"]:
-        data.split_year(manifest, year, root / "split")
+def _build_state(lib: Path, root: Path) -> Path:
+    (root / "export").mkdir(parents=True)
+    shutil.copy(lib / "manifest.tsv", root / "export" / "manifest.tsv")
+    manifest = data.read_manifest(root / "export" / "manifest.tsv")
     feats = {**FEATURES, "previews": lib / "previews"}
-    params = {"years": list(truth["years"])}
-    run.index_photos(manifest, params, feats, root, None, features.ThumbEmbedder)
+    run.index_photos(manifest, feats, root, None, features.ThumbEmbedder)
     return root
+
+
+def load_years(root: Path) -> dict[int, data.YearData]:
+    """Load each year of the manifest in the state directory ``root``."""
+    manifest = data.read_manifest(root / "export" / "manifest.tsv")
+    return {
+        int(y): index.load_year(root, manifest, int(y), MODEL)
+        for y in sorted(manifest["year"].unique())
+    }
 
 
 @pytest.fixture(scope="session")
 def state(library, tmp_path_factory) -> Path:
-    """Pipeline state with the split files and an index of all years."""
-    lib, truth = library
-    return _build_state(lib, truth, tmp_path_factory.mktemp("state"))
+    """Pipeline state with the manifest and an index of all years."""
+    lib, _ = library
+    return _build_state(lib, tmp_path_factory.mktemp("state"))
 
 
 @pytest.fixture(scope="session")
@@ -54,12 +63,11 @@ def trip_library(tmp_path_factory) -> tuple[Path, dict]:
 @pytest.fixture(scope="session")
 def trip_years(trip_library, tmp_path_factory) -> dict[int, data.YearData]:
     """All years of the library with trips, loaded."""
-    lib, truth = trip_library
-    root = _build_state(lib, truth, tmp_path_factory.mktemp("trip_state"))
-    return {y: index.load_year(root, y, MODEL) for y in truth["years"]}
+    lib, _ = trip_library
+    return load_years(_build_state(lib, tmp_path_factory.mktemp("trip_state")))
 
 
 @pytest.fixture(scope="session")
-def years(state, library) -> dict[int, data.YearData]:
+def years(state) -> dict[int, data.YearData]:
     """All synthetic years, loaded."""
-    return {y: index.load_year(state, y, MODEL) for y in library[1]["years"]}
+    return load_years(state)

@@ -16,33 +16,15 @@ of rueckschau.
 The Nextcloud side (export query, host scripts, units, app, state
 directory) installs from the repository
 [rueckschau](https://github.com/MArpogaus/rueckschau), with its
-`docs/install.md`. Do that once. It also copies the parameter template
-`params.yaml` out of the image into the state directory.
+`docs/install.md`. Do that once.
 
 ## Parameters
 
-Edit the parameters with
-`run0 -u nextcloud vi /var/services/nextcloud/data/photosieve/params.yaml`.
-To compare them with the template of an image, print the template:
-
-```sh
-ncu podman run --rm --network=none --cap-drop=all --read-only \
-  --entrypoint cat "$IMAGE" /opt/photosieve/params.yaml
-```
-
-| Key | Meaning |
-|---|---|
-| `years` | The years that `index` embeds without `--all-years`. A list of 1 to 100 unique 4-digit years, else every target exits 2. |
-| `variant` | Variant of the taste check and of the taste score of the feed. A name has only the characters `a-z`, `0-9`, `_` and `-`. |
-| `window` | Optional, for a run by hand. First and last day per year, for example `2026: [2026-11-06, 2026-11-25]`. The year keeps only these photos, also in `index`, for a quick look at one trip. The places and trips take the photos outside the window too. |
-
-The nightly run of rueckschau checks `years`, but uses only `variant`. It takes each year of
-the manifest, and the scopes of each user replace `window`.
+The engine needs no parameter file. A state directory holds `export/`
+and, for a user with own settings, `scopes.yaml`. The files in `params/`
+belong to the image, so you change them only in a new image.
 The first `index` run embeds every photo, 40 to 80 min per year on the
 host. A later run embeds only new or changed photos.
-
-The variant file in the image (`params/<variant>.yaml`) holds the
-settings of the variant. Change it only in a new image.
 
 A favorite is a photo that you like. The favorites are the labels. A
 book year is a year with at least `taste.min_favorites` favorites (50,
@@ -62,8 +44,7 @@ The target `feed` makes the results of the scopes of one user. It reads
 | `scopes` | A list of 1 to 50 scopes. Without it, the user gets the 4 scopes of the template `/opt/photosieve/scopes.yaml`. |
 | `people` | A list of at most 100 groups for the scopes by `people`, by default none. A group is a list of names, such as `[Ada, Bo]`. A photo belongs to it when it shows each of these people. The groups need a scope by `people`. |
 
-Any other key stops the run with exit 2. With the file, the `window` of
-`params.yaml` does not apply. Each scope has exactly these keys:
+Any other key stops the run with exit 2. Each scope has exactly these keys:
 
 | Key | Meaning |
 |---|---|
@@ -72,14 +53,19 @@ Any other key stops the run with exit 2. With the file, the `window` of
 | `min_photos` | Minimum of photos of a part that makes a result: 1 or more. |
 | `share` | Picks per result in percent of its motives, rounded up: 1 to 100. A result has at least 10 picks, or one per motive when it has fewer motives, and at most 500. |
 
-Each result has 3 views. `best` holds the top photo of each motive
+Each run adds the result `library:all` with `by` = `library`: all photos of
+the user. It is no entry of `scopes`.
+
+Each result has the views `best` and `picks`. `best` holds the top photo of each motive
 among the top photos of its bursts, the best first. `picks` holds the
 `share` of `best`, in time order. It takes the favorites first. For a
 trip, it then takes the best photo of each day without one, up to the
 number of picks. The best of
-the rest fill it. For people, the years take turns, each with its
-favorites first. So a year with many photos does not take all picks.
-`delete` holds the own photos of
+the rest fill it. For people and the library, the years take turns, each
+with its favorites first. So a year with many photos does not take all
+picks. `best` of the library has this order too.
+
+Only `library:all` has the view `delete`. `delete` holds the own photos of
 each burst except its top own photo, worst first. It leaves out
 favorites and photos with more pixels than that top photo. It also leaves
 out photos with an unknown size (width or height 0). A shared photo
@@ -92,7 +78,7 @@ copy as keeper, unless it is a favorite. `picks` and `best` leave out
 each photo of `delete` and take its keeper in, also when the keeper lies
 outside the part. So a trip can show a photo of the day before it.
 For people, each photo shows the group. A weak shot takes the place of a
-keeper that does not. `delete` is empty: the other results show these photos.
+keeper that does not.
 
 When the stored taste check passed, one model trains on the `n_years`
 newest years with at least `taste.min_favorites` favorites. The
@@ -121,13 +107,13 @@ with one entry per result:
 | `start`, `end` | First and last day of the part, `YYYY-MM-DD`. |
 | `photos`, `favorites` | Number of photos and of favorites of the part. |
 | `score` | `taste` or `quality`. |
-| `views` | Number of photos per view: `picks`, `best` and `delete`. |
-| `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day, people always. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
+| `views` | Number of photos per view: `picks`, `best` and `delete`. `delete` is 0 except for the library. |
+| `open` | True while a later run can still add photos: a year or a place until the year ends, a trip until 3 days after its last day, people and the library always. A result is also open while the index lacks photos of one of its years. The app shows such a result as "Still growing". |
 | `place` | Name, for trips and places only. A trip has the name of the town with 80 % of its photos, else of each country with 20 % of its photos, such as `Italy, Greece`. A country with a place of everyday life stays out. A trip with the most photos in such a country has the name of its main town. |
 | `people` | Names of the group, for people only, such as `Ada, Bo`. |
 
 `feed/photos.tsv` holds one row per photo of a view: `result`, `view`,
-`rank`, `fileid`, `score`, `keeper`, `etag`, `keeper_etag` and `taken`. In a row
+`rank`, `fileid`, `keeper`, `etag`, `keeper_etag` and `taken`. In a row
 of `delete`, `keeper` is the top own photo of the burst or the larger
 copy; else it is 0. The two
 etags are those of the photo and of its keeper in the manifest. They are
@@ -161,7 +147,7 @@ does not fall from night to night, check the log of the `index` run with
 
 For several users, give each user an own state directory. All states
 can share one index: mount one directory for it and point
-`PHOTOSIEVE_INDEX_DIR` to it. Run `index --all-years` once on one
+`PHOTOSIEVE_INDEX_DIR` to it. Run `index` once on one
 manifest that joins the manifests of all users, each file once, or once
 for each user.
 
@@ -185,8 +171,7 @@ A second run asks before it downloads the data again.
 
 The target `index` fills `index.sqlite` in the state directory, or in
 `PHOTOSIEVE_INDEX_DIR` when the variable has a value. It embeds and scores the new or
-changed photos of all years in `years`, or of each year of the manifest
-with `--all-years`. `feed` reads the index only.
+changed photos of each year of the manifest. `feed` reads the index only.
 
 The index commits after each batch of 32 photos. `--deadline <s>` stops
 the run after the batch that passes the deadline. The deadline counts
@@ -246,8 +231,7 @@ feed leave the check. The report has the preview coverage per test
 year, the recall of the model and of the baseline, and 2 verdicts:
 
 - The margin: at recall@2fav, the model beats the quality score of the
-  feed by 0.10 or more. Only a variant with one photo per moment can
-  pass. After a pass, the feed takes the taste score.
+  feed by 0.10 or more. After a pass, the feed takes the taste score.
 - The burst measure: it counts the bursts with an own favorite and
   another own photo. It needs at least 100 of them. A sign test compares
   how often the taste and the quality score alone put a favorite on top.

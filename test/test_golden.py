@@ -21,18 +21,18 @@ def regenerated(tmp_path_factory):
     root = tmp_path_factory.mktemp("golden")
     lib = root / "lib"
     lib.mkdir()
-    truth = simulations.warm_taste(
+    simulations.warm_taste(
         lib, years=(2021, 2022, 2023, YEAR), moments_per_year=3, trips_per_year=1
     )
-    state = _build_state(lib, truth, root / "state")
-    params = {**yaml.safe_load((REPO / "params.yaml").read_text()), "window": {}}
+    state = _build_state(lib, root / "state")
     config = variant("moment")
     feed = yaml.safe_load((REPO / "params" / "feed.yaml").read_text())
     books, today = [2021, 2022, 2023], date(2026, 12, 22)
     manifest = data.read_manifest(lib / "manifest.tsv")
-    states = run._year_states(manifest, params, state, MODEL)
+    states = run._year_states(manifest, state, MODEL)
     where = locate(manifest, 20)
-    run.taste(state, "moment", config, feed, states, where, books, MODEL, today, True)
+    ctx = run.Context(state, manifest, config, feed, states, where, MODEL, today)
+    run.taste(ctx, books, True)
     out = root / "new"
     out.mkdir()
     shutil.copy(state / "feed" / "taste.txt", out / "report-moment.txt")

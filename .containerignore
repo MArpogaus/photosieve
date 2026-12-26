@@ -4,7 +4,6 @@
 !README.md
 !LICENSE
 !src/
-!params.yaml
 !scopes.yaml
 !params/
 !entrypoint.sh

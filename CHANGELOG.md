@@ -1,3 +1,26 @@
+## v0.7.0 (2026-12-26)
+
+### BREAKING CHANGE
+
+- remove params.yaml, the option --all-years and the
+column score of photos.tsv. Contract 12.
+
+### Feat
+
+- add a result of the whole library with all weak shots
+
+### Refactor
+
+- shorten the docstrings of the engine
+- move the scope rules to scopes.py and split the tests
+- filter the rows of a year with YearData.take
+- one run context for the taste check and the feed
+- drop years, window, variant and the params file
+- read each year from the manifest, drop split files
+- rename motives.copy to motives.link
+- drop the per_moment switch, move select to metrics
+- inline the scope entry checks
+
 ## v0.6.0 (2026-12-25)
 
 ### Feat

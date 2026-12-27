@@ -11,6 +11,5 @@ __pycache__/
 .complexipy_cache/
 .coverage
 htmlcov/
-/state/
 *~
 .DS_Store

@@ -1,3 +1,28 @@
+## v0.8.0 (2026-12-27)
+
+### Feat
+
+- write the day of each photo
+- name the faces like the faces that have a name
+- find the faces and rate the people of a scene
+- let open eyes and smiles choose the best shot of a scene
+- rewrite the engine as extract, rate, fit and compare
+
+### Fix
+
+- set the measured limit for a name by likeness
+- accept a library with only tiny faces
+- count only undated photos for the blocks of a motif
+- keep a scene together when two phones shoot at once
+- apply the first review round
+- close the face model before Python ends
+- fit the taste with one regression and grade scenes by quality
+
+### Refactor
+
+- keep every command in main
+- hold all top level functions in the main module
+
 ## v0.7.0 (2026-12-26)
 
 ### BREAKING CHANGE
